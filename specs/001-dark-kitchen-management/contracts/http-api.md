@@ -1,0 +1,97 @@
+# HTTP API Contract: Dark Kitchen Management
+
+**Feature**: `specs/001-dark-kitchen-management` | **Date**: 2026-11-10
+
+JSON over HTTP, served by the same process as the server-rendered UI. All
+quantities are decimal strings in the ingredient's unit of measure (e.g.,
+`"8.500"`); money is a decimal string in the configured currency (e.g.,
+`"2.04"`). Times are ISO-8601 with offset.
+
+The decimal string renders the stored minor-unit integer, which is
+authoritative: 3 dp for quantities, 2 dp for money, and no arithmetic is ever
+performed on the rendered string.
+
+## Error format
+
+Every non-2xx response:
+
+```json
+{
+  "error": {
+    "code": "INSUFFICIENT_STOCK",
+    "message": "Cannot log production: stock insufficient for 2 ingredients.",
+    "details": [
+      {"ingredient_id": 3, "name": "Flour", "available": "8.500", "required": "10.000"}
+    ]
+  }
+}
+```
+
+Error codes used by this API: `VALIDATION_ERROR` (400), `MISSING_PRICE` (400),
+`UNAUTHORIZED` (401), `NOT_FOUND` (404), `INSUFFICIENT_STOCK` (409).
+
+## Auth
+
+| Method | Path | Request | Success |
+|---|---|---|---|
+| POST | `/auth/login` | `{login_name, password}` | 200, sets session cookie |
+| POST | `/auth/logout` | — | 204 |
+| GET | `/auth/me` | — | 200 `{user: {id, login_name, display_name}}` |
+
+All other endpoints require a valid session (else `UNAUTHORIZED`).
+
+The session cookie is `HttpOnly`, `SameSite=Lax`, and `Secure` behind TLS. Every
+state-changing request MUST carry an `Origin` matching the configured base URL;
+a mismatch returns `UNAUTHORIZED`.
+
+## Ingredients & stock
+
+| Method | Path | Request | Success |
+|---|---|---|---|
+| GET | `/api/ingredients?low_stock=true\|false\|all` | — | 200 array of `{id, name, unit_of_measure, quantity, min_stock_quantity, is_low_stock}` (FR-004) |
+| POST | `/api/ingredients` | `{name, unit_of_measure, min_stock_quantity?}` | 201 ingredient (creates balance row at 0) |
+| PATCH | `/api/ingredients/{id}` | subset of `{name, min_stock_quantity}` | 200 updated ingredient. `unit_of_measure` is rejected with `VALIDATION_ERROR` (immutable by design) |
+| POST | `/api/ingredients/{id}/receipts` | `{quantity, unit_cost, supplier?}` | 201 movement; quantity > 0, unit_cost >= 0 (FR-002). If the ingredient has no price row yet, `unit_cost` also becomes its first `IngredientPrice` row (FR-014) |
+| POST | `/api/ingredients/{id}/waste` | `{quantity, reason}` | 201 movement of type WASTE (FR-003); blocks on shortage per INV-4 |
+| POST | `/api/ingredients/{id}/corrections` | `{delta, reason}` | 201 signed movement; `delta` MAY be negative, but the resulting balance MUST stay `>= 0` (INV-4) — otherwise `VALIDATION_ERROR` |
+| GET | `/api/ingredients/{id}/movements?before=<cursor>&limit=` | — | 200 newest-first array of `{id, type, quantity_signed, unit_cost, user, created_at, source_ref}` (FR-005) |
+
+## Prices
+
+| Method | Path | Request | Success |
+|---|---|---|---|
+| POST | `/api/ingredients/{id}/prices` | `{unit_cost, effective_from?}` (defaults: now) | 201 price row; appends only (FR-009, INV-2) |
+| GET | `/api/ingredients/{id}/prices` | — | 200 array newest-first `{unit_cost, effective_from}` |
+
+## Recipes
+
+| Method | Path | Request | Success |
+|---|---|---|---|
+| GET | `/api/recipes` | — | 200 array of recipe headers with current version summary, `cost_per_batch`, `cost_per_plate` and `margin` at the prices in force now (FR-010/FR-011) |
+| POST | `/api/recipes` | `{name, plates_per_batch, selling_price, lines: [{ingredient_id, quantity_per_batch}]}` | 201 recipe at version 1 (FR-006); rejects `MISSING_PRICE` naming any line ingredient with no recorded price (FR-014) |
+| PUT | `/api/recipes/{id}` | same body as POST minus name changes optional; **any save creates a new version** (FR-007, INV-3) | 201 `{recipe_id, version: N+1}` |
+| GET | `/api/recipes/{id}/versions` | — | 200 array of version summaries with `created_at`, `cost_per_batch` and `cost_per_plate` computed from the price in force at `created_at` (not today's price) |
+| POST | `/api/recipes/{id}/requirements` | `{plates}` | 200 `{plates, batches, required: [{ingredient_id, quantity}], estimated_cost}` — quantities use the same round-up rule as production deduction (INV-6), so the projection equals what logging will actually take; cost at current prices (FR-008) |
+
+## Production & reports
+
+| Method | Path | Request | Success |
+|---|---|---|---|
+| POST | `/api/production` | `{recipe_id, plates}` (uses recipe's current version; the resulting entry pins that version) | 201 production entry with line costs and `total_cost`; creates stock movements atomically. On shortage: 409 `INSUFFICIENT_STOCK` and **no state change** (user story 3, V-1) |
+| GET | `/api/production?from&to` | — | 200 array of production entries newest-first |
+| GET | `/api/summaries/period?from&to` | — | 200 `{production_cost_by_dish: [{dish, plates, cost}], waste: {quantity_by_item, total_value}, movement_totals: {received, produced, wasted, corrected}, ending_stock_value}` (FR-012). All figures from entry-time snapshots; price changes after `from` do not alter the result (INV-5) |
+
+## Conformance requirements (contract tests, constitution Principle III)
+
+- Response shapes above are guaranteed stable for a given major version.
+- `GET /api/ingredients?low_stock=all` plus each item's movement history MUST
+  reconcile exactly: `quantity == initial + Σ quantity_signed`.
+- A rejected `POST /api/production` leaves zero observable state change; the
+  same holds for a recipe save rejected with `MISSING_PRICE`.
+- For a batch share that does not divide evenly, `quantity_used` is the
+  rounded-up value and the stored movement equals it exactly — no residue is
+  dropped (INV-6).
+- A correction with a negative `delta` succeeds while the balance stays `>= 0`
+  and fails with `VALIDATION_ERROR` when it would not.
+- A state-changing request with a mismatched `Origin` is rejected
+  `UNAUTHORIZED`.

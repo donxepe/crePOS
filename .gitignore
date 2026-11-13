@@ -1,0 +1,25 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+dist/
+build/
+*.egg-info/
+
+# Runtime state — never commit kitchen data or backup copies
+*.db
+*.db-wal
+*.db-shm
+*.sqlite3
+/backups/
+cookies.txt
+
+# Local secrets/config
+.env
+.env.*
+
+# Agent/tooling state
+.omp/

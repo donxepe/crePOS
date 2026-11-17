@@ -1,0 +1,5 @@
+# Linter config for `mise run lint` (ruff check src tests).
+# target-version must match the Python pinned in mise.toml (3.13.18), so lint
+# runs against the same interpreter CI and local development use
+# (constitution §Tooling & Environment).
+target-version = "py313"

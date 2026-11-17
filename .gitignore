@@ -23,3 +23,11 @@ cookies.txt
 
 # Agent/tooling state
 .omp/
+
+# Universal
+.DS_Store
+Thumbs.db
+*.tmp
+*.swp
+.vscode/
+.idea/

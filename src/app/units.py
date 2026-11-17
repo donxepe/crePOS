@@ -1,0 +1,88 @@
+"""The numeric core: integer minor units and the two rounding rules (research R3, INV-6).
+
+Money is integer cents; quantities are integers in the ingredient's minor unit
+(kg -> milligrams, L -> millilitres, pieces -> one piece). One full unit of
+measure is therefore a fixed divisor (`UNIT_SCALE`). Nothing in this module
+accepts or returns a float: binary floats cannot divide exactly by a plate
+count, and stock balances must reconcile exactly with the movement history
+(INV-1). `Decimal` is used for the arithmetic, integers at rest.
+
+Rounding policy, applied at every arithmetic site:
+* consumed quantities and requirement projections round UP to the minor unit,
+  so the deduction always covers the true share and no residue is dropped;
+* money rounds HALF-UP to whole cents;
+* totals sum already-rounded line values, never unrounded inputs.
+"""
+
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+
+UNIT_SCALE: dict[str, int] = {"kg": 1_000_000, "L": 1_000, "pieces": 1}
+
+
+def _as_minor_int(name: str, value: object) -> int:
+    """Reject float inputs, which cannot represent exact minor units."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError(f"{name} must be an integer in minor units, got {type(value).__name__} ({value!r})")
+    return value
+
+
+def _scale_for(unit: str) -> int:
+    try:
+        return UNIT_SCALE[unit]
+    except KeyError:
+        supported = ", ".join(sorted(UNIT_SCALE))
+        raise ValueError(f"unknown unit of measure {unit!r}; supported: {supported}") from None
+
+
+def to_minor(value: str | int | Decimal, unit: str) -> int:
+    """Convert a display quantity ("10.000" kg) into integer minor units."""
+    scale = _scale_for(unit)
+    if isinstance(value, float):
+        raise TypeError(f"quantity must not be a float ({value!r}); pass a decimal string or integer")
+    if isinstance(value, str):
+        try:
+            decimal_value = Decimal(value)
+        except InvalidOperation:
+            raise ValueError(f"quantity {value!r} is not a valid decimal number") from None
+    elif isinstance(value, (int, Decimal)):
+        decimal_value = Decimal(value)
+    else:
+        raise TypeError(f"quantity must be a decimal string, integer or Decimal, got {type(value).__name__}")
+
+    minor = decimal_value * scale
+    if minor != minor.to_integral_value():
+        raise ValueError(
+            f"quantity {value!r} {unit} is finer than one {unit} minor unit; stock is stored in whole minor units"
+        )
+    return int(minor)
+
+
+def ceil_quantity(quantity_per_batch: int, plates: int, plates_per_batch: int) -> int:
+    """Ingredient share for `plates` plates, rounded UP to the minor unit (INV-6).
+
+    `quantity_per_batch` is already in minor units. Exact integer ceil division,
+    so a residue such as a third of a gram is never silently dropped.
+    """
+    quantity = _as_minor_int("quantity_per_batch", quantity_per_batch)
+    plate_count = _as_minor_int("plates", plates)
+    batch = _as_minor_int("plates_per_batch", plates_per_batch)
+    if batch < 1:
+        raise ValueError(f"plates_per_batch must be >= 1, got {batch}")
+    if plate_count < 0:
+        raise ValueError(f"plates must be >= 0, got {plate_count}")
+    if quantity < 0:
+        raise ValueError(f"quantity_per_batch must be >= 0, got {quantity}")
+    return (quantity * plate_count + batch - 1) // batch
+
+
+def round_half_up(numerator: int, scale: int) -> int:
+    """Round `numerator / scale` to a whole cent, halves rounding up (INV-6).
+
+    `numerator` is `unit_cost_cents x quantity_in_minor_units`, `scale` is the
+    ingredient's `UNIT_SCALE`.
+    """
+    top = _as_minor_int("numerator", numerator)
+    bottom = _as_minor_int("scale", scale)
+    if bottom <= 0:
+        raise ValueError(f"scale must be > 0, got {bottom}")
+    return int((Decimal(top) / Decimal(bottom)).quantize(Decimal(1), rounding=ROUND_HALF_UP))

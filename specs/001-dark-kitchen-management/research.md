@@ -8,7 +8,9 @@ boring, proven technology; no abstractions without a testability or reuse need.
 
 ## R1: Language, framework, and project shape
 
-- **Decision**: Python 3.12, FastAPI, single web application combining a JSON
+- **Decision**: Python 3.13.18 (pinned in `mise.toml`, venv created by mise; the
+  original 3.12 choice is superseded by constitution v1.1.0 *Tooling &
+  Environment (mise)* — same interpreter family, deliberate pin), FastAPI, single web application combining a JSON
   API and server-rendered pages in one process. Project type: `web-service`
   with embedded UI.
 - **Rationale**: One language and one test suite (Principle V — one CI gate).

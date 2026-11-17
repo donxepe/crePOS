@@ -12,6 +12,8 @@ uv = "latest"
 # mise creates and activates .venv; VIRTUAL_ENV + .venv/bin on PATH
 # in activated shells, `mise exec`, and every mise task.
 _.python.venv = { path = ".venv", create = true, uv_create_args = ["--seed"] }
+# `app` is the importable package root: python -m app.cli, app.backup.cycle, etc.
+PYTHONPATH = "src"
 
 [tasks.venv]
 description = "Create/recreate .venv with the mise-pinned Python"
@@ -24,6 +26,14 @@ run = "uv pip install -r requirements.txt"
 [tasks.test]
 description = "Run the test suite"
 run = "python -m pytest -q tests"
+
+[tasks.crepos]
+description = "crePOS CLI — `mise run crepos <command> [args]` (init | seed-demo | serve | backup-now | backup-status | backup-verify <file>)"
+run = "python -m app.cli"
+
+[tasks.lint]
+description = "Lint source and tests"
+run = "ruff check src tests"
 
 [tasks.freeze]
 description = "Refresh requirements.txt from the current .venv"

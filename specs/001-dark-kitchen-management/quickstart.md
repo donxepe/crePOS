@@ -9,13 +9,16 @@ you can verify them by hand — a mismatch means a costing or deduction bug.
 
 ## Prerequisites
 
-- Python 3.12+, the repo checkout, no external services (SQLite is created locally).
+- mise (pins Python 3.13.18 and creates/activates the repo-root `.venv`), the repo
+  checkout, no external services (SQLite is created locally).
 
 ```bash
-pip install -e ".[dev]"
-python -m src.app.cli init --db kitchen.db          # creates schema + admin user
-python -m src.app.cli seed-demo                     # seeds items below (see Scenarios)
-python -m src.app.cli serve                         # web UI on http://127.0.0.1:8000
+mise install                # pinned Python 3.13.18 + uv
+mise run venv               # create/activate .venv (mise-managed, never `python -m venv`)
+mise run install            # uv pip install -r requirements.txt (pinned ==)
+mise run crepos init --db kitchen.db         # creates schema + admin user
+mise run crepos seed-demo                    # seeds items below (see Scenarios)
+mise run crepos serve                        # web UI on http://127.0.0.1:8000
 ```
 
 Every scenario assumes a logged-in session (`POST /auth/login`, cookie jar `-c/-b cookies.txt`); omit the curl auth boilerplate below.
@@ -122,6 +125,7 @@ and `GET /api/ingredients` shows its balance untouched.
 ## Full test suite
 
 ```bash
-pytest -q          # unit + integration + contract (constitution Principles II–V gate)
+mise run test      # python -m pytest -q tests — unit + integration + contract (Principles II–V gate)
+mise run lint      # ruff check src tests
 ```
 All green is required before merge (Principle V quality gate).

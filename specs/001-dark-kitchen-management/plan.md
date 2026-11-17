@@ -11,7 +11,7 @@ ingredient stock (receipts, production usage, waste, corrections), manage
 versioned recipes starting with the crepe menu, log production that deducts
 stock automatically and prices each batch from effective-dated ingredient
 costs, and report per-dish cost, margin, and period summaries. Approach
-(research.md R1–R8): Python 3.12 + FastAPI single process serving a JSON API
+(research.md R1–R8): Python 3.13.18 (mise-pinned) + FastAPI single process serving a JSON API
 and server-rendered pages over SQLite (WAL), with integer minor-unit money and
 quantities, append-only price history, immutable recipe versions, one
 transactional stock-mutation path, and entry-time cost snapshots so historical
@@ -19,11 +19,17 @@ reports never drift.
 
 ## Technical Context
 
-**Language/Version**: Python 3.12
+**Language/Version**: Python 3.13.18, pinned in `mise.toml` and installed/activated
+through mise (`mise install`, `mise run venv` → `.venv` at repo root). Re-pinned
+from 3.12 when constitution v1.1.0 added *Tooling & Environment (mise)* — a tool
+pin change, not a behavior change, so the existing suite is expected to pass
+unchanged (Principle IV).
 
 **Primary Dependencies**: FastAPI, SQLAlchemy 2.x, Jinja2, Pydantic v2; dev:
 pytest, httpx (integration client), ruff (lint) — see research R1/R2 for why
-each earns its place and what was rejected
+each earns its place and what was rejected. All pinned with exact `==` versions
+in `requirements.txt` and installed via `mise run install` (uv); no dependency is
+added without a stated justification, per the constitution's dependency rule.
 
 **Storage**: SQLite single file, WAL mode, via SQLAlchemy ORM
 
@@ -50,13 +56,16 @@ outside the database file so it survives loss of that file
 
 *GATE: Must pass before Phase 0 research. Re-check after Phase 1 design.*
 
-| # | Principle (crePOS Constitution v1.0.0) | Gate | Result |
+| # | Principle (crePOS Constitution **v1.1.0**, Last Amended 2026-11-17) | Gate | Result |
 |---|------------------------------------------|------|--------|
 | I | Code Quality: Clarity and Simplicity | One boring stack, no speculative abstractions; complexity in data model (snapshots, materialized balance) must carry justification | PASS — justifications recorded in research R4/R5 (financial-data integrity); nothing else added |
 | II | Test-First (NON-NEGOTIABLE) | Tasks MUST order failing tests before implementation per story; every requirement gets a red-green pair | PASS — enforced in task generation (Phase 2); test taxonomy fixed here (unit/integration/contract) |
 | III | Meaningful Integration Coverage | Contract changes and inter-component boundaries need integration tests | PASS — API contract tests (shape + reconciliation + rejected-write atomicity) specified in contracts/http-api.md conformance section |
 | IV | Maintainability: Six Months From Now | Modules independently testable; public changes migrate all callers; no compatibility paths | PASS — services layer holds business rules and is unit-testable without HTTP; append-only entities mean zero migration debt by construction |
 | V | Quality Gates | CI (pytest + lint) mandatory for every merge; PR review checks this constitution explicitly | PASS — CI workflow is a task deliverable (Phase 2, `/speckit.tasks`, not yet generated); quickstart Scenario G documents the required green state |
+| QS | Quality Standards | Startup config/DB errors fail fast with an actionable message; naming conventions applied consistently; no unpinned dependency | PASS — `src/app/main.py` app factory validates config before serving; deps pinned `==` in `requirements.txt` |
+| Tooling | Tooling & Environment (mise) | Python pinned in `mise.toml`; venv created by mise at repo-root `.venv`; CI and local use the same interpreter and venv path | PASS — `mise.toml` pins Python 3.13.18 + uv with `_.python.venv = .venv`; CI runs `mise install` then `mise run test` / `mise run lint`. No deviation from mise is required, so no written spec justification applies |
+| Workflow | Development Workflow & Review | PRs carry a spec/task reference; the plan states which principles it exercises or relaxes | PASS — exercises I–V, Quality Standards, and the mise section; **no principle is relaxed** |
 
 **Post-Phase-1 re-evaluation**: design artifacts introduced no new complexity
 beyond research-recorded decisions R1–R8; no principle requires amendment.
@@ -81,9 +90,9 @@ specs/001-dark-kitchen-management/
 
 ```text
 src/
-├── app/
+└── app/
 │   ├── main.py          # app factory; startup config checks fail fast (constitution Quality Standards)
-│   ├── cli.py           # init | seed-demo | serve management commands (quickstart prerequisites)
+│   ├── cli.py           # `python -m app.cli` entry point: init | seed-demo | serve | backup-* (invoked as `mise run crepos …`)
 │   ├── db.py            # SQLite engine/session setup, WAL mode (research R2)
 │   ├── auth.py          # staff session login + attribution dependency (research R7)
 │   ├── models/          # SQLAlchemy entities per data-model.md (one module per entity)
@@ -91,7 +100,11 @@ src/
 │   │                    # recipes.py, costing.py, summaries.py; unit-testable without HTTP
 │   ├── api/             # JSON routes grouped by resource, matching contracts/http-api.md
 │   └── ui/              # Jinja2 templates: stock overview, entry forms, recipe editor, reports
-└── pyproject.toml       # deps + ruff config
+
+mise.toml                # pinned Python 3.13.18 + uv, .venv creation, tasks: venv/install/test/lint/freeze
+mise.lock                # mise lockfile (settings.lockfile = true)
+requirements.txt         # deps + ruff config pin, exact `==` versions
+.github/workflows/ci.yml # PR gate: `mise install` then `mise run test` + `mise run lint`
 
 tests/
 ├── unit/                # costing math, fractional-batch division, invariant checks (Principle II)

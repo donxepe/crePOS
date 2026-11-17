@@ -128,4 +128,8 @@ and `GET /api/ingredients` shows its balance untouched.
 mise run test      # python -m pytest -q tests — unit + integration + contract (Principles II–V gate)
 mise run lint      # ruff check src tests
 ```
-All green is required before merge (Principle V quality gate).
+All green is required before merge (Principle V quality gate). The same two
+commands are the PR gate in `.github/workflows/ci.yml`: `mise install --locked`
+(installs exactly the tools in `mise.lock`), `mise run install`, `mise run test`,
+`mise run lint` — the mise-pinned 3.13.18 and the repo-root `.venv`, with no
+CI-specific overrides.

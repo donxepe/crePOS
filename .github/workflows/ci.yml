@@ -1,0 +1,34 @@
+# PR gate (constitution Principle V + Tooling & Environment): CI runs the exact
+# mise-pinned interpreter (3.13.18), the repo-root .venv, and the same tasks as
+# local development — `mise.toml`/`mise.lock` are the only source of truth, so a
+# runner that diverges is a defect, not a configuration difference.
+name: CI
+
+on:
+  pull_request:
+
+jobs:
+  test-and-lint:
+    # Target platform per plan.md: Linux x64.
+    runs-on: ubuntu-latest
+    concurrency:
+      group: ci-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v7
+
+      # Installs mise and every tool pinned in mise.toml; with mise.lock present
+      # the action runs `mise install --locked`, and exports the mise environment
+      # (VIRTUAL_ENV = repo-root .venv, shims on PATH) to the steps below.
+      - name: Install pinned tooling
+        uses: jdx/mise-action@v5
+
+      # Pinned dependencies into the mise-created .venv — identical to local setup.
+      - name: Install pinned dependencies
+        run: mise run install
+
+      - name: Test
+        run: mise run test
+
+      - name: Lint
+        run: mise run lint

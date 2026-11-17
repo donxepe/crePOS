@@ -26,7 +26,7 @@ description: "Task list for Dark Kitchen Management (feature 001)"
 **Purpose**: Repo skeleton, pinned tooling, CI gate
 
 - [X] T001 Create the package skeleton per plan.md Project Structure: `src/app/`, `src/app/models/`, `src/app/services/`, `src/app/api/`, `src/app/ui/templates/`, `tests/unit/`, `tests/integration/`, `tests/contract/` (no stub modules beyond `__init__.py`)
-- [X] T002 Pin runtime and dev dependencies with exact `==` versions in `requirements.txt`: fastapi, sqlalchemy, jinja2, pydantic, httpx (integration client), pytest, ruff — installed only via `mise run install`; each is justified in research R1/R2 and plan.md, per the constitution's dependency rule
+- [X] T002 Pin runtime and dev dependencies with exact `==` versions in `requirements.txt`: fastapi, sqlalchemy, jinja2, pydantic, httpx (integration client), pytest, ruff — installed only via `mise run install`; each is justified in research R1/R2 (runtime) and R9 (dev tooling) and plan.md, per the constitution's dependency rule
 - [ ] T003 [P] Add `ruff.toml` at the repo root with `target-version = "py313"` so `mise run lint` (`ruff check src tests`) covers both trees with the mise-pinned interpreter
 - [ ] T004 [P] Add `.github/workflows/ci.yml` PR gate that runs `mise install`, then `mise run test` and `mise run lint` — the same pinned Python and repo-root `.venv` as local development (constitution Tooling & Environment; no divergence allowed)
 

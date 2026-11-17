@@ -11,7 +11,7 @@ ingredient stock (receipts, production usage, waste, corrections), manage
 versioned recipes starting with the crepe menu, log production that deducts
 stock automatically and prices each batch from effective-dated ingredient
 costs, and report per-dish cost, margin, and period summaries. Approach
-(research.md R1–R8): Python 3.13.18 (mise-pinned) + FastAPI single process serving a JSON API
+(research.md R1–R9): Python 3.13.18 (mise-pinned) + FastAPI single process serving a JSON API
 and server-rendered pages over SQLite (WAL), with integer minor-unit money and
 quantities, append-only price history, immutable recipe versions, one
 transactional stock-mutation path, and entry-time cost snapshots so historical
@@ -26,9 +26,10 @@ pin change, not a behavior change, so the existing suite is expected to pass
 unchanged (Principle IV).
 
 **Primary Dependencies**: FastAPI, SQLAlchemy 2.x, Jinja2, Pydantic v2; dev:
-pytest, httpx (integration client), ruff (lint) — see research R1/R2 for why
-each earns its place and what was rejected. All pinned with exact `==` versions
-in `requirements.txt` and installed via `mise run install` (uv); no dependency is
+pytest, httpx (integration client), ruff (lint) — see research R1/R2 for the
+runtime choices and R9 for why each dev tool earns its place and what was
+rejected. All pinned with exact `==` versions in `requirements.txt` and
+installed via `mise run install` (uv); no dependency is
 added without a stated justification, per the constitution's dependency rule.
 
 **Storage**: SQLite single file, WAL mode, via SQLAlchemy ORM
@@ -68,7 +69,7 @@ outside the database file so it survives loss of that file
 | Workflow | Development Workflow & Review | PRs carry a spec/task reference; the plan states which principles it exercises or relaxes | PASS — exercises I–V, Quality Standards, and the mise section; **no principle is relaxed** |
 
 **Post-Phase-1 re-evaluation**: design artifacts introduced no new complexity
-beyond research-recorded decisions R1–R8; no principle requires amendment.
+beyond research-recorded decisions R1–R9; no principle requires amendment.
 Gate remains PASS; Complexity Tracking is empty (no unjustified violations).
 
 ## Project Structure

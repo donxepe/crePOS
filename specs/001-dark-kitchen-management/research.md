@@ -148,7 +148,26 @@ boring, proven technology; no abstractions without a testability or reuse need.
 - **Alternatives considered**: any external cache/queue — rejected as dead weight
   at this scale.
 
+## R9: Test and lint tooling (dev-only dependencies)
+
+- **Decision**: `pytest` for the unit / integration / contract suites, `httpx`
+  as the HTTP client behind the FastAPI test client, `ruff` as the lint gate.
+  All three are dev-only and pinned with exact `==` versions in
+  `requirements.txt` (T002).
+- **Rationale**: pytest is the runner the CI gate invokes (Principle V). FastAPI's
+  `TestClient` is built on httpx, so integration tests drive the real ASGI
+  request/response path against a throwaway SQLite file — no mock transport,
+  which is what makes Principle III's "meaningful integration coverage" real
+  rather than a call-shape assertion. ruff is one fast, zero-config binary that
+  `mise run lint` (`ruff check src tests`) can gate a PR on.
+- **Alternatives considered**: `unittest` — rejected, no fixture/parametrize
+  ergonomics for the per-story red→green pairs required by Principle II;
+  `requests` — rejected, httpx already ships with the FastAPI test client, two
+  HTTP clients would be redundant; `mypy` / `black` — rejected for v1, ruff's
+  checks satisfy the lint gate without a second tooling dependency (adding them
+  later is a separate, justified change per the dependency rule).
+
 ## Unresolved items
 
-None. Every Technical Context field in plan.md has a concrete value; R1–R8
+None. Every Technical Context field in plan.md has a concrete value; R1–R9
 cover all of them.

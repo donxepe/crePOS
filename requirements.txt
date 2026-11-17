@@ -1,6 +1,7 @@
 # crePOS dependencies — every entry is pinned with an exact `==` version and
-# justified in specs/001-dark-kitchen-management/research.md (R1, R2) and
-# plan.md. Install ONLY via `mise run install` into the mise-created .venv
+# justified in specs/001-dark-kitchen-management/research.md (R1, R2 runtime;
+# R9 dev tooling) and plan.md. Install ONLY via `mise run install` into the
+# mise-created .venv
 # (constitution §Tooling & Environment); transitive versions resolve from these
 # pins and can be snapshotted with `mise run freeze`.
 

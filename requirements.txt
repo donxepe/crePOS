@@ -1,6 +1,16 @@
-# Pinned development dependencies (uv pip freeze of the migrated .venv)
-pytest==9.2.0
-iniconfig==2.3.1
-packaging==26.3
-pluggy==1.7.0
-Pygments==2.21.0
+# crePOS dependencies — every entry is pinned with an exact `==` version and
+# justified in specs/001-dark-kitchen-management/research.md (R1, R2) and
+# plan.md. Install ONLY via `mise run install` into the mise-created .venv
+# (constitution §Tooling & Environment); transitive versions resolve from these
+# pins and can be snapshotted with `mise run freeze`.
+
+# Runtime
+fastapi==0.163.2       # R1: single process for JSON API + server-rendered UI
+sqlalchemy==2.1.9      # R2: ORM over the single SQLite file (WAL)
+jinja2==3.1.6          # R1: staff UI templates, no second client codebase
+pydantic==2.14.3       # R1: FastAPI request/response validation
+
+# Dev / test
+httpx==0.28.1          # integration test client (TestClient transport)
+pytest==9.2.0          # unit + integration + contract suites
+ruff==0.17.5           # lint gate invoked by `mise run lint` / CI

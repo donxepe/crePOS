@@ -58,6 +58,19 @@ its user-visible effects are reflected in docs/changelog (Definition of Done).
 - Logging for user-facing failures MUST include enough context (request/operation
   identifier, failing input class) to diagnose without local reproduction.
 
+### Tooling & Environment (mise)
+
+- The Python version MUST be pinned in `mise.toml`; ad-hoc system Python, pyenv, and
+  asdf are not permitted for this project. Rationale: one pinned interpreter makes
+  "works on my machine" failures and CI drift detectable.
+- The virtual environment MUST be created and activated through mise (e.g.
+  `mise run venv`, or `uv venv` invoked via a mise task) and live at the repo root as
+  `.venv`. Creating it by hand with `python -m venv` is forbidden.
+- CI and local development MUST use the same mise-pinned Python and the same venv
+  path; any divergence is a defect and MUST be fixed rather than documented.
+- A deviation from mise MUST be justified in writing in the governing spec before
+  implementation starts, per the relaxation rule in Development Workflow & Review.
+
 ## Development Workflow & Review
 
 - All changes land through pull requests with a spec or task reference; direct
@@ -87,4 +100,4 @@ constitution; PRs are reviewed against it per Principle V. Complexity that
 deviates from a principle MUST carry explicit justification in the governing
 spec.
 
-**Version**: 1.0.0 | **Ratified**: 2026-11-10 | **Last Amended**: 2026-11-10
+**Version**: 1.1.0 | **Ratified**: 2026-11-10 | **Last Amended**: 2026-11-17

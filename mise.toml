@@ -1,0 +1,30 @@
+# crePOS tooling — governed by .specify/memory/constitution.md
+# "Tooling & Environment (mise)". One source of truth: this file.
+
+[settings]
+lockfile = true  # keep mise.lock current on installs/upgrades
+
+[tools]
+python = "3.13.18"  # exact patch pin; bump deliberately, not implicitly
+uv = "latest"
+
+[env]
+# mise creates and activates .venv; VIRTUAL_ENV + .venv/bin on PATH
+# in activated shells, `mise exec`, and every mise task.
+_.python.venv = { path = ".venv", create = true, uv_create_args = ["--seed"] }
+
+[tasks.venv]
+description = "Create/recreate .venv with the mise-pinned Python"
+run = "uv venv --seed --clear"
+
+[tasks.install]
+description = "Install pinned dependencies from requirements.txt into .venv"
+run = "uv pip install -r requirements.txt"
+
+[tasks.test]
+description = "Run the test suite"
+run = "python -m pytest -q tests"
+
+[tasks.freeze]
+description = "Refresh requirements.txt from the current .venv"
+run = "uv pip freeze > requirements.txt"

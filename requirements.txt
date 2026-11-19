@@ -7,6 +7,9 @@
 
 # Runtime
 fastapi==0.163.2       # R1: single process for JSON API + server-rendered UI
+uvicorn==0.54.0        # R1: the ASGI server `crepos serve` runs the app on; FastAPI ships
+                       # no server and the standard library has no ASGI one (002 research R1
+                       # already fixes the deployment shape as one uvicorn worker process)
 sqlalchemy==2.1.9      # R2: ORM over the single SQLite file (WAL)
 jinja2==3.1.6          # R1: staff UI templates, no second client codebase
 pydantic==2.14.3       # R1: FastAPI request/response validation

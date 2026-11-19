@@ -20,6 +20,7 @@ def utc_now() -> datetime:
 
 from app.models.ingredient import Ingredient, IngredientPrice, IngredientStock
 from app.models.movement import MovementType, StockMovement
+from app.models.recipe import Recipe, RecipeLine, RecipeVersion
 from app.models.user import User
 
 __all__ = [
@@ -27,6 +28,9 @@ __all__ = [
     "IngredientPrice",
     "IngredientStock",
     "MovementType",
+    "Recipe",
+    "RecipeLine",
+    "RecipeVersion",
     "StockMovement",
     "User",
     "create_schema",

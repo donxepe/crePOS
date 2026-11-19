@@ -13,6 +13,10 @@ boring, proven technology; no abstractions without a testability or reuse need.
   Environment (mise)* — same interpreter family, deliberate pin), FastAPI, single web application combining a JSON
   API and server-rendered pages in one process. Project type: `web-service`
   with embedded UI.
+- **Server process**: `uvicorn` (pinned in `requirements.txt`). FastAPI is a library,
+  not a server, and the standard library has no ASGI server, so `mise run crepos serve`
+  has no dependency-free way to listen. One worker process, per `002-db-backup` R1:
+  more workers multiply SQLite write contention for no gain at this scale.
 - **Rationale**: One language and one test suite (Principle V — one CI gate).
   FastAPI gives typed request/response validation (Pydantic v2) which is where
   most stock/costing input errors would surface; Jinja2 templates avoid a

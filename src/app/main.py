@@ -1,0 +1,191 @@
+"""The application factory (T013; plan.md Project Structure).
+
+`create_app` is the only place the app is assembled: it reads the startup config,
+validates it, creates the schema, attaches the Origin guard, mounts the auth
+router and the Jinja UI, and registers the shared error handler. Nothing is
+deferred to request time — a bad database path, base URL, currency or secret key
+stops the process at startup with a message naming the variable, the value and
+the fix (constitution Quality Standards).
+
+Config comes from the environment, so the same factory serves the CLI
+(`mise run crepos serve`) and the contract harness:
+
+| variable | meaning |
+|---|---|
+| `CREPOS_DB` | the single SQLite file (default `kitchen.db`) |
+| `CREPOS_BASE_URL` | the URL staff use; also the Origin the guard accepts (R7) |
+| `CREPOS_CURRENCY` | the one currency, fixed at setup |
+| `CREPOS_SECRET_KEY` | signs the session cookie |
+
+The resource routers (`api/ingredients.py`, `api/recipes.py`, `api/production.py`,
+`api/summaries.py`, `api/backup.py`) mount here as their tasks land (T021+).
+"""
+
+import logging
+import os
+from collections.abc import Mapping
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from urllib.parse import urlparse
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from fastapi.templating import Jinja2Templates
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from app.auth import AuthConfig, add_origin_guard, create_auth_router
+from app.db import build_engine, session_factory
+from app.errors import envelope
+from app.models import create_schema
+
+logger = logging.getLogger("crepos")
+
+DEFAULT_DB_PATH = "kitchen.db"
+TEMPLATES_DIR = Path(__file__).parent / "ui" / "templates"
+CURRENCY_LENGTH = 3
+VALIDATION_CODE = "VALIDATION_ERROR"
+UNAUTHORIZED_CODE = "UNAUTHORIZED"
+NOT_FOUND_CODE = "NOT_FOUND"
+INTERNAL_CODE = "INTERNAL_ERROR"
+# Statuses the contract names; everything else is classified by 4xx/5xx.
+CONTRACT_CODES = {400: VALIDATION_CODE, 401: UNAUTHORIZED_CODE, 404: NOT_FOUND_CODE, 409: "INSUFFICIENT_STOCK"}
+
+
+@dataclass(frozen=True)
+class AppConfig:
+    """The validated startup configuration of one kitchen."""
+
+    db_path: Path
+    base_url: str
+    currency: str
+    secret_key: str
+
+
+def _currency(value: str) -> str:
+    currency = value.strip().upper()
+    if len(currency) != CURRENCY_LENGTH or not currency.isalpha():
+        raise ValueError(
+            f"CREPOS_CURRENCY={value!r} is not one currency: it must be a 3-letter ISO 4217 code, "
+            "e.g. CREPOS_CURRENCY=EUR (crePOS handles a single currency, fixed at setup)"
+        )
+    return currency
+
+
+def _base_url(value: str) -> str:
+    parsed = urlparse(value)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ValueError(
+            f"CREPOS_BASE_URL={value!r} is not a usable URL: it needs a scheme and a host, e.g. "
+            "CREPOS_BASE_URL=http://127.0.0.1:8000 — it is both the address staff use and the "
+            "Origin the guard accepts"
+        )
+    return value
+
+
+def load_config(env: Mapping[str, str] | None = None) -> AppConfig:
+    """Read and validate the environment, failing fast with what, where and how to fix it."""
+    source = os.environ if env is None else env
+
+    base_url = source.get("CREPOS_BASE_URL", "").strip()
+    if not base_url:
+        raise ValueError(
+            "CREPOS_BASE_URL is not set: crePOS needs the URL staff use, e.g. "
+            "CREPOS_BASE_URL=http://127.0.0.1:8000 — state-changing requests must carry this Origin"
+        )
+    base_url = _base_url(base_url)
+
+    secret_key = source.get("CREPOS_SECRET_KEY", "")
+    if not secret_key:
+        raise ValueError(
+            "CREPOS_SECRET_KEY is not set: sessions are signed with it, so set it to a long random "
+            "string (keep it out of version control) or crePOS cannot log anyone in"
+        )
+
+    return AppConfig(
+        db_path=Path(source.get("CREPOS_DB", DEFAULT_DB_PATH)),
+        base_url=base_url,
+        currency=_currency(source.get("CREPOS_CURRENCY", "")),
+        secret_key=secret_key,
+    )
+
+
+def _validation_details(exc: RequestValidationError) -> list[str]:
+    """Turn Pydantic's error list into the field names a cook can act on."""
+    details = []
+    for error in exc.errors():
+        location = ".".join(part for part in map(str, error["loc"]) if part != "body") or "request"
+        details.append(f"{location}: {error['msg']}")
+    return details
+
+
+def register_error_handlers(app: FastAPI) -> None:
+    """Make every non-2xx response the contract envelope.
+
+    FastAPI's own answers are not the contract shape: an unrouted path returns
+    `{"detail": "Not Found"}` and a malformed body returns 422. Both are mapped
+    once, here, so no route has to remember it.
+    """
+
+    def _body(status: int, detail: object, request: Request) -> dict[str, object]:
+        if isinstance(detail, dict) and {"code", "message", "details"} <= detail.keys():
+            # `app.auth` raised the inner object already; wrap it, don't rewrite it.
+            return {"error": detail}
+        code = CONTRACT_CODES.get(status, INTERNAL_CODE if status >= 500 else VALIDATION_CODE)
+        return envelope(code, str(detail), [f"{request.method} {request.url.path}"])
+
+    @app.exception_handler(RequestValidationError)
+    def handle_validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+        return JSONResponse(
+            status_code=400,
+            content=envelope(VALIDATION_CODE, "The request is not valid.", _validation_details(exc)),
+        )
+
+    @app.exception_handler(StarletteHTTPException)
+    def handle_http_exception(request: Request, exc: StarletteHTTPException) -> JSONResponse:
+        return JSONResponse(status_code=exc.status_code, content=_body(exc.status_code, exc.detail, request))
+
+    @app.exception_handler(Exception)
+    def handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:
+        # Quality Standards: a user-facing failure is logged with enough context to
+        # diagnose it without reproducing it locally.
+        logger.exception(
+            "unhandled error on %s %s: %s", request.method, request.url.path, type(exc).__name__
+        )
+        return JSONResponse(
+            status_code=500,
+            content=envelope(
+                INTERNAL_CODE,
+                "The kitchen server failed; nothing was changed.",
+                [f"{type(exc).__name__}"],
+            ),
+        )
+
+
+def create_app(config: AppConfig | None = None) -> FastAPI:
+    """Build the app for one kitchen, or fail with an actionable config error."""
+    config = config or load_config()
+    engine = build_engine(config.db_path)  # names the unusable path and the fix
+    create_schema(engine)  # a fresh database is usable without `cli init`
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        yield
+        engine.dispose()
+
+    app = FastAPI(title="crePOS", lifespan=lifespan)
+    app.state.config = config
+    app.state.session_factory = session_factory(engine)
+    app.state.auth = AuthConfig(base_url=config.base_url, secret_key=config.secret_key)
+    app.state.templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+
+    add_origin_guard(app, app.state.auth)
+    register_error_handlers(app)
+    app.include_router(create_auth_router())
+
+    @app.get("/")
+    def dashboard(request: Request):
+        return app.state.templates.TemplateResponse(request, "dashboard.html", {"currency": config.currency})
+
+    return app

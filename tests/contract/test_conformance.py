@@ -18,7 +18,8 @@ exist — that is the point of a test-first harness: it fixes the shape the
 per-story contract tests (T017, T026, T032, T039) then assert against.
 
 Fixture contract those tasks must satisfy:
-* config from `CREPOS_DB`, `CREPOS_BASE_URL`, `CREPOS_CURRENCY`;
+* config from `CREPOS_DB`, `CREPOS_BASE_URL`, `CREPOS_CURRENCY`, `CREPOS_SECRET_KEY`
+  (the session cookie is signed, so startup refuses to run without a key);
 * app startup validates that config and creates the schema (fail fast,
   constitution Quality Standards);
 * `app.cli.seed_demo(db_path, login_name=..., password=...)` loads the
@@ -31,9 +32,9 @@ import re
 from pathlib import Path
 
 import pytest
-from app.cli import seed_demo
-from app.main import create_app
 from fastapi.testclient import TestClient
+
+from app.main import create_app
 
 BASE_URL = "http://testserver"  # matches CREPOS_BASE_URL in the fixture
 ORIGIN = {"Origin": BASE_URL}
@@ -81,13 +82,21 @@ def client(db_path, monkeypatch) -> TestClient:
     monkeypatch.setenv("CREPOS_DB", str(db_path))
     monkeypatch.setenv("CREPOS_BASE_URL", BASE_URL)
     monkeypatch.setenv("CREPOS_CURRENCY", "EUR")
+    monkeypatch.setenv("CREPOS_SECRET_KEY", "conformance-only-secret")
     with TestClient(create_app()) as test_client:
         yield test_client
 
 
 @pytest.fixture()
 def session(db_path, client) -> TestClient:
-    """A logged-in client over the quickstart fixture."""
+    """A logged-in client over the quickstart fixture.
+
+    `app.cli.seed_demo` is imported here, not at module level: it lands in T014,
+    and a module-level import would break collection for the whole suite before
+    it exists (Principle III — every test must be runnable in the full suite).
+    """
+    from app.cli import seed_demo
+
     seed_demo(db_path, login_name=DEMO_LOGIN, password=DEMO_PASSWORD)
     login = client.post("/auth/login", json={"login_name": DEMO_LOGIN, "password": DEMO_PASSWORD}, headers=ORIGIN)
     assert login.status_code == 200, f"seed-demo account login failed: {login.status_code} {login.text}"

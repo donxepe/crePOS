@@ -48,6 +48,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.errors import envelope
 from app.models.user import User, verify_password
 
 COOKIE_NAME = "crepos_session"
@@ -95,14 +96,9 @@ class AuthConfig:
         return self.origin.startswith("https")
 
 
-def _envelope(code: str, message: str, details: list[str] | None = None) -> dict[str, object]:
-    """The contract's error body (contracts/http-api.md §Error format)."""
-    return {"error": {"code": code, "message": message, "details": details or []}}
-
-
 def _unauthorized(message: str, details: list[str] | None = None) -> HTTPException:
     """A 401 whose `detail` is the envelope's inner object, for the shared handler to render."""
-    return HTTPException(status_code=401, detail=_envelope("UNAUTHORIZED", message, details)["error"])
+    return HTTPException(status_code=401, detail=envelope("UNAUTHORIZED", message, details)["error"])
 
 
 def _sign(payload: str, secret_key: str) -> str:
@@ -172,7 +168,7 @@ def add_origin_guard(app: FastAPI, config: AuthConfig) -> None:
             if origin is None or not _origin_matches(origin, config):
                 return JSONResponse(
                     status_code=401,
-                    content=_envelope(
+                    content=envelope(
                         "UNAUTHORIZED",
                         f"A state-changing {request.method} request must carry an Origin matching {config.origin}.",
                         [f"Origin received: {origin or '(none)'}"],

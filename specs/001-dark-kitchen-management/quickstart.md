@@ -21,6 +21,16 @@ mise run crepos seed-demo                    # seeds items below (see Scenarios)
 mise run crepos serve                        # web UI on http://127.0.0.1:8000
 ```
 
+Startup reads four variables and refuses to run without them, naming the one that
+is missing, the value it got and the fix (app factory, `src/app/main.py`):
+
+| variable | value used here |
+|---|---|
+| `CREPOS_DB` | the single SQLite file, default `kitchen.db` |
+| `CREPOS_BASE_URL` | `http://127.0.0.1:8000` — also the `Origin` the guard accepts |
+| `CREPOS_CURRENCY` | one 3-letter ISO code, fixed at setup |
+| `CREPOS_SECRET_KEY` | a long random string signing the session cookie; keep it out of the repo |
+
 Every scenario assumes a logged-in session; the boilerplate below is the auth part
 of every call, so omit it from the commands that follow. A session cookie is
 `HttpOnly`/`SameSite=Lax` (`Secure` when `CREPOS_BASE_URL` is `https`) and lasts

@@ -95,7 +95,7 @@ Expected today: production cost by dish Crêpe Classique **3.06**; waste value *
 
 ```bash
 curl -b cookies.txt -X PUT localhost:8000/api/recipes/1 \
-  -H 'content-type: application/json' \
+  -H 'origin: http://127.0.0.1:8000' -H 'content-type: application/json' \
   -d '{"plates_per_batch": 20, "selling_price": "3.50", "lines": [{"ingredient_id": {flour}, "quantity_per_batch": "1.1"}, ...all four lines...]}'
 ```
 Expected: version 2 created; `GET /api/production` still references version 1 quantities; old summaries untouched (INV-3).

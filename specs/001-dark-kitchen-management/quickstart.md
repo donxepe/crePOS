@@ -21,7 +21,18 @@ mise run crepos seed-demo                    # seeds items below (see Scenarios)
 mise run crepos serve                        # web UI on http://127.0.0.1:8000
 ```
 
-Every scenario assumes a logged-in session (`POST /auth/login`, cookie jar `-c/-b cookies.txt`); omit the curl auth boilerplate below.
+Every scenario assumes a logged-in session; the boilerplate below is the auth part
+of every call, so omit it from the commands that follow. A session cookie is
+`HttpOnly`/`SameSite=Lax` (`Secure` when `CREPOS_BASE_URL` is `https`) and lasts
+12 hours of inactivity; **state-changing calls (POST/PUT/PATCH/DELETE) must carry
+an `origin` matching the base URL** or they are rejected `UNAUTHORIZED`
+(contracts/http-api.md §Auth, research R7).
+
+```bash
+curl -c cookies.txt -X POST localhost:8000/auth/login \
+  -H 'origin: http://127.0.0.0:8000' -H 'content-type: application/json' \
+  -d '{"login_name": "chef", "password": "kitchen-demo-password"}'   # seeded by seed-demo
+```
 
 ## Demo seed data (what `seed-demo` loads)
 
@@ -54,7 +65,7 @@ Check `GET /api/ingredients/{flour_id}/movements`: one RECEIPT of +10.000; balan
 
 ```bash
 curl -b cookies.txt -X POST localhost:8000/api/production \
-  -H 'content-type: application/json' -d '{"recipe_id": 1, "plates": 30}'
+  -H 'origin: http://127.0.0.0:8000' -H 'content-type: application/json' -d '{"recipe_id": 1, "plates": 30}'
 ```
 Expected 201: total cost **3.06** (= 1.5 × 2.04). Balances now flour 8.500, milk 3.400, butter 1.700, sugar 0.850.
 
@@ -62,7 +73,7 @@ Expected 201: total cost **3.06** (= 1.5 × 2.04). Balances now flour 8.500, mil
 
 ```bash
 curl -b cookies.txt -X POST localhost:8000/api/production \
-  -H 'content-type: application/json' -d '{"recipe_id": 1, "plates": 200}'
+  -H 'origin: http://127.0.0.0:8000' -H 'content-type: application/json' -d '{"recipe_id": 1, "plates": 200}'
 ```
 Expected **409** `INSUFFICIENT_STOCK` listing flour shortfall (needs 10.000, has 8.500) and the others; re-check Scenario A — balances unchanged (contract conformance #3).
 
@@ -70,7 +81,7 @@ Expected **409** `INSUFFICIENT_STOCK` listing flour shortfall (needs 10.000, has
 
 ```bash
 curl -b cookies.txt -X POST localhost:8000/api/ingredients/{butter_id}/waste \
-  -H 'content-type: application/json' -d '{"quantity": "0.5", "reason": "expired"}'
+  -H 'origin: http://127.0.0.0:8000' -H 'content-type: application/json' -d '{"quantity": "0.5", "reason": "expired"}'
 curl -b cookies.txt localhost:8000/api/ingredients?low_stock=all
 ```
 Expected: butter balance 1.200 with `is_low_stock: true` (min 1.5); waste value at entry-time price = **2.50**.
@@ -79,7 +90,7 @@ Expected: butter balance 1.200 with `is_low_stock: true` (min 1.5); waste value 
 
 ```bash
 curl -b cookies.txt -X POST localhost:8000/api/ingredients/{butter_id}/prices \
-  -H 'content-type: application/json' -d '{"unit_cost": "5.50"}'
+  -H 'origin: http://127.0.0.0:8000' -H 'content-type: application/json' -d '{"unit_cost": "5.50"}'
 curl -b cookies.txt localhost:8000/api/recipes
 ```
 Expected: Crêpe Classique batch cost now **2.14**, per-plate `round_half_up(214 ÷ 20)` = **0.11**, margin 300 − 11 = **2.89**. But `GET /api/production` still shows the Scenario B entry at 3.06 — entry-time snapshots (INV-5), not recomputed prices.
@@ -107,7 +118,7 @@ Create a second recipe with `plates_per_batch: 3` and flour
 
 ```bash
 curl -b cookies.txt -X POST localhost:8000/api/production \
-  -H 'content-type: application/json' -d '{"recipe_id": 2, "plates": 1}'
+  -H 'origin: http://127.0.0.0:8000' -H 'content-type: application/json' -d '{"recipe_id": 2, "plates": 1}'
 ```
 
 Hand calculation under INV-6: `ceil(100000 mg × 1 ÷ 3)` = **33334 mg** → flour

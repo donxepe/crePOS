@@ -5,8 +5,9 @@
 (FR-010, FR-011). `GET /api/recipes/{id}/versions` cost each version at *its own*
 `created_at`, so version 1 still reads the flour price that was in force when it was
 saved even after the price changed (contracts §Recipes, research R4) — both come from
-the same `services/recipes.py::version_cost`, so the header and the history cannot
-disagree about one dish.
+the same `services/recipes.py::version_summary` (which calls `version_cost`), so the
+header and the history cannot disagree about one dish — and `ui/recipes.py` (T030)
+renders the page from that same function.
 
 Both saves (`POST` and `PUT`) go through `services/recipes.py::save_version`, the
 only write path (FR-007, INV-3): a `PUT` never edits a version, it appends `N+1`.
@@ -26,7 +27,6 @@ are converted to integer minor units here, the last place a string still exists
 """
 
 from collections.abc import Mapping
-from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends
@@ -39,10 +39,13 @@ from app.api.parsing import parse_count, parse_money, parse_quantity
 from app.auth import current_user, get_session
 from app.db import begin_immediate
 from app.errors import NOT_FOUND, VALIDATION_ERROR, DomainError
-from app.models import Ingredient, Recipe, RecipeLine, RecipeVersion, utc_now
-from app.services.recipes import requirements, save_version, version_cost
-from app.times import format_timestamp
-from app.units import format_cents, format_quantity
+from app.models import Ingredient, Recipe, RecipeLine, RecipeVersion
+from app.services.recipes import (
+    recipe_header,
+    requirements,
+    save_version,
+    version_summary,
+)
 
 RECIPE_FIELDS = ("name", "plates_per_batch", "selling_price", "lines")
 LINE_FIELDS = ("ingredient_id", "quantity_per_batch")
@@ -135,55 +138,6 @@ def _lines_in_minor_units(session: Session, lines: list[object]) -> list[dict[st
     return parsed
 
 
-def _version_summary(session: Session, version: RecipeVersion, at: datetime) -> dict[str, object]:
-    """One version as the contract's summary, costed at the prices in force at `at` (FR-010).
-
-    `margin` is that version's selling price per plate minus its cost per plate: the
-    figure FR-011 asks for, derived here rather than stored, since cost depends on
-    prices that keep changing.
-    """
-    cost = version_cost(session, version, at)
-    return {
-        "version": version.version,
-        "created_at": format_timestamp(version.created_at),
-        "plates_per_batch": version.plates_per_batch,
-        "selling_price": format_cents(version.selling_price_cents),
-        "cost_per_batch": format_cents(cost.batch_cents),
-        "cost_per_plate": format_cents(cost.plate_cents),
-        "margin": format_cents(version.selling_price_cents - cost.plate_cents),
-        "lines": [
-            {
-                "ingredient_id": line.ingredient_id,
-                "name": line.ingredient.name,
-                "unit_of_measure": line.ingredient.unit_of_measure,
-                "quantity_per_batch": format_quantity(line.quantity_per_batch, line.ingredient.unit_of_measure),
-            }
-            for line in version.lines
-        ],
-    }
-
-
-def _recipe_header(session: Session, recipe: Recipe) -> dict[str, object]:
-    """A recipe header: identity plus its current version, costed at today's prices."""
-    version = recipe.current_version
-    if version is None:
-        # Not reachable through this API — a recipe is created with version 1 in the
-        # same transaction. Rendered as zero so the header always carries the
-        # contract's cost keys instead of omitting them.
-        return {
-            "id": recipe.id,
-            "name": recipe.name,
-            "version": None,
-            "plates_per_batch": None,
-            "selling_price": "0.00",
-            "cost_per_batch": "0.00",
-            "cost_per_plate": "0.00",
-            "margin": "0.00",
-            "lines": [],
-        }
-    return {"id": recipe.id, "name": recipe.name, **_version_summary(session, version, utc_now())}
-
-
 def _current_version(session: Session, recipe_id: int) -> RecipeVersion:
     """The recipe a caller named, and the version in force — 404 if either is missing."""
     recipe = session.get(Recipe, recipe_id)
@@ -212,7 +166,7 @@ def create_recipes_router() -> APIRouter:
             )
             .order_by(Recipe.name)
         ).scalars()
-        return [_recipe_header(session, recipe) for recipe in recipes]
+        return [recipe_header(session, recipe) for recipe in recipes]
 
     @router.post("", status_code=201)
     def create_recipe(
@@ -244,7 +198,7 @@ def create_recipes_router() -> APIRouter:
                     selling_price_cents=selling_price,
                     lines=lines,
                 )
-                return _recipe_header(session, recipe)
+                return recipe_header(session, recipe)
         except IntegrityError:
             # A name taken between the check and the commit is a bad request, not a
             # server failure.
@@ -283,7 +237,7 @@ def create_recipes_router() -> APIRouter:
                 )
                 if name is not None:
                     recipe.name = name
-                return {"recipe_id": recipe_id, **_version_summary(session, version, version.created_at)}
+                return {"recipe_id": recipe_id, **version_summary(session, version, version.created_at)}
         except IntegrityError:
             raise DomainError(VALIDATION_ERROR, f"another recipe is already named {name!r}") from None
 
@@ -303,7 +257,7 @@ def create_recipes_router() -> APIRouter:
             .where(RecipeVersion.recipe_id == recipe_id)
             .order_by(RecipeVersion.version)
         ).scalars()
-        return [_version_summary(session, version, version.created_at) for version in versions]
+        return [version_summary(session, version, version.created_at) for version in versions]
 
     @router.post("/{recipe_id}/requirements")
     def projected_requirements(

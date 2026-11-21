@@ -102,6 +102,56 @@ def version_cost(session: Session, recipe_version: RecipeVersion, at: datetime) 
     )
 
 
+def version_summary(session: Session, recipe_version: RecipeVersion, at: datetime) -> dict[str, object]:
+    """One version in the contract's shape, costed at the prices in force at `at` (FR-010, FR-011).
+
+    Shared by `api/recipes.py` (T029) and `ui/recipes.py` (T030): the JSON an API client
+    reads and the version a screen prints are built by this one function, so the editor
+    and the endpoint cannot report different costs for the same dish (SC-002). `margin`
+    is derived here rather than stored, because the cost behind it moves with prices.
+    """
+    cost = version_cost(session, recipe_version, at)
+    return {
+        "version": recipe_version.version,
+        "created_at": format_timestamp(recipe_version.created_at),
+        "plates_per_batch": recipe_version.plates_per_batch,
+        "selling_price": format_cents(recipe_version.selling_price_cents),
+        "cost_per_batch": format_cents(cost.batch_cents),
+        "cost_per_plate": format_cents(cost.plate_cents),
+        "margin": format_cents(recipe_version.selling_price_cents - cost.plate_cents),
+        "lines": [
+            {
+                "ingredient_id": line.ingredient_id,
+                "name": line.ingredient.name,
+                "unit_of_measure": line.ingredient.unit_of_measure,
+                "quantity_per_batch": format_quantity(line.quantity_per_batch, line.ingredient.unit_of_measure),
+            }
+            for line in recipe_version.lines
+        ],
+    }
+
+
+def recipe_header(session: Session, recipe: Recipe) -> dict[str, object]:
+    """A dish's identity plus the version in force, costed at today's prices."""
+    version = recipe.current_version
+    if version is None:
+        # Not reachable through this API or the CLI — a recipe is created with version 1
+        # in the same transaction. Rendered as zero so the header always carries the
+        # contract's cost keys instead of omitting them.
+        return {
+            "id": recipe.id,
+            "name": recipe.name,
+            "version": None,
+            "plates_per_batch": None,
+            "selling_price": "0.00",
+            "cost_per_batch": "0.00",
+            "cost_per_plate": "0.00",
+            "margin": "0.00",
+            "lines": [],
+        }
+    return {"id": recipe.id, "name": recipe.name, **version_summary(session, version, utc_now())}
+
+
 def _whole_number(name: str, value: object, *, minimum: int) -> int:
     """A field the contract stores as a whole number, validated before any write.
 

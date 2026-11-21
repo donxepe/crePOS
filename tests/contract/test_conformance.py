@@ -29,6 +29,7 @@ Fixture contract those tasks must satisfy:
 """
 
 import re
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -77,7 +78,7 @@ def db_path(tmp_path) -> Path:
 
 
 @pytest.fixture()
-def client(db_path, monkeypatch) -> TestClient:
+def client(db_path, monkeypatch) -> Iterator[TestClient]:
     """An app over a throwaway database; no state is shared between tests."""
     monkeypatch.setenv("CREPOS_DB", str(db_path))
     monkeypatch.setenv("CREPOS_BASE_URL", BASE_URL)

@@ -27,7 +27,6 @@ import getpass
 import os
 import sys
 from collections.abc import Sequence
-from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -49,7 +48,7 @@ from app.models import (
     create_schema,
 )
 from app.models.user import hash_password
-from app.units import to_minor
+from app.units import to_cents, to_minor
 
 # The account quickstart.md logs in with; `seed-demo` creates it if it is absent.
 DEMO_LOGIN = "chef"
@@ -71,20 +70,6 @@ DEMO_RECIPE = {
     # per batch: 1.000 kg flour, 0.400 L milk, 0.200 kg butter, 0.100 kg sugar
     "lines": (("Flour", "1.000"), ("Milk", "0.400"), ("Butter", "0.200"), ("Sugar", "0.100")),
 }
-
-
-def _cents(value: str) -> int:
-    """Money as whole cents, rejecting anything finer than a cent (research R3)."""
-    try:
-        amount = Decimal(value)
-    except (InvalidOperation, TypeError, ValueError):
-        raise ValueError(f"money {value!r} is not a decimal amount, e.g. 3.00") from None
-    if amount < 0:
-        raise ValueError(f"money {value!r} must be >= 0")
-    cents = amount * 100
-    if cents != cents.to_integral_value():
-        raise ValueError(f"money {value!r} is finer than one cent; money is stored in whole cents")
-    return int(cents)
 
 
 def _resolve_db(args: argparse.Namespace) -> Path:
@@ -158,7 +143,7 @@ def seed_demo(
                     ingredient_ids[spec["name"]] = existing.id
                     continue
                 quantity = to_minor(spec["quantity"], spec["unit"])
-                unit_cost = _cents(spec["unit_cost"])
+                unit_cost = to_cents(spec["unit_cost"])
                 ingredient = Ingredient(
                     name=spec["name"],
                     unit_of_measure=spec["unit"],
@@ -197,7 +182,7 @@ def seed_demo(
                     recipe_id=recipe.id,
                     version=1,
                     plates_per_batch=DEMO_RECIPE["plates_per_batch"],
-                    selling_price_cents=_cents(DEMO_RECIPE["selling_price"]),
+                    selling_price_cents=to_cents(DEMO_RECIPE["selling_price"]),
                 )
                 session.add(version)
                 session.flush()

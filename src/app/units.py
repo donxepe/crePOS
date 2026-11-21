@@ -67,6 +67,34 @@ def quantity_step(unit: str) -> int:
     return max(1, _scale_for(unit) // 1000)
 
 
+def to_cents(value: str | int | Decimal) -> int:
+    """A contract money string ("2.04") as whole cents.
+
+    Rejects anything finer than a cent (research R3): a value that cannot be
+    rendered back at 2 dp would show a figure the contract cannot write.
+    Negative money is rejected — every money column here is a cost, and the
+    `unit_cost_cents >= 0` CHECK (T011) would refuse it anyway.
+    """
+    if isinstance(value, bool):
+        raise TypeError(f"money must be a decimal amount, got {type(value).__name__}")
+    try:
+        amount = value if isinstance(value, Decimal) else Decimal(value)
+    except (InvalidOperation, TypeError, ValueError):
+        raise ValueError(f"money {value!r} is not a decimal amount, e.g. 3.00") from None
+    if amount < 0:
+        raise ValueError(f"money {value!r} must be >= 0")
+    cents = amount * 100
+    if cents != cents.to_integral_value():
+        raise ValueError(f"money {value!r} is finer than one cent; money is stored in whole cents")
+    return int(cents)
+
+
+def format_cents(cents: int) -> str:
+    """Render stored cents as the contract's 2 dp money string ("2.04", "0.00")."""
+    minor = _as_minor_int("cents", cents)
+    return str((Decimal(minor) / Decimal(100)).quantize(Decimal("0.01")))
+
+
 def format_quantity(minor_units: int, unit: str) -> str:
     """Render a stored minor-unit integer as the contract's 3 dp decimal string.
 

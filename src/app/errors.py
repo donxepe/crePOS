@@ -34,9 +34,14 @@ CODE_STATUS = {
 
 
 class DomainError(Exception):
-    """A refused operation, in the contract's own vocabulary."""
+    """A refused operation, in the contract's own vocabulary.
 
-    def __init__(self, code: str, message: str, details: list[str] | None = None) -> None:
+    `details` holds whatever the contract's `details` array needs: plain strings
+    for validation refusals, and objects for the per-ingredient shortfalls a
+    `INSUFFICIENT_STOCK` response carries (contracts/http-api.md §Error format).
+    """
+
+    def __init__(self, code: str, message: str, details: list[object] | None = None) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
@@ -48,6 +53,6 @@ class DomainError(Exception):
         return envelope(self.code, self.message, self.details)
 
 
-def envelope(code: str, message: str, details: list[str] | None = None) -> dict[str, Any]:
+def envelope(code: str, message: str, details: list[object] | None = None) -> dict[str, Any]:
     """The contract's error body."""
     return {"error": {"code": code, "message": message, "details": details or []}}

@@ -2,6 +2,45 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Production logging unit tests: the round-up rule and the stock block (T031)
+
+- `tests/unit/test_production.py` (25 tests) pins the arithmetic the production
+  logger (T035) must perform before it is written (Principle II), against
+  data-model.md's rules for `ProductionEntry`/`ProductionLine`:
+  - one plate of a 3-plate batch that takes 100 g of flour deducts **33 334 mg**,
+    asserted against 33 333 explicitly — "the third of a gram is never silently
+    dropped" (INV-6, Scenario H). Plate counts 1–7 of a 3-plate batch are
+    parametrized, whole batches leave no residue, and for a 7-plate batch every
+    plate count is checked to be the smallest whole minor unit ≥ the exact share,
+    so the deduction can never be short; `pieces` round to whole pieces (7 eggs
+    for 3 plates → 3 for one plate).
+  - line cost is the price in force at log time times the rounded-up quantity,
+    halves up: 5 c/L × 100 mL = 0.5 cent → 1 cent; 60 c/kg × 99 999 mg = 5.99994 → 6,
+    never truncated (research R3).
+  - `total_cost_cents` sums the already-rounded line values: two half-cent lines
+    book 2 cents, not the 1 cent the unrounded sum would give.
+  - Scenario B (30 plates of the crepe) is fixed as 90 + 54 + 150 + 12 = 306 cents
+    and each balance drops by exactly the quantity the entry books (INV-1, INV-4).
+  - Every line writes one `PRODUCTION_USAGE` movement of that same quantity with
+    the snapshot price, attributed to the logging user, `source_ref` = entry id
+    (INV-5, FR-003).
+  - **V-1**: any shortfall blocks the whole entry and names every short ingredient
+    in the contract's shape `{ingredient_id, name, available, required}`
+    (`"8.500"` / `"10.000"`), not just the first; the refused entry leaves no
+    entry row, no movement row and no balance change (conformance #3). Stock
+    exactly equal to the requirement passes (`>=`), and `plates` must be ≥ 1
+    (`VALIDATION_ERROR`).
+  - The requirement projection and the logged deduction are the same integers:
+    `requirements(version, 7)` renders the exact quantity each line deducted
+    (conformance #4).
+- RED by design: `app.models.production` and `app.services.production` (T034/T035)
+  do not exist yet, so collection fails with `ModuleNotFoundError`. Checked
+  against a throwaway stub of that interface — all 25 pass once it exists — so the
+  failure is the missing implementation, not a broken fixture.
+- `errors.DomainError.details` (and `envelope`) now accept `list[object]`: the
+  shortfall rows are objects, validation refusals stay plain strings, and both
+  share one envelope shape (contracts/http-api.md §Error format).
+
 ## Recipe editor and version history (`GET /recipes`, `GET /recipes/{id}`) (T030)
 
 - `/recipes` lists every dish with its current version's batch size, selling price,

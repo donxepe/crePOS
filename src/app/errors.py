@@ -10,9 +10,42 @@ Codes outside the contract's five (`VALIDATION_ERROR` 400, `MISSING_PRICE` 400,
 `UNAUTHORIZED` 401, `NOT_FOUND` 404, `INSUFFICIENT_STOCK` 409) keep their status
 and are labelled by class: a 4xx the API never intends is a bad request, a 5xx is
 the server failing.
+
+`DomainError` is what the service layer raises when a mutation is refused —
+`services/stock.py::apply_movement` is the first user. It carries the contract
+code and the status that code maps to, so a route never has to translate a
+service failure into an envelope itself; `app.main` renders it.
 """
 
 from typing import Any
+
+VALIDATION_ERROR = "VALIDATION_ERROR"
+MISSING_PRICE = "MISSING_PRICE"
+NOT_FOUND = "NOT_FOUND"
+INSUFFICIENT_STOCK = "INSUFFICIENT_STOCK"
+
+# contracts/http-api.md §Error format: the status each code is answered with.
+CODE_STATUS = {
+    VALIDATION_ERROR: 400,
+    MISSING_PRICE: 400,
+    NOT_FOUND: 404,
+    INSUFFICIENT_STOCK: 409,
+}
+
+
+class DomainError(Exception):
+    """A refused operation, in the contract's own vocabulary."""
+
+    def __init__(self, code: str, message: str, details: list[str] | None = None) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.details = details or []
+        self.status_code = CODE_STATUS.get(code, 400)
+
+    def body(self) -> dict[str, Any]:
+        """The response body this error must produce."""
+        return envelope(self.code, self.message, self.details)
 
 
 def envelope(code: str, message: str, details: list[str] | None = None) -> dict[str, Any]:

@@ -67,8 +67,22 @@ def begin_immediate(session: Session) -> Iterator[Session]:
     commits only if it returns cleanly: a validation failure or a lock timeout
     rolls the whole entry back, so a balance can never be updated while its
     movement row is lost.
+
+    A block nested in a transaction the caller already opened — the production
+    logger writing its entry rows and its movements through `apply_movement` in
+    one transaction (T035) — reuses that transaction: SQLite refuses a `BEGIN`
+    inside a `BEGIN`, and whoever opened it owns the commit, so the inner block
+    neither commits nor rolls back on its own. The check is on the session first
+    (`session.connection()` would itself autobegin one), then on the driver, in
+    case a `BEGIN` was issued below SQLAlchemy's view.
     """
+    if session.in_transaction():
+        yield session
+        return
     connection = session.connection()
+    if getattr(connection.connection, "in_transaction", False):
+        yield session
+        return
     connection.execute(text("BEGIN IMMEDIATE"))
     try:
         yield session

@@ -29,7 +29,6 @@ whole mutation back: no movement row, no balance change, no price row.
 """
 
 import pytest
-from app.services.stock import apply_movement
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -38,6 +37,7 @@ from app.models import create_schema
 from app.models.ingredient import Ingredient, IngredientPrice, IngredientStock
 from app.models.movement import MovementType, StockMovement
 from app.models.user import User, hash_password
+from app.services.stock import apply_movement
 
 MINOR = 1_000_000  # one kg in minor units (research R3)
 
@@ -210,7 +210,8 @@ def test_a_receipt_at_a_different_cost_appends_a_row_and_keeps_the_old_snapshot(
 def test_a_waste_snapshots_the_price_in_force(session, chef):
     """INV-5: `unit_cost_cents` is "the price in force at entry time", so a later
     price change cannot rewrite this row (research R4)."""
-    butter = _item(session, "Butter", balance=2 * MINOR)
+    # Butter starts empty so its whole balance is movements (INV-1): 2.000 received, 0.500 wasted.
+    butter = _item(session, "Butter")
     apply_movement(session, butter.id, MovementType.RECEIPT, 2 * MINOR, user_id=chef.id, unit_cost_cents=500)
 
     waste = apply_movement(session, butter.id, MovementType.WASTE, -MINOR // 2, user_id=chef.id, source_ref="expired")
@@ -252,7 +253,8 @@ def test_a_negative_correction_succeeds_down_to_zero(session, chef):
     assert _balance(session, flour) == 0
     movements = _movements(session, flour)
     assert len(movements) == 1, "the correction is the only movement"
-    assert sum(m.quantity_signed for m in movements) == _balance(session, flour)
+    # INV-1 with a seeded opening balance: quantity == initial + Σ quantity_signed.
+    assert 250_000 + sum(m.quantity_signed for m in movements) == _balance(session, flour)
 
 
 def test_a_negative_correction_that_would_go_below_zero_is_a_validation_error(session, chef):

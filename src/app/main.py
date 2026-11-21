@@ -37,7 +37,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.auth import AuthConfig, add_origin_guard, create_auth_router
 from app.db import build_engine, session_factory
-from app.errors import envelope
+from app.errors import DomainError, envelope
 from app.models import create_schema
 
 logger = logging.getLogger("crepos")
@@ -125,7 +125,9 @@ def register_error_handlers(app: FastAPI) -> None:
 
     FastAPI's own answers are not the contract shape: an unrouted path returns
     `{"detail": "Not Found"}` and a malformed body returns 422. Both are mapped
-    once, here, so no route has to remember it.
+    once, here, so no route has to remember it. A service-layer refusal
+    (`app.errors.DomainError`, raised by `services/stock.py::apply_movement`) is
+    rendered from the code the service chose, so the route stays a thin adapter.
     """
 
     def _body(status: int, detail: object, request: Request) -> dict[str, object]:
@@ -145,6 +147,10 @@ def register_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(StarletteHTTPException)
     def handle_http_exception(request: Request, exc: StarletteHTTPException) -> JSONResponse:
         return JSONResponse(status_code=exc.status_code, content=_body(exc.status_code, exc.detail, request))
+
+    @app.exception_handler(DomainError)
+    def handle_domain_error(request: Request, exc: DomainError) -> JSONResponse:
+        return JSONResponse(status_code=exc.status_code, content=exc.body())
 
     @app.exception_handler(Exception)
     def handle_unexpected_error(request: Request, exc: Exception) -> JSONResponse:

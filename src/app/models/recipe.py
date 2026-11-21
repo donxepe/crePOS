@@ -54,6 +54,7 @@ class RecipeVersion(Base):
     __tablename__ = "recipe_version"
     __table_args__ = (
         UniqueConstraint("recipe_id", "version"),  # "version strictly increases per recipe"
+        CheckConstraint("version >= 1"),  # versions are 1-based
         CheckConstraint("plates_per_batch >= 1"),  # batch definition, FR-008
         CheckConstraint("selling_price_cents >= 0"),  # margin input, FR-011
     )

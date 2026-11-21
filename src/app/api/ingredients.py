@@ -32,13 +32,14 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, StrictStr
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.auth import current_user, get_session
 from app.db import begin_immediate
 from app.errors import NOT_FOUND, VALIDATION_ERROR, DomainError
 from app.models import Ingredient, IngredientStock, MovementType, StockMovement, User
 from app.services.stock import apply_movement
+from app.times import format_timestamp
 from app.units import (
     UNIT_SCALE,
     format_cents,
@@ -50,6 +51,10 @@ from app.units import (
 
 # The three filter values the contract admits (contracts/http-api.md).
 LOW_STOCK_FILTERS = ("true", "false", "all")
+# A page of history. `limit` is a page size, never a truncation: with no `limit`
+# the history comes back whole, so FR-005's "complete history … whose sum
+# reconciles exactly with the current quantity" holds for the plain request too.
+MAX_MOVEMENT_LIMIT = 200
 EDITABLE_FIELDS = ("name", "min_stock_quantity")
 SUPPORTED_UNITS = ", ".join(f"'{unit}'" for unit in sorted(UNIT_SCALE))
 
@@ -174,7 +179,7 @@ def _movement_row(movement: StockMovement) -> dict[str, object]:
             "login_name": movement.user.login_name,
             "display_name": movement.user.display_name,
         },
-        "created_at": movement.created_at.isoformat(),  # stored UTC, rendered with an offset
+        "created_at": format_timestamp(movement.created_at),  # stored naive UTC, rendered with an offset
         "source_ref": movement.source_ref,
         "price_unknown": movement.price_unknown,
     }
@@ -198,6 +203,34 @@ def _note(raw: str | None) -> str | None:
     return stripped or None
 
 
+def _history_cursor(raw: str) -> int:
+    """The `before` cursor as a movement id: a plain integer, not a timestamp."""
+    try:
+        cursor = int(raw)
+    except ValueError:
+        raise DomainError(
+            VALIDATION_ERROR,
+            f"before={raw!r} is not a movement id: the cursor is the id of the last movement you have seen",
+        ) from None
+    if cursor <= 0:
+        raise DomainError(VALIDATION_ERROR, f"before={raw!r} must be a movement id greater than 0")
+    return cursor
+
+
+def _history_limit(raw: str) -> int:
+    """`limit` as a page size, bounded so one request cannot pull the whole ledger."""
+    try:
+        limit = int(raw)
+    except ValueError:
+        raise DomainError(VALIDATION_ERROR, f"limit={raw!r} is not a number") from None
+    if not 1 <= limit <= MAX_MOVEMENT_LIMIT:
+        raise DomainError(
+            VALIDATION_ERROR,
+            f"limit={raw!r} is out of range: use 1 to {MAX_MOVEMENT_LIMIT}, or omit limit for the full history",
+        )
+    return limit
+
+
 def _positive_quantity(raw: str, unit: str, field: str) -> int:
     """A movement quantity: a valid amount, and not zero — a zero movement is not a movement."""
     minor = _minor_quantity(raw, unit, field)
@@ -207,7 +240,7 @@ def _positive_quantity(raw: str, unit: str, field: str) -> int:
 
 
 def create_ingredients_router() -> APIRouter:
-    """`/api/ingredients` list, create, edit, and the three movement routes (T021)."""
+    """`/api/ingredients` list, create, edit, the three movement routes (T021), and the history read (T022)."""
     router = APIRouter(prefix="/api/ingredients")
 
     @router.get("")
@@ -423,5 +456,46 @@ def create_ingredients_router() -> APIRouter:
                 source_ref=payload.reason.strip() if payload.reason else None,
             )
             return _movement_row(movement)
+
+    # --- the history behind a balance (FR-005) --------------------------------
+
+    @router.get("/{ingredient_id}/movements")
+    def movement_history(
+        ingredient_id: int,
+        session: Annotated[Session, Depends(get_session)],
+        _: Annotated[object, Depends(current_user)],
+        before: Annotated[str | None, Query(description="movement id: return only movements older than this one")] = None,
+        limit: Annotated[str | None, Query(description=f"page size, 1-{MAX_MOVEMENT_LIMIT}; omitted means the whole history")] = None,
+    ) -> list[dict[str, object]]:
+        """Newest-first ledger rows for one ingredient (FR-005, conformance #2).
+
+        `id` is the rowid, so `ORDER BY id DESC` is the history order data-model.md
+        asks for and `before=<id>` is the cursor: pass the id of the last row you
+        saw to get the next page. Walking every page back to the beginning returns
+        the complete history, which is exactly what makes
+        `quantity == initial + Σ quantity_signed` hold for the client.
+
+        The rows are rendered by the same `_movement_row` the POST routes use, so
+        the history cannot disagree with the entry that created it.
+        """
+        cursor = _history_cursor(before) if before is not None else None
+        page = _history_limit(limit) if limit is not None else None
+
+        # Read in the ingredient first: an unknown id is a 404, not an empty list.
+        if session.get(Ingredient, ingredient_id) is None:
+            raise DomainError(NOT_FOUND, f"ingredient {ingredient_id} does not exist")
+
+        query = (
+            select(StockMovement)
+            .options(joinedload(StockMovement.ingredient), joinedload(StockMovement.user))
+            .where(StockMovement.ingredient_id == ingredient_id)
+            .order_by(StockMovement.id.desc())
+        )
+        if cursor is not None:
+            query = query.where(StockMovement.id < cursor)
+        if page is not None:
+            query = query.limit(page)
+
+        return [_movement_row(movement) for movement in session.execute(query).scalars()]
 
     return router

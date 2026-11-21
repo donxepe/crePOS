@@ -2,6 +2,60 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Production logging contract tests: the 409, the round-up, the pinned version (T032)
+
+- `tests/contract/test_production_contract.py` (11 tests) pins `POST /api/production`
+  and `GET /api/production` at the HTTP boundary against contracts/http-api.md
+  §Production & reports — every assertion goes through the client, never a service
+  call (Principle III):
+  - Scenario B: 30 plates of Crêpe Classique → 201 with `total_cost` `"3.06"`
+    (90 + 54 + 150 + 12 cents, the already-rounded lines summed) and balances
+    flour 8.500 / milk 3.400 / butter 1.700 / sugar 0.850; each booked line is the
+    movement that actually left stock (INV-1).
+  - **Conformance #4 / INV-6**: 1 plate of a 3-plate batch deducts milk as
+    `ceil(0.700 L × 1 ÷ 3) = 234 mL`, rendered `"-0.234"` — never the truncated
+    `"-0.233"` — and the stored movement decodes to exactly −234 mL. The kg line's
+    1 mg residue is invisible at 3 dp (33 334 mg and 33 333 mg both render
+    `"0.033"`), so there the test asserts the rendered deduction equals
+    `format_quantity(ceil_quantity(...))` and that the balance still reconciles
+    with it. Cost follows the rounded-up quantity: 21 + 2 cents → `"0.23"`.
+  - **The shortage**: 200 plates → 409 `INSUFFICIENT_STOCK`, one `details` row per
+    short ingredient shaped exactly `{ingredient_id, name, available, required}`,
+    all four lines short, including the quickstart's flour row
+    `"needs 10.000, has 8.500"`. A recipe where only flour is short reports one
+    row and leaves every other balance untouched; stock exactly equal to the
+    requirement passes (`quantity >= quantity_used`, V-1), and the next plate is
+    refused against the empty balance.
+  - **Conformance #3**: across three refused requests (200, 400, 100 000 000
+    plates) the balances, the movement list and the entry list are byte-for-byte
+    identical before and after — the refusal happens before any row is written.
+  - **The pinned version (INV-3)**: the entry exposes the version it was logged
+    against; saving a new version afterwards does not repoint the older entry.
+    Because no endpoint exposes a version row id, the reference is accepted as a
+    version number (checked against `GET /api/recipes/{id}/versions`) or as an id
+    (checked by identity: two entries against two versions differ, and entry 1
+    keeps its reference after the recipe moves on). Which version's quantities
+    were actually taken is proven from the movement rows themselves — version 2
+    has no flour line, so repointing would have deducted flour.
+  - **INV-5**: an entry keeps the price it was logged at after the ingredient is
+    re-priced (via a receipt, the only route that moves a price); a new entry
+    costs the new price.
+  - Refusals that touch nothing: `plates` 0, −3, `"thirty"`, 1.5, `null` →
+    `VALIDATION_ERROR`; an unknown dish → 404; an extra field → `VALIDATION_ERROR`;
+    a missing or foreign `Origin` → 401; all of them leave the whole observable
+    state identical. Entries come back newest-first.
+- Fixture corrections found while proving the file: `/api/ingredients/{id}/movements`
+  does not repeat the ingredient id in a row, so `_movement_rows` attaches it from
+  the balance row it fetched; "stock exactly enough" now logs 1000 plates of a
+  100-plate batch (10.000 kg, the whole shelf) instead of 100 plates (which is one
+  batch, 1.000 kg); the re-price goes through `/receipts`, since no `/prices` route
+  exists (FR-014).
+- RED by design: `src/app/api/production.py` and the production models (T034–T036)
+  do not exist yet, so all 11 tests currently answer 404 inside the contract
+  envelope. They were checked against a throwaway stub of that interface — all 11
+  pass — so the failure is the missing endpoint, not a broken fixture. Closing the
+  gap is T034/T035/T036.
+
 ## Production logging unit tests: the round-up rule and the stock block (T031)
 
 - `tests/unit/test_production.py` (25 tests) pins the arithmetic the production

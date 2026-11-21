@@ -1,4 +1,5 @@
-"""The one stock mutation path (research R5; INV-1, INV-4, INV-5).
+"""The one stock mutation path (research R5; INV-1, INV-4, INV-5), plus the balance
+reads the API and the stock page share.
 
 `apply_movement` is the only code allowed to change an `IngredientStock`
 quantity, and every call runs in one transaction that writes the `StockMovement`
@@ -44,6 +45,7 @@ from app.models import utc_now
 from app.models.ingredient import Ingredient, IngredientPrice, IngredientStock
 from app.models.movement import MovementType, StockMovement
 from app.models.user import User
+from app.units import format_quantity
 
 # The sign each type is allowed to carry (§StockMovement, data-model.md).
 ALLOWED_SIGNS = {
@@ -55,6 +57,46 @@ ALLOWED_SIGNS = {
 # A shortfall on a correction is a bad request (conformance #5); on a deduction
 # it is a stock conflict (contracts/http-api.md: waste "blocks on shortage per INV-4").
 SHORTAGE_CODE = {MovementType.CORRECTION: VALIDATION_ERROR}
+# "Quantity falls below its minimum level" (FR-004), in SQL: the API filter and the
+# stock page both read this one expression, so the two cannot disagree.
+BELOW_MINIMUM = IngredientStock.quantity < Ingredient.min_stock_quantity
+
+
+def ingredient_row(ingredient: Ingredient, quantity: int) -> dict[str, object]:
+    """One ingredient in the contract's shape, in the contract's key order.
+
+    Shared by `api/ingredients.py` and `ui/stock.py` (T023): the JSON response and
+    the rendered page print the same figures from the same code, so a balance can
+    never read differently on the two (SC-001, SC-002).
+    """
+    return {
+        "id": ingredient.id,
+        "name": ingredient.name,
+        "unit_of_measure": ingredient.unit_of_measure,
+        "quantity": format_quantity(quantity, ingredient.unit_of_measure),
+        "min_stock_quantity": format_quantity(ingredient.min_stock_quantity, ingredient.unit_of_measure),
+        "is_low_stock": quantity < ingredient.min_stock_quantity,  # FR-004: "falls below"
+    }
+
+
+def list_stock(session: Session, *, low_stock: str = "all") -> list[dict[str, object]]:
+    """Every ingredient with its materialized balance, ordered by name.
+
+    The `low_stock` filter (`"true"`, `"false"`, `"all"`) is applied by the query,
+    never by the caller: neither an API client nor a template has to compare a
+    quantity with a minimum (FR-004, SC-001).
+    """
+    query = select(Ingredient, IngredientStock.quantity).join(
+        IngredientStock, IngredientStock.ingredient_id == Ingredient.id
+    )
+    if low_stock == "true":
+        query = query.where(BELOW_MINIMUM)
+    elif low_stock == "false":
+        query = query.where(~BELOW_MINIMUM)
+    return [
+        ingredient_row(ingredient, quantity)
+        for ingredient, quantity in session.execute(query.order_by(Ingredient.name)).all()
+    ]
 
 
 def _movement_type(value: object) -> MovementType:

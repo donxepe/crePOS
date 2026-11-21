@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Stock — crePOS</title>
+    <style>
+      :root { font-family: system-ui, sans-serif; color: #1f2329; }
+      body { margin: 1.25rem 1.5rem; }
+      nav { font-size: 0.9rem; color: #5a6270; }
+      nav a { color: #3b5569; text-decoration: none; }
+      table { border-collapse: collapse; width: 100%; max-width: 760px; margin-top: 0.75rem; }
+      th, td { padding: 0.5rem 0.6rem; border-bottom: 1px solid #d8dde3; text-align: left; }
+      th { font-size: 0.8rem; letter-spacing: 0.04em; text-transform: uppercase; color: #5a6270; }
+      td.quantity, td.minimum { font-variant-numeric: tabular-nums; }
+      tr.is-low { background: #fdf0ef; }
+      .badge { display: inline-block; padding: 0.25rem 0.6rem; border-radius: 6px; font-size: 0.8rem; font-weight: 600; }
+      .badge.low { background: #b3261e; color: #fff; }
+      .badge.ok { background: #e9eef2; color: #38424d; }
+      .empty { color: #5a6270; }
+    </style>
+  </head>
+  <body>
+    <nav>
+      <a href="/">crePOS</a> · Stock
+      {% if user %}<span> · {{ user.display_name }}</span>{% endif %}
+    </nav>
+    <main>
+      <h1>Stock overview</h1>
+      <p>
+        {{ rows | length }} item(s) on file, {{ low_count }} item(s) below minimum.
+        Every price in this kitchen is recorded in {{ currency }}.
+      </p>
+
+      {% if rows %}
+        <table>
+          <thead>
+            <tr>
+              <th>Ingredient</th>
+              <th>On hand</th>
+              <th>Minimum</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in rows %}
+              <tr class="stock-row{% if row.is_low_stock %} is-low{% endif %}" data-ingredient-id="{{ row.id }}">
+                <td class="name">{{ row.name }}</td>
+                <td class="quantity">{{ row.quantity }} {{ row.unit_of_measure }}</td>
+                <td class="minimum">{{ row.min_stock_quantity }} {{ row.unit_of_measure }}</td>
+                <td class="status">
+                  {% if row.is_low_stock %}
+                    <span class="badge low" title="{{ row.quantity }} {{ row.unit_of_measure }} on hand, {{ row.min_stock_quantity }} {{ row.unit_of_measure }} minimum">Low stock</span>
+                  {% else %}
+                    <span class="badge ok">Enough</span>
+                  {% endif %}
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      {% else %}
+        <p class="empty">No ingredients yet — add one to start tracking stock.</p>
+      {% endif %}
+    </main>
+  </body>
+</html>

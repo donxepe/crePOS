@@ -38,7 +38,7 @@ from app.auth import current_user, get_session
 from app.db import begin_immediate
 from app.errors import NOT_FOUND, VALIDATION_ERROR, DomainError
 from app.models import Ingredient, IngredientStock, MovementType, StockMovement, User
-from app.services.stock import apply_movement
+from app.services.stock import apply_movement, ingredient_row, list_stock
 from app.times import format_timestamp
 from app.units import (
     UNIT_SCALE,
@@ -150,18 +150,6 @@ def _minor_quantity(raw: str, unit: str, field: str) -> int:
     return minor
 
 
-def _shape(ingredient: Ingredient, quantity: int) -> dict[str, object]:
-    """The contract's ingredient shape, in the contract's key order."""
-    return {
-        "id": ingredient.id,
-        "name": ingredient.name,
-        "unit_of_measure": ingredient.unit_of_measure,
-        "quantity": format_quantity(quantity, ingredient.unit_of_measure),
-        "min_stock_quantity": format_quantity(ingredient.min_stock_quantity, ingredient.unit_of_measure),
-        "is_low_stock": quantity < ingredient.min_stock_quantity,  # FR-004: "falls below"
-    }
-
-
 def _movement_row(movement: StockMovement) -> dict[str, object]:
     """One movement in the contract's shape, in the contract's key order (FR-005).
 
@@ -256,20 +244,10 @@ def create_ingredients_router() -> APIRouter:
                 f"low_stock={low_stock!r} is not a filter: use low_stock=true, low_stock=false or low_stock=all",
             )
 
-        # `is_low_stock` is decided here, in the query, so no client has to compare
-        # quantity with the minimum (FR-004, SC-001).
-        query = select(Ingredient, IngredientStock.quantity).join(
-            IngredientStock, IngredientStock.ingredient_id == Ingredient.id
-        )
-        if filter_value == "true":
-            query = query.where(IngredientStock.quantity < Ingredient.min_stock_quantity)
-        elif filter_value == "false":
-            query = query.where(IngredientStock.quantity >= Ingredient.min_stock_quantity)
-
-        return [
-            _shape(ingredient, quantity)
-            for ingredient, quantity in session.execute(query.order_by(Ingredient.name)).all()
-        ]
+        # `is_low_stock` is decided here, in the query and in the shared row builder
+        # (`services/stock.py`), so no client has to compare quantity with the
+        # minimum, and the stock page prints the identical figures (FR-004, SC-001).
+        return list_stock(session, low_stock=filter_value)
 
     @router.post("", status_code=201)
     def create_ingredient(
@@ -301,7 +279,7 @@ def create_ingredients_router() -> APIRouter:
                 # The balance row is created with the ingredient: a new ingredient
                 # starts at 0.000, so its history reconciles from the first movement.
                 session.add(IngredientStock(ingredient_id=ingredient.id, quantity=0))
-                return _shape(ingredient, 0)
+                return ingredient_row(ingredient, 0)
         except IntegrityError:
             raise DomainError(VALIDATION_ERROR, f"an ingredient named {name!r} already exists") from None
 
@@ -351,7 +329,7 @@ def create_ingredients_router() -> APIRouter:
 
                 ingredient.name = name
                 ingredient.min_stock_quantity = minimum
-                return _shape(ingredient, quantity)
+                return ingredient_row(ingredient, quantity)
         except IntegrityError:
             # A name taken between the duplicate check and the commit is still a
             # bad request, not a server failure.

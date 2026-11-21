@@ -19,7 +19,8 @@ Config comes from the environment, so the same factory serves the CLI
 
 `api/ingredients.py` (T020) mounts here; the remaining resource routers
 (`api/recipes.py`, `api/production.py`, `api/summaries.py`, `api/backup.py`) mount
-here as their tasks land (T021+).
+here as their tasks land (T021+). Server-rendered pages mount as routers too:
+`ui/stock.py` (T023) adds `GET /stock`.
 """
 
 import logging
@@ -41,6 +42,7 @@ from app.auth import AuthConfig, add_origin_guard, create_auth_router
 from app.db import build_engine, session_factory
 from app.errors import DomainError, envelope
 from app.models import create_schema
+from app.ui.stock import create_stock_router
 
 logger = logging.getLogger("crepos")
 
@@ -192,6 +194,7 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
     register_error_handlers(app)
     app.include_router(create_auth_router())
     app.include_router(create_ingredients_router())
+    app.include_router(create_stock_router())
 
     @app.get("/")
     def dashboard(request: Request):

@@ -17,8 +17,9 @@ Config comes from the environment, so the same factory serves the CLI
 | `CREPOS_CURRENCY` | the one currency, fixed at setup |
 | `CREPOS_SECRET_KEY` | signs the session cookie |
 
-The resource routers (`api/ingredients.py`, `api/recipes.py`, `api/production.py`,
-`api/summaries.py`, `api/backup.py`) mount here as their tasks land (T021+).
+`api/ingredients.py` (T020) mounts here; the remaining resource routers
+(`api/recipes.py`, `api/production.py`, `api/summaries.py`, `api/backup.py`) mount
+here as their tasks land (T021+).
 """
 
 import logging
@@ -35,6 +36,7 @@ from fastapi.responses import JSONResponse
 from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.api.ingredients import create_ingredients_router
 from app.auth import AuthConfig, add_origin_guard, create_auth_router
 from app.db import build_engine, session_factory
 from app.errors import DomainError, envelope
@@ -189,6 +191,7 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
     add_origin_guard(app, app.state.auth)
     register_error_handlers(app)
     app.include_router(create_auth_router())
+    app.include_router(create_ingredients_router())
 
     @app.get("/")
     def dashboard(request: Request):

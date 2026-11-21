@@ -57,6 +57,29 @@ def to_minor(value: str | int | Decimal, unit: str) -> int:
     return int(minor)
 
 
+def quantity_step(unit: str) -> int:
+    """The smallest quantity the API can record for `unit`, in minor units.
+
+    The contract renders quantities at 3 dp, so anything finer than 1/1000 of the
+    unit (a gram for kg, a millilitre for L, one piece) cannot round-trip through
+    the API: accepting it would store a balance the contract cannot display.
+    """
+    return max(1, _scale_for(unit) // 1000)
+
+
+def format_quantity(minor_units: int, unit: str) -> str:
+    """Render a stored minor-unit integer as the contract's 3 dp decimal string.
+
+    Every supported unit's minor step is at most 1/1000 of the unit (kg -> mg,
+    L -> mL, pieces -> 1), so the division is exact at 3 dp and no figure is
+    rounded away: `"10.000"`, `"1.200"`, `"6.000"` (contracts/http-api.md).
+    Negative values render with a leading sign, for movement deltas.
+    """
+    scale = _scale_for(unit)
+    minor = _as_minor_int("quantity", minor_units)
+    return str((Decimal(minor) / Decimal(scale)).quantize(Decimal("0.001")))
+
+
 def ceil_quantity(quantity_per_batch: int, plates: int, plates_per_batch: int) -> int:
     """Ingredient share for `plates` plates, rounded UP to the minor unit (INV-6).
 

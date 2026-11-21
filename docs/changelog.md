@@ -2,6 +2,26 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Stock entry forms and ledger on `GET /stock` (T024)
+
+- Each ingredient on the stock page now has three forms — receipt (quantity, unit
+  cost, optional supplier), waste (quantity, reason) and correction (signed
+  adjustment, optional reason) — that post JSON straight to
+  `/api/ingredients/{id}/receipts|waste|corrections`. There is no page-only write
+  route: every entry goes through `services/stock.py::apply_movement` exactly as
+  an API client's request does, so the page inherits the same validation and the
+  same rejection messages (INV-1, FR-002, FR-003).
+- Under each form the page prints the item's movement ledger, newest first: the
+  stored signed quantity, the price in force at entry (or `no price recorded`),
+  the staff member who entered it and the stored ISO-8601 timestamp. Rows are
+  built by the one `movement_row` renderer the POST response and
+  `GET /api/ingredients/{id}/movements` use, so the ledger on screen and the ledger
+  in the JSON are the same rows — nothing is re-derived or rounded for display
+  (FR-003, FR-005).
+- The newest 20 movements are shown and the rest are linked, never dropped: the
+  summary line states the total movement count, and the sum of the printed
+  quantities equals the balance above it (SC-002).
+
 ## Stock overview page (`GET /stock`)
 
 - One screen now shows every ingredient's balance, unit of measure, minimum level

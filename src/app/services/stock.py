@@ -1,5 +1,6 @@
 """The one stock mutation path (research R5; INV-1, INV-4, INV-5), plus the balance
-reads the API and the stock page share.
+and ledger reads the API and the stock page share (`ingredient_row`, `movement_row`
+are the only places a stock figure is turned into text).
 
 `apply_movement` is the only code allowed to change an `IngredientStock`
 quantity, and every call runs in one transaction that writes the `StockMovement`
@@ -45,7 +46,8 @@ from app.models import utc_now
 from app.models.ingredient import Ingredient, IngredientPrice, IngredientStock
 from app.models.movement import MovementType, StockMovement
 from app.models.user import User
-from app.units import format_quantity
+from app.times import format_timestamp
+from app.units import format_cents, format_quantity
 
 # The sign each type is allowed to carry (§StockMovement, data-model.md).
 ALLOWED_SIGNS = {
@@ -97,6 +99,30 @@ def list_stock(session: Session, *, low_stock: str = "all") -> list[dict[str, ob
         ingredient_row(ingredient, quantity)
         for ingredient, quantity in session.execute(query.order_by(Ingredient.name)).all()
     ]
+
+
+def movement_row(movement: StockMovement) -> dict[str, object]:
+    """One movement in the contract's shape, in the contract's key order (FR-005).
+
+    Shared by the three movement POST routes, the history endpoint and the stock
+    page (T024): the row that was written, the row the API returns and the row the
+    screen prints are built by this one function, so the ledger can never read two
+    different ways (FR-003: history is never silently rewritten).
+    """
+    return {
+        "id": movement.id,
+        "type": movement.type.name,
+        "quantity_signed": format_quantity(movement.quantity_signed, movement.ingredient.unit_of_measure),
+        "unit_cost": format_cents(movement.unit_cost_cents),
+        "user": {
+            "id": movement.user.id,
+            "login_name": movement.user.login_name,
+            "display_name": movement.user.display_name,
+        },
+        "created_at": format_timestamp(movement.created_at),  # stored naive UTC, rendered with an offset
+        "source_ref": movement.source_ref,
+        "price_unknown": movement.price_unknown,
+    }
 
 
 def _movement_type(value: object) -> MovementType:

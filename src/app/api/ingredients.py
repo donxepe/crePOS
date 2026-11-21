@@ -38,12 +38,9 @@ from app.auth import current_user, get_session
 from app.db import begin_immediate
 from app.errors import NOT_FOUND, VALIDATION_ERROR, DomainError
 from app.models import Ingredient, IngredientStock, MovementType, StockMovement, User
-from app.services.stock import apply_movement, ingredient_row, list_stock
-from app.times import format_timestamp
+from app.services.stock import apply_movement, ingredient_row, list_stock, movement_row
 from app.units import (
     UNIT_SCALE,
-    format_cents,
-    format_quantity,
     quantity_step,
     to_cents,
     to_minor,
@@ -148,29 +145,6 @@ def _minor_quantity(raw: str, unit: str, field: str) -> int:
             [f"smallest step for {unit}: {Decimal(step) / Decimal(UNIT_SCALE[unit])} {unit}"],
         )
     return minor
-
-
-def _movement_row(movement: StockMovement) -> dict[str, object]:
-    """One movement in the contract's shape, in the contract's key order (FR-005).
-
-    Used by every movement route: the POST that recorded it and the history that
-    lists it render the identical row, so the ledger cannot read two different
-    ways depending on which endpoint the client hit.
-    """
-    return {
-        "id": movement.id,
-        "type": movement.type.name,
-        "quantity_signed": format_quantity(movement.quantity_signed, movement.ingredient.unit_of_measure),
-        "unit_cost": format_cents(movement.unit_cost_cents),
-        "user": {
-            "id": movement.user.id,
-            "login_name": movement.user.login_name,
-            "display_name": movement.user.display_name,
-        },
-        "created_at": format_timestamp(movement.created_at),  # stored naive UTC, rendered with an offset
-        "source_ref": movement.source_ref,
-        "price_unknown": movement.price_unknown,
-    }
 
 
 def _reject_movement_fields(extra: dict[str, object], allowed: tuple[str, ...], endpoint: str) -> None:
@@ -374,7 +348,7 @@ def create_ingredients_router() -> APIRouter:
                 unit_cost_cents=unit_cost,
                 source_ref=_note(payload.supplier),
             )
-            return _movement_row(movement)
+            return movement_row(movement)
 
     @router.post("/{ingredient_id}/waste", status_code=201)
     def record_waste(
@@ -403,7 +377,7 @@ def create_ingredients_router() -> APIRouter:
                 user_id=user.id,
                 source_ref=_note(payload.reason),
             )
-            return _movement_row(movement)
+            return movement_row(movement)
 
     @router.post("/{ingredient_id}/corrections", status_code=201)
     def record_correction(
@@ -433,7 +407,7 @@ def create_ingredients_router() -> APIRouter:
                 user_id=user.id,
                 source_ref=payload.reason.strip() if payload.reason else None,
             )
-            return _movement_row(movement)
+            return movement_row(movement)
 
     # --- the history behind a balance (FR-005) --------------------------------
 
@@ -453,7 +427,7 @@ def create_ingredients_router() -> APIRouter:
         the complete history, which is exactly what makes
         `quantity == initial + Σ quantity_signed` hold for the client.
 
-        The rows are rendered by the same `_movement_row` the POST routes use, so
+        The rows are rendered by the same `movement_row` the POST routes use, so
         the history cannot disagree with the entry that created it.
         """
         cursor = _history_cursor(before) if before is not None else None
@@ -474,6 +448,6 @@ def create_ingredients_router() -> APIRouter:
         if page is not None:
             query = query.limit(page)
 
-        return [_movement_row(movement) for movement in session.execute(query).scalars()]
+        return [movement_row(movement) for movement in session.execute(query).scalars()]
 
     return router

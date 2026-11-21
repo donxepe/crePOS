@@ -13,13 +13,18 @@ in under 10 seconds, without manual arithmetic." At the HTTP boundary that means
   (FR-004), and items below the minimum come first, so the reordering list is
   readable at a glance (SC-001, SC-006);
 * nothing on the page is computed from floats or re-derived from history: the
-  displayed balance is the materialized `IngredientStock` quantity.
+  displayed balance is the materialized `IngredientStock` quantity;
+* the entry forms under the table post to the movement endpoints themselves, and
+  the ledger printed beside them shows each stored movement's exact signed
+  quantity, the staff member who entered it and its timestamp (T024, FR-002,
+  FR-003, FR-005).
 
 Isolation (Principle III): every test gets its own database in `tmp_path`.
 """
 
 import re
 from collections.abc import Iterator
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -27,6 +32,7 @@ from fastapi.testclient import TestClient
 
 from app.cli import init_database, seed_demo
 from app.main import create_app
+from app.ui.stock import RECENT_MOVEMENTS
 
 BASE_URL = "http://testserver"  # TestClient's own host: the Origin the guard accepts
 ORIGIN = {"Origin": BASE_URL}
@@ -161,3 +167,128 @@ def test_a_kitchen_with_no_ingredients_says_so_instead_of_rendering_an_empty_tab
 
     assert "<tr class=\"stock-row" not in page, "no rows without ingredients"
     assert "No ingredients yet" in page
+
+
+# --- T024: entry forms and the ledger printed beside them (FR-002, FR-003, FR-005) ---
+
+ARTICLE_RE = re.compile(r'<article class="item" data-ingredient-id="(\d+)">(.*?)</article>', re.DOTALL)
+FORM_RE = re.compile(r'<form class="movement" action="([^"]+)" data-kind="([a-z]+)">(.*?)</form>', re.DOTALL)
+INPUT_RE = re.compile(r'<input name="([a-z_]+)"', re.DOTALL)
+MOVEMENT_RE = re.compile(r'<li class="movement" data-movement-id="(\d+)" data-type="([A-Z_]+)">(.*?)</li>', re.DOTALL)
+SPANS = re.compile(r'<span class="([a-z-]+)">(.*?)</span>', re.DOTALL)
+TIME_RE = re.compile(r'<time class="movement-time">(.*?)</time>')
+
+# The payload keys each contract endpoint accepts (contracts/http-api.md).
+CONTRACT_FIELDS = {
+    "receipts": {"quantity", "unit_cost", "supplier"},
+    "waste": {"quantity", "reason"},
+    "corrections": {"delta", "reason"},
+}
+
+
+def _items(page: str) -> dict[int, str]:
+    """The per-ingredient entry panel, keyed by ingredient id."""
+    return {int(ingredient_id): body for ingredient_id, body in ARTICLE_RE.findall(page)}
+
+
+def _history(body: str) -> list[dict[str, object]]:
+    """The rendered ledger lines of one panel, as `{field: text}` in printed order."""
+    lines = []
+    for movement_id, movement_type, movement in MOVEMENT_RE.findall(body):
+        fields = {name.removeprefix("movement-"): text.strip() for name, text in SPANS.findall(movement)}
+        fields["id"] = int(movement_id)
+        fields["type"] = movement_type
+        fields["time"] = TIME_RE.search(movement).group(1).strip()
+        lines.append(fields)
+    return lines
+
+
+def test_every_ingredient_has_the_three_forms_posting_to_the_movement_endpoints(session: TestClient):
+    page = session.get("/stock").text
+    api_items = session.get("/api/ingredients?low_stock=all").json()
+    items = _items(page)
+
+    assert set(items) == {item["id"] for item in api_items}, "one entry panel per ingredient on file"
+    for item in api_items:
+        forms = FORM_RE.findall(items[item["id"]])
+        kinds = {kind: (action, body) for action, kind, body in forms}
+        assert set(kinds) == {"receipts", "waste", "corrections"}, f"{item['name']}: {sorted(kinds)}"
+        for kind, (action, body) in kinds.items():
+            # The page writes through the T021 endpoints themselves, never a page-only route.
+            assert action == f"/api/ingredients/{item['id']}/{kind}", f"{item['name']} {kind}: action {action}"
+            sent = set(INPUT_RE.findall(body))
+            assert sent == CONTRACT_FIELDS[kind], f"{item['name']} {kind}: form sends {sorted(sent)}"
+
+
+def test_a_recorded_movement_is_printed_with_the_exact_stored_quantity_user_and_time(session: TestClient):
+    butter_id = next(i["id"] for i in session.get("/api/ingredients?low_stock=all").json() if i["name"] == "Butter")
+    session.post(
+        f"/api/ingredients/{butter_id}/receipts",
+        json={"quantity": "3.250", "unit_cost": "5.40", "supplier": "Dairy Co"},
+        headers=ORIGIN,
+    )
+    session.post(
+        f"/api/ingredients/{butter_id}/waste",
+        json={"quantity": "0.500", "reason": "expired"},
+        headers=ORIGIN,
+    )
+    session.post(
+        f"/api/ingredients/{butter_id}/corrections",
+        json={"delta": "-0.250", "reason": "counted wrong"},
+        headers=ORIGIN,
+    )
+
+    api_rows = session.get(f"/api/ingredients/{butter_id}/movements").json()
+    printed = _history(_items(session.get("/stock").text)[butter_id])
+
+    assert len(printed) == len(api_rows), "every movement is on the page, newest first"
+    for printed_line, api_row in zip(printed, api_rows):
+        assert printed_line["quantity"] == f"{api_row['quantity_signed']} kg", (
+            f"movement {api_row['id']}: page prints {printed_line['quantity']!r}, API {api_row['quantity_signed']!r}"
+        )
+        assert printed_line["type"] == api_row["type"]
+        assert printed_line["user"] == api_row["user"]["display_name"], "FR-003 attribution is on the page"
+        assert printed_line["time"] == api_row["created_at"], "the timestamp is the stored one, offset and all"
+        if api_row["source_ref"]:
+            assert api_row["source_ref"] in printed_line["ref"]
+    assert api_rows[0]["type"] == "CORRECTION" and printed[0]["quantity"] == "-0.250 kg"
+
+
+def test_the_printed_history_sums_to_the_balance_on_the_page(session: TestClient):
+    butter_id = next(i["id"] for i in session.get("/api/ingredients?low_stock=all").json() if i["name"] == "Butter")
+    for quantity in ("2.000", "1.000"):
+        session.post(
+            f"/api/ingredients/{butter_id}/receipts",
+            json={"quantity": quantity, "unit_cost": "5.00"},
+            headers=ORIGIN,
+        )
+    session.post(f"/api/ingredients/{butter_id}/waste", json={"quantity": "0.800", "reason": "spilled"}, headers=ORIGIN)
+
+    page = session.get("/stock").text
+    body = _items(page)[butter_id]
+    total = sum(Decimal(line["quantity"].split()[0]) for line in _history(body))
+    shown = next(row for row in _rows(page) if row["name"] == "Butter")
+
+    assert f"{total} kg" == shown["quantity"], f"history sums to {total} but the page prints {shown['quantity']}"
+    assert total == sum(Decimal(row["quantity_signed"]) for row in session.get(f"/api/ingredients/{butter_id}/movements").json()), (
+        "the printed ledger and the API ledger sum to the same balance (INV-1, FR-005)"
+    )
+
+
+def test_a_long_ledger_is_shown_with_its_older_rows_linked_not_dropped(session: TestClient):
+    butter_id = next(i["id"] for i in session.get("/api/ingredients?low_stock=all").json() if i["name"] == "Butter")
+    for _ in range(RECENT_MOVEMENTS + 5):
+        session.post(
+            f"/api/ingredients/{butter_id}/corrections",
+            json={"delta": "0.001", "reason": "tick"},
+            headers=ORIGIN,
+        )
+
+    page = session.get("/stock").text
+    body = _items(page)[butter_id]
+    printed = _history(body)
+    ledger = session.get(f"/api/ingredients/{butter_id}/movements").json()
+    assert len(printed) == RECENT_MOVEMENTS, f"the page prints the newest {RECENT_MOVEMENTS}, got {len(printed)}"
+    assert f"{len(ledger)} movement(s)" in body, "the total is stated, not silently reduced"
+    assert f"and {len(ledger) - RECENT_MOVEMENTS} older movement(s): <a href=\"/api/ingredients/{butter_id}/movements\">" in page
+    assert printed[0]["id"] == ledger[0]["id"], "the newest printed line is the newest movement in the ledger"

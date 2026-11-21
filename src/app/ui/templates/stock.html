@@ -18,6 +18,25 @@
       .badge.low { background: #b3261e; color: #fff; }
       .badge.ok { background: #e9eef2; color: #38424d; }
       .empty { color: #5a6270; }
+
+      /* entry forms and the ledger behind each balance (T024) */
+      .item { border: 1px solid #d8dde3; border-radius: 8px; padding: 0.9rem 1rem; margin-top: 1rem; max-width: 760px; }
+      .item h3 { margin: 0 0 0.5rem; font-size: 1rem; }
+      .item h3 .balance { font-variant-numeric: tabular-nums; color: #38424d; font-weight: 600; }
+      form.movement { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin: 0.4rem 0; }
+      form.movement label { font-size: 0.85rem; color: #5a6270; }
+      form.movement input { padding: 0.4rem 0.5rem; border: 1px solid #c3ccd4; border-radius: 6px; font: inherit; }
+      form.movement button { padding: 0.45rem 0.8rem; border: 0; border-radius: 6px; background: #3b5569; color: #fff; font: inherit; }
+      .movement-status { margin: 0.35rem 0 0; font-size: 0.85rem; }
+      .movement-status.error { color: #b3261e; }
+      .movement-status.ok { color: #245c3a; }
+      details { margin-top: 0.6rem; }
+      summary { font-size: 0.85rem; color: #5a6270; }
+      ol.history { list-style: none; margin: 0.6rem 0 0; padding: 0; }
+      ol.history li { display: flex; flex-wrap: wrap; gap: 0.5rem; padding: 0.35rem 0; border-bottom: 1px solid #e6eaef; font-size: 0.85rem; }
+      .movement-type { font-weight: 600; }
+      .movement-quantity { font-variant-numeric: tabular-nums; }
+      .older { font-size: 0.8rem; color: #5a6270; margin-top: 0.5rem; }
     </style>
   </head>
   <body>
@@ -59,9 +78,139 @@
             {% endfor %}
           </tbody>
         </table>
+
+        <h2>Record a movement</h2>
+        {% for row in rows %}
+          <article class="item" data-ingredient-id="{{ row.id }}">
+            <h3>{{ row.name }} <span class="balance">{{ row.quantity }} {{ row.unit_of_measure }} on hand</span></h3>
+
+            <form class="movement" action="/api/ingredients/{{ row.id }}/receipts" data-kind="receipts">
+              <label>Quantity ({{ row.unit_of_measure }})
+                <input name="quantity" type="text" inputmode="decimal" placeholder="10.000" required>
+              </label>
+              <label>Unit cost ({{ currency }})
+                <input name="unit_cost" type="text" inputmode="decimal" placeholder="0.60" required>
+              </label>
+              <label>Supplier (optional)
+                <input name="supplier" type="text" placeholder="Mill">
+              </label>
+              <button type="submit">Record receipt</button>
+              <p class="movement-status" role="status" hidden></p>
+            </form>
+
+            <form class="movement" action="/api/ingredients/{{ row.id }}/waste" data-kind="waste">
+              <label>Quantity wasted ({{ row.unit_of_measure }})
+                <input name="quantity" type="text" inputmode="decimal" placeholder="0.500" required>
+              </label>
+              <label>Reason
+                <input name="reason" type="text" placeholder="expired" required>
+              </label>
+              <button type="submit">Record waste</button>
+              <p class="movement-status" role="status" hidden></p>
+            </form>
+
+            <form class="movement" action="/api/ingredients/{{ row.id }}/corrections" data-kind="corrections">
+              <label>Adjustment ({{ row.unit_of_measure }}), signed
+                <input name="delta" type="text" inputmode="decimal" placeholder="-0.250" required>
+              </label>
+              <label>Reason (optional)
+                <input name="reason" type="text" placeholder="counted wrong">
+              </label>
+              <button type="submit">Record correction</button>
+              <p class="movement-status" role="status" hidden></p>
+            </form>
+
+            {% set history = movements.get(row.id, []) %}
+            {% set total = totals.get(row.id, 0) %}
+            <details open>
+              <summary>History — {{ total }} movement(s); the sum of these quantities is the balance above</summary>
+              {% if history %}
+                <ol class="history">
+                  {% for move in history %}
+                    <li class="movement" data-movement-id="{{ move.id }}" data-type="{{ move.type }}">
+                      <span class="movement-type">{{ move.type }}</span>
+                      <span class="movement-quantity">{{ move.quantity_signed }} {{ row.unit_of_measure }}</span>
+                      <span class="movement-cost">{% if move.price_unknown %}no price recorded{% else %}{{ move.unit_cost }} {{ currency }} at entry{% endif %}</span>
+                      <span class="movement-user">{{ move.user.display_name }}</span>
+                      <time class="movement-time">{{ move.created_at }}</time>
+                      {% if move.source_ref %}<span class="movement-ref">{{ move.source_ref }}</span>{% endif %}
+                    </li>
+                  {% endfor %}
+                </ol>
+                {% if total > history | length %}
+                  <p class="older">…and {{ total - (history | length) }} older movement(s): <a href="/api/ingredients/{{ row.id }}/movements">full ledger</a></p>
+                {% endif %}
+              {% else %}
+                <p class="empty">No movements recorded yet — every receipt, waste or correction will appear here with who entered it and when.</p>
+              {% endif %}
+            </details>
+          </article>
+        {% endfor %}
       {% else %}
         <p class="empty">No ingredients yet — add one to start tracking stock.</p>
       {% endif %}
     </main>
+
+    <script>
+      // The form fields are the contract's payload keys, so the page writes through
+      // the same endpoints and validation an API client uses (INV-1: no second
+      // write path). After a successful post the page reloads and re-reads the
+      // balance and the ledger from the database instead of adding the numbers
+      // up in the browser — what is shown is always what was stored.
+      const PAYLOAD_FIELDS = {
+        receipts: { required: ["quantity", "unit_cost"], optional: ["supplier"] },
+        waste: { required: ["quantity", "reason"], optional: [] },
+        corrections: { required: ["delta"], optional: ["reason"] },
+      };
+
+      document.querySelectorAll("form.movement").forEach((form) => {
+        const status = form.querySelector(".movement-status");
+
+        function show(message, kind) {
+          status.textContent = message;
+          status.className = `movement-status ${kind}`;
+          status.hidden = false;
+        }
+
+        form.addEventListener("submit", async (event) => {
+          event.preventDefault();
+          const fields = PAYLOAD_FIELDS[form.dataset.kind];
+          const payload = {};
+          const missing = [];
+          for (const name of fields.required) {
+            const value = form.elements[name].value.trim();
+            if (value) {
+              payload[name] = value;
+            } else {
+              missing.push(name);
+            }
+          }
+          for (const name of fields.optional) {
+            const value = form.elements[name].value.trim();
+            if (value) payload[name] = value;
+          }
+          if (missing.length) {
+            show(`Fill in ${missing.join(" and ")}.`, "error");
+            return;
+          }
+
+          try {
+            const response = await fetch(form.action, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify(payload),
+            });
+            if (!response.ok) {
+              const body = await response.json().catch(() => null);
+              show(body && body.error ? body.error.message : `The kitchen refused the entry (${response.status}).`, "error");
+              return;
+            }
+            window.location.reload();
+          } catch (error) {
+            show(`Could not record the entry: ${error.message}`, "error");
+          }
+        });
+      });
+    </script>
   </body>
 </html>

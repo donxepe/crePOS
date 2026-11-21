@@ -13,8 +13,9 @@ the fix (constitution Quality Standards, `app.main.load_config`).
 There is no second seeding path: `seed-demo` writes the fixture through the same
 entities and the same `BEGIN IMMEDIATE` transaction the stock service uses (T019), so
 every seeded balance is explained by a movement row (INV-1) and a hand check against
-`quickstart.md` is meaningful. Recipe lines are only created after their ingredient
-has a price row (FR-014, INV-7).
+`quickstart.md` is meaningful. The demo recipe is saved with
+`app.services.recipes.save_version` (T028), so its lines get the same price check
+(FR-014, INV-7) and the same version numbering as any API save.
 
 Feature `002-db-backup` adds `backup-now` / `backup-status` / `backup-verify` subparsers
 here; nothing else in the app is reachable from the CLI.
@@ -34,6 +35,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db import begin_immediate, build_engine, session_factory
+from app.errors import DomainError
 from app.main import DEFAULT_DB_PATH, load_config
 from app.models import (
     Ingredient,
@@ -41,13 +43,12 @@ from app.models import (
     IngredientStock,
     MovementType,
     Recipe,
-    RecipeLine,
-    RecipeVersion,
     StockMovement,
     User,
     create_schema,
 )
 from app.models.user import hash_password
+from app.services.recipes import save_version
 from app.units import to_cents, to_minor
 
 # The account quickstart.md logs in with; `seed-demo` creates it if it is absent.
@@ -135,12 +136,12 @@ def seed_demo(
                 else f"staff account {user.login_name!r} already existed",
             ]
 
-            ingredient_ids: dict[str, int] = {}
+            ingredients: dict[str, Ingredient] = {}
             for spec in DEMO_INGREDIENTS:
                 existing = session.scalar(select(Ingredient).where(Ingredient.name == spec["name"]))
                 if existing is not None:
                     report.append(f"ingredient {spec['name']!r} already present; left untouched")
-                    ingredient_ids[spec["name"]] = existing.id
+                    ingredients[spec["name"]] = existing
                     continue
                 quantity = to_minor(spec["quantity"], spec["unit"])
                 unit_cost = to_cents(spec["unit_cost"])
@@ -165,7 +166,7 @@ def seed_demo(
                         source_ref="seed-demo",
                     )
                 )
-                ingredient_ids[spec["name"]] = ingredient.id
+                ingredients[spec["name"]] = ingredient
                 report.append(
                     f"{spec['name']}: {spec['quantity']} {spec['unit']} in stock, "
                     f"min {spec['min_stock']}, price {spec['unit_cost']}/{spec['unit']}"
@@ -178,34 +179,24 @@ def seed_demo(
                 recipe = Recipe(name=DEMO_RECIPE["name"])
                 session.add(recipe)
                 session.flush()
-                version = RecipeVersion(
-                    recipe_id=recipe.id,
-                    version=1,
+                # The fixture is saved through the same version-append path the API
+                # uses (T028): the price check and the version numbering are not
+                # re-implemented here (FR-014, INV-3).
+                version = save_version(
+                    session,
+                    recipe.id,
                     plates_per_batch=DEMO_RECIPE["plates_per_batch"],
                     selling_price_cents=to_cents(DEMO_RECIPE["selling_price"]),
+                    lines=[
+                        {
+                            "ingredient_id": ingredients[name].id,
+                            "quantity_per_batch": to_minor(quantity_per_batch, ingredients[name].unit_of_measure),
+                        }
+                        for name, quantity_per_batch in DEMO_RECIPE["lines"]
+                    ],
                 )
-                session.add(version)
-                session.flush()
-                recipe.current_version_id = version.id
-                for name, quantity_per_batch in DEMO_RECIPE["lines"]:
-                    ingredient = session.get(Ingredient, ingredient_ids[name])
-                    # FR-014 / INV-7: a line with no price row could never be costed.
-                    if session.scalar(
-                        select(IngredientPrice).where(IngredientPrice.ingredient_id == ingredient.id).limit(1)
-                    ) is None:
-                        raise ValueError(
-                            f"cannot seed recipe line {name!r}: it has no price row "
-                            "(add a receipt before saving a recipe)"
-                        )
-                    session.add(
-                        RecipeLine(
-                            recipe_version_id=version.id,
-                            ingredient_id=ingredient.id,
-                            quantity_per_batch=to_minor(quantity_per_batch, ingredient.unit_of_measure),
-                        )
-                    )
                 report.append(
-                    f"recipe {DEMO_RECIPE['name']!r} v1: {DEMO_RECIPE['plates_per_batch']} plates per batch "
+                    f"recipe {DEMO_RECIPE['name']!r} v{version.version}: {DEMO_RECIPE['plates_per_batch']} plates per batch "
                     f"at {DEMO_RECIPE['selling_price']} per plate"
                 )
     finally:
@@ -309,8 +300,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
 
         return serve(db_path, args.host, args.port)
-    except ValueError as exc:
-        # Startup validation failure: say what is wrong, where, and how to fix it.
+    except (ValueError, DomainError) as exc:
+        # Startup or fixture validation failure: say what is wrong, where, and how to fix it.
         print(f"error: {exc}", file=sys.stderr)
         return 1
 

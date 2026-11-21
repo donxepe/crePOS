@@ -9,8 +9,9 @@ minor units like every other quantity in the database (research R3): `quantity_p
 for `kg` is milligrams, for `L` millilitres, for `pieces` whole pieces.
 
 Cost is never stored on a version — it is derived from the effective-dated
-`IngredientPrice` rows (research R4), which is why FR-014 requires a price row before a
-line can be saved (INV-7). `cli seed-demo` and the recipe service both enforce that.
+`IngredientPrice` rows (research R4), which is why FR-014 requires a price row before
+a line can be saved (INV-7). That check lives in `services/recipes.py::save_version`
+(T028), the only save path — `cli seed-demo` calls it rather than writing rows itself.
 """
 
 from datetime import datetime

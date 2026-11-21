@@ -2,6 +2,24 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Recipe API: versions, costs and plate projections (`/api/recipes`) (T029)
+
+- `GET /api/recipes` now lists every dish with its current version's
+  `cost_per_batch`, `cost_per_plate` and `margin` computed from the prices in force
+  right now, so raising butter's unit cost changes the per-plate figure in the same
+  session (Scenario E: 2.04 / 0.11 / 2.89 after 5.00 → 5.50).
+- `POST /api/recipes` creates a dish at version 1 and `PUT /api/recipes/{id}`
+  appends version N+1 — a save never edits a version, so an entry logged against
+  version 1 keeps version 1's quantities (FR-007, INV-3). A save refused with
+  `MISSING_PRICE` leaves nothing behind: no recipe row, no version, no movement.
+- `GET /api/recipes/{id}/versions` costs each version at its own `created_at`, not
+  at today's price, and `POST /api/recipes/{id}/requirements {plates}` projects
+  per-plate quantities with the same `ceil_quantity` round-up the production logger
+  uses, so a projection is exactly what logging the batch will deduct (INV-6).
+- All quantity and money fields in the request bodies are validated in one place
+  (`api/parsing.py`, shared with the ingredient routes): a quantity finer than 3 dp
+  or a money amount finer than 2 dp is refused by name, never silently rounded.
+
 ## Stock entry forms and ledger on `GET /stock` (T024)
 
 - Each ingredient on the stock page now has three forms — receipt (quantity, unit

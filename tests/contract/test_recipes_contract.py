@@ -270,10 +270,15 @@ def test_a_fractional_batch_rounds_up_per_line_and_drops_no_residue(session: Tes
         assert payload["required"] == [{"ingredient_id": flour["id"], "quantity": expected}], (
             f"{plates} plates of a 3-plate batch: expected {expected}, got {payload['required']!r}"
         )
-        minor = to_minor(expected, "kg")
+        stored = ceil_quantity(BATTER_PER_BATCH_MG, plates, 3)
         exact = Decimal(BATTER_PER_BATCH_MG) * plates / Decimal(3)
-        assert Decimal(minor) > exact, f"{plates} plates: {minor} mg does not cover the true share {exact}"
-        assert Decimal(minor) - exact < 1, f"{plates} plates: {minor} mg over-deducts by more than one minor unit"
+        # The residue is checked against the integer `ceil_quantity` produces, not
+        # against the 3 dp string: contracts/http-api.md states the rendered string is
+        # a display of the stored minor-unit integer and that no arithmetic is ever
+        # performed on it ("0.033" is 33334 mg shown at gram resolution).
+        assert Decimal(stored) > exact, f"{plates} plates: {stored} mg does not cover the true share {exact}"
+        assert Decimal(stored) - exact < 1, f"{plates} plates: {stored} mg over-deducts by more than one minor unit"
+        assert format_quantity(stored, "kg") == expected, f"{plates} plates: {stored} mg must render as {expected}"
         projections[plates] = payload
 
     # 7 plates of a 3-plate batch is 2.33 batches, not 3 whole batches (0.300 kg): the

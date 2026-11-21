@@ -25,7 +25,6 @@ movement leaves both the stock and the ledger untouched. `GET /{id}/movements`
 the POST response and in the history.
 """
 
-from decimal import Decimal
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
@@ -34,17 +33,13 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
+from app.api.parsing import parse_money, parse_quantity
 from app.auth import current_user, get_session
 from app.db import begin_immediate
 from app.errors import NOT_FOUND, VALIDATION_ERROR, DomainError
 from app.models import Ingredient, IngredientStock, MovementType, StockMovement, User
 from app.services.stock import apply_movement, ingredient_row, list_stock, movement_row
-from app.units import (
-    UNIT_SCALE,
-    quantity_step,
-    to_cents,
-    to_minor,
-)
+from app.units import UNIT_SCALE
 
 # The three filter values the contract admits (contracts/http-api.md).
 LOW_STOCK_FILTERS = ("true", "false", "all")
@@ -131,20 +126,6 @@ def _clean_name(raw: str) -> str:
     return name
 
 
-def _minor_quantity(raw: str, unit: str, field: str) -> int:
-    """A contract decimal string -> integer minor units, or a `VALIDATION_ERROR` naming the field."""
-    try:
-        minor = to_minor(raw, unit)
-    except (ValueError, TypeError) as exc:
-        raise DomainError(VALIDATION_ERROR, f"{field} {raw!r} is not a valid quantity for {unit}: {exc}") from None
-    step = quantity_step(unit)
-    if minor % step:
-        raise DomainError(
-            VALIDATION_ERROR,
-            f"{field} {raw!r} {unit} is finer than the kitchen can record: quantities are stored to 3 decimal places",
-            [f"smallest step for {unit}: {Decimal(step) / Decimal(UNIT_SCALE[unit])} {unit}"],
-        )
-    return minor
 
 
 def _reject_movement_fields(extra: dict[str, object], allowed: tuple[str, ...], endpoint: str) -> None:
@@ -195,7 +176,7 @@ def _history_limit(raw: str) -> int:
 
 def _positive_quantity(raw: str, unit: str, field: str) -> int:
     """A movement quantity: a valid amount, and not zero — a zero movement is not a movement."""
-    minor = _minor_quantity(raw, unit, field)
+    minor = parse_quantity(raw, unit, field)
     if minor <= 0:
         raise DomainError(VALIDATION_ERROR, f"{field} {raw!r} must be greater than 0")
     return minor
@@ -237,7 +218,7 @@ def create_ingredients_router() -> APIRouter:
                 VALIDATION_ERROR,
                 f"unit_of_measure {unit!r} is not supported: use one of {SUPPORTED_UNITS}",
             )
-        minimum = 0 if payload.min_stock_quantity is None else _minor_quantity(payload.min_stock_quantity, unit, "min_stock_quantity")
+        minimum = 0 if payload.min_stock_quantity is None else parse_quantity(payload.min_stock_quantity, unit, "min_stock_quantity")
         if minimum < 0:
             raise DomainError(VALIDATION_ERROR, "min_stock_quantity must be >= 0")
 
@@ -290,7 +271,7 @@ def create_ingredients_router() -> APIRouter:
 
                 minimum = ingredient.min_stock_quantity
                 if payload.min_stock_quantity is not None:
-                    minimum = _minor_quantity(
+                    minimum = parse_quantity(
                         payload.min_stock_quantity, ingredient.unit_of_measure, "min_stock_quantity"
                     )
                     if minimum < 0:
@@ -332,12 +313,7 @@ def create_ingredients_router() -> APIRouter:
                 raise DomainError(NOT_FOUND, f"ingredient {ingredient_id} does not exist")
 
             quantity = _positive_quantity(payload.quantity, ingredient.unit_of_measure, "quantity")
-            try:
-                unit_cost = to_cents(payload.unit_cost)
-            except (ValueError, TypeError) as exc:
-                raise DomainError(
-                    VALIDATION_ERROR, f"unit_cost {payload.unit_cost!r} is not a valid money amount: {exc}"
-                ) from None
+            unit_cost = parse_money(payload.unit_cost, "unit_cost")
 
             movement = apply_movement(
                 session,
@@ -398,7 +374,7 @@ def create_ingredients_router() -> APIRouter:
             if ingredient is None:
                 raise DomainError(NOT_FOUND, f"ingredient {ingredient_id} does not exist")
 
-            delta = _minor_quantity(payload.delta, ingredient.unit_of_measure, "delta")
+            delta = parse_quantity(payload.delta, ingredient.unit_of_measure, "delta")
             movement = apply_movement(
                 session,
                 ingredient_id,

@@ -2,6 +2,38 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## The period summary is computed in `services/summaries.py` (T044)
+
+- `period_summary(session, from_at=…, to_at=…)` returns exactly the four contract
+  sections — `production_cost_by_dish` (`{dish, plates, cost}` per dish, biggest cost
+  first), `waste` (`{quantity_by_item, total_value}`), `movement_totals` (`received`,
+  `produced`, `wasted`, `corrected`) and `ending_stock_value` (FR-012). Every dish,
+  waste and total figure is read from the row's stored snapshot — `ProductionEntry.total_cost_cents`
+  and `StockMovement.unit_cost_cents` — never from today's price table, so the same
+  window reads the same numbers after a price row is appended (INV-5). Only
+  `ending_stock_value` re-prices, via `costing.price_at` at `utc_now()`.
+- Boundary decisions, pinned in the module docstring rather than invented per caller:
+  movement totals are **money, unsigned** (5 kg cannot be added to 3 L, and a −0.200 kg
+  correction is 1.00 of stock that moved, not −1.00); each row is rounded with
+  `round_half_up(unit_cost_cents × |quantity| ÷ UNIT_SCALE)` before anything is summed
+  (research R3); bounds are naive-UTC instants, inclusive both sides, and a missing bound
+  leaves that side open — the bare-date → whole-day conversion is the route's job, the
+  same `_window_bound` `api/production.py` already uses; `quantity_by_item` is a list of
+  `{item, unit_of_measure, quantity, value, price_unknown}` rows, one per item actually
+  wasted, so an unpriced (`price_unknown`) waste row is reported as unpriced instead of
+  as a free 0.00 (data-model §StockMovement), and it adds nothing to `total_value`.
+- Verified against the seeded fixture with the service called directly (the route is
+  T045): Scenario B + D gives one dish row `{Crêpe Classique, 30, "3.06"}`, waste
+  `0.500` butter at `2.50` plus `0.200` sugar at `0.16` = `2.66`, totals `20.40` /
+  `3.06` / `2.66` / `0.00`, and ending stock `14.68`; two corrections (`+0.500`,
+  `−0.200` at 5.00/kg) read `corrected: 3.50` and move only the stock value, to `16.18`;
+  appending a 9.00/kg butter price leaves the dishes, the waste section and all four
+  totals byte-identical while the shelf reads `22.18` (INV-5); a window with no activity
+  returns `[]`, `0.00` totals and an empty waste list; the second dish appears as its own
+  row at its own `0.02`.
+- Suite state unchanged: 249 passed / 18 failed, every failure still on the missing
+  `GET /api/summaries/period` route that T045 wires to this payload.
+
 ## Recipe endpoints read their cost from `services/costing.py` (T043)
 
 - `GET /api/recipes` and `GET /api/recipes/{id}/versions` answer with `cost_per_batch`,

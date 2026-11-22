@@ -1,0 +1,222 @@
+"""The production logger: one run of plates, the lines it consumed, and the
+movements that took them out of stock, in a single `BEGIN IMMEDIATE` transaction
+(data-model.md §ProductionEntry/§ProductionLine; FR-008, FR-003, INV-1, INV-5, INV-6).
+
+The order of operations *is* the guarantee (INV-1, V-1, conformance #3):
+
+1. resolve the recipe and the version in force at log time — the entry pins that
+   version and is never repointed, so a later save cannot rewrite what was made
+   (INV-3, FR-007);
+2. compute every line's `ceil(quantity_per_batch × plates ÷ plates_per_batch)` with
+   `units.ceil_quantity` — the identical rule `services/recipes.py::requirements`
+   projects with, so the projection equals what this entry deducts (INV-6,
+   conformance #4) — and snapshot the price in force at that same instant (INV-5);
+3. check V-1 — "for every line, `IngredientStock.quantity >= quantity_used`" —
+   before a single row is written. Any shortfall raises `INSUFFICIENT_STOCK` with
+   one `{ingredient_id, name, available, required}` detail per short ingredient
+   (contracts/http-api.md §Error format), naming every item, not just the first;
+4. only then insert the entry, its lines and one `PRODUCTION_USAGE` movement per
+   line, through `services/stock.py::apply_movement` (T019), the one stock mutation
+   path, with `source_ref` = the production entry id.
+
+`begin_immediate` reuses a transaction the caller already opened, so each
+`apply_movement` joins this transaction instead of committing its own: the entry,
+its lines and its movements commit together or not at all, and a refusal leaves
+no entry, no lines, no movements and no balance change.
+
+Costs are snapshots, never recomputed: `unit_cost_cents` on the line is the price
+in force at log time and `total_cost_cents` is the sum of the already-rounded line
+values (research R3), so a later price change cannot rewrite a past run (INV-5).
+"""
+
+from dataclasses import dataclass
+from datetime import datetime
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.db import begin_immediate
+from app.errors import (
+    INSUFFICIENT_STOCK,
+    MISSING_PRICE,
+    NOT_FOUND,
+    VALIDATION_ERROR,
+    DomainError,
+)
+from app.models import utc_now
+from app.models.ingredient import Ingredient, IngredientStock
+from app.models.movement import MovementType
+from app.models.production import ProductionEntry, ProductionLine
+from app.models.recipe import Recipe
+from app.models.user import User
+from app.services.stock import apply_movement, price_in_force
+from app.units import UNIT_SCALE, ceil_quantity, format_quantity, round_half_up
+
+
+@dataclass(frozen=True)
+class PlannedLine:
+    """One line of the run, as it will be booked: quantity and price, before any write."""
+
+    ingredient: Ingredient
+    quantity_used: int
+    unit_cost_cents: int
+    line_cost_cents: int
+
+
+def _plate_count(value: object) -> int:
+    """`plates` as the whole number the contract stores (research R3, `plates >= 1`).
+
+    A float or a bool cannot be written back exactly, and zero plates is not a run.
+    """
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise DomainError(VALIDATION_ERROR, f"plates must be a whole number, got {type(value).__name__} ({value!r})")
+    if value < 1:
+        raise DomainError(VALIDATION_ERROR, f"plates must be >= 1, got {value}")
+    return value
+
+
+def _unit_of(ingredient: Ingredient) -> str:
+    return ingredient.unit_of_measure
+
+
+def _line_cost_cents(unit_cost_cents: int, quantity_minor: int, unit: str) -> int:
+    """One line's cost: its rounded-up quantity priced in minor units, half-up to whole cents (research R3)."""
+    return round_half_up(unit_cost_cents * quantity_minor, UNIT_SCALE[unit])
+
+
+def _plan(session: Session, recipe: Recipe, plate_count: int, at: datetime) -> list[PlannedLine]:
+    """Every line of the run, with its quantity and snapshot price, before anything is written.
+
+    Raises `NOT_FOUND` for an unknown recipe or an unsaved version, `MISSING_PRICE`
+    for a line whose ingredient has no price in force (FR-014: crePOS never invents
+    a number for an ingredient nobody has bought — a version saved through
+    `save_version` cannot reach this, but a version row written by hand could).
+    """
+    version = recipe.current_version
+    if version is None:
+        # Not reachable through the API or the CLI: a recipe is created with version 1.
+        raise DomainError(NOT_FOUND, f"recipe {recipe.id} has no saved version to log production against")
+
+    planned: list[PlannedLine] = []
+    for line in version.lines:
+        ingredient = line.ingredient
+        quantity = ceil_quantity(line.quantity_per_batch, plate_count, version.plates_per_batch)  # INV-6
+        unit_cost = price_in_force(session, ingredient.id, at)
+        if unit_cost is None:
+            raise DomainError(
+                MISSING_PRICE,
+                f"{ingredient.name} has no unit cost in force, so logging production cannot cost "
+                f"its {format_quantity(quantity, _unit_of(ingredient))} (FR-014)",
+            )
+        planned.append(
+            PlannedLine(ingredient, quantity, unit_cost, _line_cost_cents(unit_cost, quantity, _unit_of(ingredient)))
+        )
+    return planned
+
+
+def _shortfalls(session: Session, planned: list[PlannedLine]) -> list[dict[str, object]]:
+    """V-1: every line whose quantity is not in stock, in the contract's detail shape.
+
+    The balance is read here, not left to `apply_movement`'s per-row check: the whole
+    run must be refused with the complete list of short ingredients before anything
+    is written, so the cook sees every missing item at once (V-1, user story 3).
+    """
+    balances = {
+        ingredient_id: quantity
+        for ingredient_id, quantity in session.execute(
+            select(IngredientStock.ingredient_id, IngredientStock.quantity).where(
+                IngredientStock.ingredient_id.in_(line.ingredient.id for line in planned)
+            )
+        ).all()
+    }
+
+    details: list[dict[str, object]] = []
+    for line in planned:
+        available = balances.get(line.ingredient.id)
+        if available is None:
+            # 1:1 with `ingredient`, created with it; without it there is no balance to check.
+            raise DomainError(NOT_FOUND, f"{line.ingredient.name} has no stock balance row")
+        if available < line.quantity_used:
+            details.append(
+                {
+                    "ingredient_id": line.ingredient.id,
+                    "name": line.ingredient.name,
+                    "available": format_quantity(available, _unit_of(line.ingredient)),
+                    "required": format_quantity(line.quantity_used, _unit_of(line.ingredient)),
+                }
+            )
+    return details
+
+
+def log_production(session: Session, recipe_id: int, plates: object, *, user_id: int) -> ProductionEntry:
+    """Log one production run: `plates` plates of the recipe's current version (FR-008).
+
+    Returns the flushed `ProductionEntry` — pinned to the version in force at log
+    time (INV-3), with its lines and one `PRODUCTION_USAGE` movement per line
+    (`source_ref` = the entry id, INV-1). Raises `DomainError` and writes nothing
+    at all when the run is refused: unknown recipe (404), unknown user (400,
+    FR-003), `plates` not a whole number >= 1 (400), unpriced line (400, FR-014),
+    or insufficient stock (409, V-1) with the per-ingredient shortfalls in
+    `error.details`.
+    """
+    plate_count = _plate_count(plates)
+
+    with begin_immediate(session):
+        recipe = session.get(Recipe, recipe_id)
+        if recipe is None:
+            raise DomainError(NOT_FOUND, f"recipe {recipe_id} does not exist")
+        if session.get(User, user_id) is None:
+            raise DomainError(
+                VALIDATION_ERROR,
+                f"user {user_id} does not exist; every production entry must be attributed (FR-003)",
+            )
+
+        # One instant for the whole run: the quantities, the prices and the entry's
+        # timestamp are taken together, so the line costs and the movement snapshots
+        # cannot disagree (INV-5).
+        now = utc_now()
+        planned = _plan(session, recipe, plate_count, now)
+
+        shortfalls = _shortfalls(session, planned)
+        if shortfalls:
+            plural = "ingredient" if len(shortfalls) == 1 else "ingredients"
+            raise DomainError(
+                INSUFFICIENT_STOCK,
+                f"Cannot log production: stock insufficient for {len(shortfalls)} {plural}.",
+                shortfalls,
+            )
+
+        entry = ProductionEntry(
+            recipe_version_id=recipe.current_version_id,
+            plates=plate_count,
+            user_id=user_id,
+            created_at=now,
+            # INV-5 / research R3: the total sums already-rounded line values, never the raw products.
+            total_cost_cents=sum(line.line_cost_cents for line in planned),
+        )
+        session.add(entry)
+        session.flush()  # entry.id is the `source_ref` every movement carries
+
+        for line in planned:
+            session.add(
+                ProductionLine(
+                    production_entry_id=entry.id,
+                    ingredient_id=line.ingredient.id,
+                    quantity_used=line.quantity_used,
+                    unit_cost_cents=line.unit_cost_cents,
+                    line_cost_cents=line.line_cost_cents,
+                )
+            )
+            # The single mutation path (T019) applies INV-4 again inside this same
+            # transaction: it re-reads the price in force under the write lock and
+            # books the snapshot this entry was costed from.
+            apply_movement(
+                session,
+                line.ingredient.id,
+                MovementType.PRODUCTION_USAGE,
+                -line.quantity_used,
+                user_id=user_id,
+                source_ref=str(entry.id),
+            )
+
+        return entry

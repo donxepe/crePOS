@@ -2,6 +2,45 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Production logging service (`app.services.production.log_production`) (T035)
+
+- `src/app/services/production.py` writes a production run in one `BEGIN IMMEDIATE`
+  transaction (`app.db.begin_immediate`, research R5), in the order the guarantees
+  require (FR-008, INV-1, INV-5, INV-6):
+  1. resolve the recipe and the version in force at log time — the entry pins
+     `recipe_version_id` and is never repointed (INV-3);
+  2. plan every line before any row is written: `ceil(quantity_per_batch × plates ÷
+     plates_per_batch)` through `units.ceil_quantity`, the same rule
+     `services/recipes.py::requirements` projects with (INV-6, conformance #4), plus
+     the `price_in_force` snapshot at one instant `now` shared by the quantities, the
+     line costs and the entry's `created_at` (INV-5);
+  3. check **V-1** — `IngredientStock.quantity >= quantity_used` for every line —
+     *before* the first write. Any shortfall raises `DomainError(INSUFFICIENT_STOCK)`
+     with one `{ingredient_id, name, available, required}` detail per short
+     ingredient, in recipe-line order ("Cannot log production: stock insufficient for
+     4 ingredients."), so the cook sees every missing item at once, not one;
+  4. insert the entry, flush it (its `id` is the `source_ref` on every movement), then
+     its lines and one `PRODUCTION_USAGE` movement per line through
+     `services/stock.py::apply_movement` (T019), the single stock mutation path.
+     `begin_immediate` detects the transaction this function already opened and lets
+     `apply_movement` join it rather than commit its own, so entry, lines and
+     movements commit together or not at all.
+- Refusals write nothing: unknown recipe → 404, `plates` not a whole number ≥ 1 → 400,
+  unknown user → 400 (FR-003 attribution), a line with no price row → 400 `MISSING_PRICE`
+  (FR-014 — `save_version` already blocks that, the logger refuses to invent a 0 cost
+  for an ingredient nobody has bought), insufficient stock → 409. Unit cost is booked
+  per line as `round_half_up(unit_cost_cents × quantity_used ÷ UNIT_SCALE)` and the
+  entry's `total_cost_cents` sums those already-rounded values, never the raw products
+  (research R3).
+- Verified: the 25 tests in `tests/unit/test_production.py` are green (30 plates of the
+  demo crepe deducts 1 500 000 mg flour / 600 mL milk / 300 000 mg butter / 150 000 mg
+  sugar for 306 cents; 200 plates is refused with all four shortfalls and no row written;
+  1 plate of a 3-plate batch deducts 33 334 mg). Against a demo-seeded database every
+  balance still equals the sum of its movements after a run, and the movements carry
+  `source_ref = "1"` (the entry id). `POST /api/production` still answers 404 — the HTTP
+  route is T036, which is what the 26 production contract/integration tests are waiting
+  for.
+
 ## Production entry and line tables (`production_entry`, `production_line`) (T034)
 
 - `src/app/models/production.py` adds the two entities data-model.md §ProductionEntry

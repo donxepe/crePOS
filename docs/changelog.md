@@ -2,6 +2,40 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Costing-flow integration tests: a new price moves today, never history (T040)
+
+- `tests/integration/test_costing_flow.py` (9 tests) runs quickstart Scenarios E and F
+  in the order the quickstart runs them, at the HTTP boundary only (no service call, no
+  SQL), on the state Scenarios B and D create — the 30-plate run and the 0.500 kg butter
+  waste — because E and F read exactly those figures:
+  - Scenario E: `POST /api/ingredients/{butter}/prices` with `"5.50"` moves the current
+    cost of the dish from `2.04`/`0.10`/`2.90` to `2.14`/`0.11`/`2.89`
+    (`60 + 36 + 110 + 8 = 214` cents; `round_half_up(214 ÷ 20) = 11`), while
+    `GET /api/production` still reports the Scenario B entry at `3.06` with the same lines
+    (INV-5), the price history keeps the seeded row byte-for-byte and answers newest-first
+    (INV-2), and version 1 of the recipe is still costed `2.04` at its own `created_at`
+    (contracts §Recipes, research R4);
+  - Scenario F, same UTC day: production by dish `3.06`, waste value `2.50` (0.500 kg at
+    the 5.00 snapshot, not at today's 5.50) and `ending_stock_value` `15.44`
+    (8.500×0.60 + 3.400×0.90 + 1.200×5.50 + 0.850×0.80), cross-checked row by row against
+    the movement ledger the client can already read — the shelf is priced now, the loss
+    then, and the only difference between the two readings is `1.200 kg × 0.50 = 0.60`.
+- Boundary decisions pinned instead of guessed: the price row is posted with only
+  `unit_cost`, so `effective_from` defaults to now (which is what makes the INV-5 and
+  version-history assertions meaningful); `movement_totals` are unsigned money at
+  entry-time snapshots; the window is the whole inclusive UTC day;
+  `waste.quantity_by_item`'s shape is not enumerated by the contract, so a mapping, a
+  mapping to rows, or a list of rows are all accepted and only the figures are pinned.
+- Fixture correction found while proving the file: `_stock_value_cents` returns integer
+  cents, so the INV-5 cross-check had to compare `Decimal(format_cents(...))` against the
+  payload's money string — a raw `str()` of the cent total asserted `15.44 == 1544`.
+- RED by design (Principle II): 8 of the 9 fail today, all on the two endpoints that do
+  not exist yet — `POST/GET /api/ingredients/{id}/prices` (T042) and
+  `GET /api/summaries/period` (T044, T045) — inside the contract's 404 envelope; the one
+  green test is the seeded recipe header, already costed by T029. All 9 pass against a
+  throwaway stub of those endpoints, which was then removed; the stub is not part of the
+  source tree.
+
 ## Period summary contract tests: the four figures of a period (T039)
 
 - `tests/contract/test_summaries_contract.py` (12 tests) pins

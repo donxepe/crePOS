@@ -2,6 +2,40 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Production entry and line tables (`production_entry`, `production_line`) (T034)
+
+- `src/app/models/production.py` adds the two entities data-model.md §ProductionEntry
+  and §ProductionLine describes, so the production log has a home before the logger
+  that writes it (T035):
+  - `ProductionEntry`: `id`, `recipe_version_id` fk → `recipe_version` — the version
+    in force at log time, never repointed (INV-3, FR-007), `plates` (≥ 1; a run may
+    span several batches, the batch fraction is computed per line, not rounded here),
+    `user_id` fk → `user` (FR-003), `created_at`, and `total_cost_cents` = the sum of
+    the already-rounded line values from the price snapshots taken at log time (INV-5).
+  - `ProductionLine`: primary key is the `(production_entry_id, ingredient_id)` pair —
+    an ingredient appears at most once per entry, since duplicate lines are rejected
+    when the recipe version is saved (FR-014) — with `quantity_used` in the ingredient's
+    minor units, `unit_cost_cents` and `line_cost_cents`, all snapshots at log time.
+  - `CHECK` constraints as the second line of defence, like every other entity:
+    `plates >= 1`, `total_cost_cents >= 0`, `quantity_used > 0` (a rounded-up share of a
+    positive line quantity is never zero, INV-6), `unit_cost_cents >= 0`,
+    `line_cost_cents >= 0`. Foreign keys are enforced by the `PRAGMA foreign_keys=ON`
+    every connection carries (`app.db`).
+- Verified against the schema: the two tables create with the composite primary key and
+  the five checks; `plates = 0`, a negative total, `quantity_used = 0`, a repeated
+  (entry, ingredient) pair and unknown entry/version/user ids are all rejected by SQLite;
+  an entry logged against version 1 still points at version 1 after a save appends
+  version 2 (INV-3), and its lines round up (`ceil(100 000 ÷ 3) = 33 334 mg`) with the
+  total equal to the summed line costs.
+- `ProductionEntry.lines` and `ProductionLine.entry` are declared with
+  `back_populates`: the composite key made the two relationships look like they wrote
+  the same column twice, which SQLAlchemy warned about; ordering the lines by
+  `ingredient_id` is the stable order the unit tests key on (there is no surrogate `id`).
+- RED by design: `POST /api/production` still answers 404 — `app.services.production`
+  (T035) and `app.api.production` (T036) are the tasks that put rows into these tables.
+  The 25 unit tests in `tests/unit/test_production.py` pass against these models when a
+  throwaway stub of the pinned service interface is supplied.
+
 ## Production flow integration tests: the run, the refusal, the residue (T033)
 
 - `tests/integration/test_production_flow.py` (10 tests) runs quickstart Scenarios B, C

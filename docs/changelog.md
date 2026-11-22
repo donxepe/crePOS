@@ -2,6 +2,47 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Costing unit tests: the batch total, the plate share, the margin (T038)
+
+- `tests/unit/test_costing.py` (16 tests, 22 cases) pins the arithmetic research R3/R4
+  and data-model.md state, before any costing module exists:
+  - `cost_per_batch = Σ round_half_up(unit_cost_cents × quantity_per_batch ÷ UNIT_SCALE)`
+    — the quickstart batch (1.000 kg flour @ 0.60, 0.400 L milk @ 0.90, 0.200 kg butter
+    @ 5.00, 0.100 kg sugar @ 0.80) comes to 204 cents, and each line is rounded to whole
+    cents *before* it is summed: two half-cent lines are 2 cents, not `round_half_up(1.0)`
+    = 1. Half a cent rounds up, 0.499999 rounds down, and each line is divided by its own
+    scale (kg 1 000 000, L 1 000, pieces 1): 0.400 L @ 0.90 + 3 pieces @ 0.25 = 111.
+    Costing prices the stored `quantity_per_batch` — it never applies the round-up rule
+    that production deduction uses (INV-6 keeps the two rules separate).
+  - `cost_per_plate = round_half_up(cost_per_batch ÷ plates_per_batch)`, parametrized:
+    204/20 → 10, 210/20 → 11 (the half goes up), 199/20 → 10, 1/20 → 0, 7/7 → 1.
+  - `margin = selling_price_cents − cost_per_plate`, and a loss is shown as a loss:
+    3.00 selling against a 10-cent plate is 290; 0.05 selling against a 25-cent plate is
+    −20, not 0 (FR-011).
+  - Which price is read: the current one is the greatest `effective_from`, the historical
+    one the greatest `effective_from` at or before the instant named, that boundary being
+    inclusive; two rows sharing an instant resolve to the one appended later (INV-2,
+    rows are never updated or deleted); no rows at all is `None`, and a line whose
+    ingredient has no price in force raises `MISSING_PRICE` naming that ingredient
+    (FR-014, INV-7).
+  - Costing is a read: `price_at` and `version_cost` leave the price table identical,
+    write no movement and no version, and appending a new price leaves an earlier
+    instant's answer unchanged — 204 at the version's own date, 214 after butter moves
+    from 5.00 to 5.50 (quickstart Scenario E, INV-5).
+- Interface pinned for T041: `price_at(session, ingredient_id, at) -> int | None` and
+  `version_cost(session, recipe_version, at) -> VersionCost(batch_cents, plate_cents,
+  margin_cents)`, with `at` a naive UTC datetime as `effective_from` is stored.
+  `services/recipes.py::version_cost` already computes the batch and plate halves of
+  this; T041 must move that math into `services/costing.py` and have the recipe service
+  call it rather than keep a second formula (Principle IV).
+- RED by design: `src/app/services/costing.py` (T041) does not exist, so the file fails
+  at collection with `ModuleNotFoundError`. All 22 cases were run against a throwaway
+  stub of that interface and passed, then the stub was deleted — the gap is the missing
+  module, not the fixtures.
+- Fixture detail: every test builds its own dish (`Recipe.name` is unique) and attaches
+  its lines through the `RecipeVersion.lines` relationship, so the version's id exists
+  before the lines flush.
+
 ## Production entry page `GET /production` (T037)
 
 - `src/app/ui/production.py` mounts `GET /production` on `create_app`; the dashboard,

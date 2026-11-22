@@ -2,6 +2,42 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Period summary contract tests: the four figures of a period (T039)
+
+- `tests/contract/test_summaries_contract.py` (12 tests) pins
+  `GET /api/summaries/period?from&to` at the HTTP boundary before `src/app/api/summaries.py`
+  exists (T044, T045), using only endpoints the contract already guarantees
+  (`GET /api/ingredients`, `GET /api/ingredients/{id}/movements`, `GET /api/production`)
+  plus the integer primitives in `app.units`:
+  - the payload is exactly `{production_cost_by_dish, waste, movement_totals,
+    ending_stock_value}` — dish rows exactly `{dish, plates, cost}`, `waste` exactly
+    `{quantity_by_item, total_value}`, `movement_totals` exactly
+    `{received, produced, wasted, corrected}` (conformance #1), every money figure a 2 dp
+    string and every quantity a 3 dp one;
+  - FR-012, hand-checked against the seeded demo: the opening receipts total `20.40`,
+    30 plates of Crêpe Classique cost `3.06`, two losses are `2.66` (0.500 kg butter @
+    5.00 + 0.200 kg sugar @ 0.80), two corrections total `3.50` (0.500 kg and 0.200 kg at
+    the price in force), and the stock left on the shelf is `14.68`
+    (8.500×0.60 + 3.400×0.90 + 1.200×5.00 + 0.650×0.80);
+  - waste quantity and value are their own buckets: the butter a run consumed (0.200 kg)
+    never appears in `waste.quantity_by_item` (0.500 kg), the dish row keeps its recipe
+    cost of `3.06`, and no reported figure is `3.06 + 2.66 = 5.72` (spec edge case
+    "Waste vs usage");
+  - INV-5: appending a 9.00/kg butter price after the window opens leaves the dish rows,
+    the waste section and `received`/`produced`/`wasted`/`corrected` byte-identical, while
+    `ending_stock_value` re-prices to `28.48`;
+  - boundary decisions the contract leaves open, pinned explicitly rather than guessed:
+    `movement_totals` are entry-time values in money (quantities cannot be summed across
+    kg and L), unsigned; a bare date is a whole UTC day, inclusive at both ends; only
+    items actually wasted appear in `waste.quantity_by_item`; a window with no activity
+    reports empty sections and `0.00` totals; a mistyped bound is a 400 `VALIDATION_ERROR`
+    envelope naming the bound, and an anonymous request is a 401.
+- RED by design (Principle II): all 12 currently fail with the contract's 404 envelope.
+  They were proved internally sound against a throwaway stub of the endpoint, which was
+  then removed; the stub is not part of the source tree.
+- Unpriced movements (`price_unknown`) are not pinned here: the contract's summary shape
+  names no unpriced field, so surfacing them is T046's job on the reports page.
+
 ## Costing unit tests: the batch total, the plate share, the margin (T038)
 
 - `tests/unit/test_costing.py` (16 tests, 22 cases) pins the arithmetic research R3/R4

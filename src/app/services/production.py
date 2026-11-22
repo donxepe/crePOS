@@ -33,7 +33,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.db import begin_immediate
 from app.errors import (
@@ -47,10 +47,17 @@ from app.models import utc_now
 from app.models.ingredient import Ingredient, IngredientStock
 from app.models.movement import MovementType
 from app.models.production import ProductionEntry, ProductionLine
-from app.models.recipe import Recipe
+from app.models.recipe import Recipe, RecipeVersion
 from app.models.user import User
 from app.services.stock import apply_movement, price_in_force
-from app.units import UNIT_SCALE, ceil_quantity, format_quantity, round_half_up
+from app.times import format_timestamp
+from app.units import (
+    UNIT_SCALE,
+    ceil_quantity,
+    format_cents,
+    format_quantity,
+    round_half_up,
+)
 
 
 @dataclass(frozen=True)
@@ -220,3 +227,76 @@ def log_production(session: Session, recipe_id: int, plates: object, *, user_id:
             )
 
         return entry
+
+
+def production_row(entry: ProductionEntry, recipe_name: str) -> dict[str, object]:
+    """One logged run, in the shape the API answers and the production page prints.
+
+    Nothing here is recomputed: `quantity_used`, `unit_cost` and `line_cost` are the
+    snapshots the entry was written with, so a later save or price change cannot
+    rewrite a past run (INV-5, INV-6), and the version the entry pinned is the one it
+    was logged against (INV-3, FR-007). Quantities render as the contract's 3 dp
+    strings in the ingredient's unit and money as 2 dp strings (research R3).
+
+    `recipe_name` is passed in rather than walked from the relationship: `ProductionEntry`
+    links to the version, and the version's dish is a join the caller already has.
+    """
+    version = entry.recipe_version
+    return {
+        "id": entry.id,
+        "recipe_id": version.recipe_id,
+        "recipe_name": recipe_name,
+        "version": version.version,
+        "recipe_version_id": entry.recipe_version_id,
+        "plates": entry.plates,
+        "user": {
+            "id": entry.user.id,
+            "login_name": entry.user.login_name,
+            "display_name": entry.user.display_name,
+        },
+        "created_at": format_timestamp(entry.created_at),
+        "total_cost": format_cents(entry.total_cost_cents),
+        "lines": [
+            {
+                "ingredient_id": line.ingredient_id,
+                "name": line.ingredient.name,
+                "unit_of_measure": line.ingredient.unit_of_measure,
+                "quantity_used": format_quantity(line.quantity_used, line.ingredient.unit_of_measure),
+                "unit_cost": format_cents(line.unit_cost_cents),
+                "line_cost": format_cents(line.line_cost_cents),
+            }
+            for line in entry.lines
+        ],
+    }
+
+
+def list_production(
+    session: Session,
+    *,
+    from_at: datetime | None = None,
+    to_at: datetime | None = None,
+) -> list[dict[str, object]]:
+    """Every logged run, newest first, optionally bracketed by a window (FR-008).
+
+    The window is applied in the query, not by the caller, and both bounds are
+    inclusive: `from_at` and `to_at` are already instants in naive UTC, which is how
+    `created_at` is stored (`app.models.utc_now`, `app.times`). Lines and ingredients
+    are loaded with the entries, so the log renders without a query per row.
+    """
+    query = (
+        select(ProductionEntry, Recipe.name)
+        .join(RecipeVersion, RecipeVersion.id == ProductionEntry.recipe_version_id)
+        .join(Recipe, Recipe.id == RecipeVersion.recipe_id)
+        .options(
+            selectinload(ProductionEntry.recipe_version),
+            selectinload(ProductionEntry.user),
+            selectinload(ProductionEntry.lines).joinedload(ProductionLine.ingredient),
+        )
+    )
+    if from_at is not None:
+        query = query.where(ProductionEntry.created_at >= from_at)
+    if to_at is not None:
+        query = query.where(ProductionEntry.created_at <= to_at)
+
+    rows = session.execute(query.order_by(ProductionEntry.created_at.desc(), ProductionEntry.id.desc())).all()
+    return [production_row(entry, name) for entry, name in rows]

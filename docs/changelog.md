@@ -2,6 +2,50 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Production API: `POST /api/production` and `GET /api/production?from&to` (T036)
+
+- `src/app/api/production.py` mounts on `create_app` (T036, FR-008, FR-003). It is a
+  thin adapter, not a second implementation: `POST` parses `{recipe_id, plates}` and
+  hands them to `services/production.py::log_production` (T035), which validates V-1
+  inside its own `BEGIN IMMEDIATE` transaction before the first row is written. The
+  route repeats no stock check, so a refused run cannot leave a half-written entry
+  (conformance #3); every refusal — `NOT_FOUND` for an unknown dish, `VALIDATION_ERROR`
+  for a `plates` value that is not a whole number ≥ 1, `MISSING_PRICE` for an unpriced
+  line, `INSUFFICIENT_STOCK` with one shortfall row per ingredient — reaches the client
+  through the shared envelope handler in `app/main.py`. Unknown keys in the body are
+  named back (`logging production accepts only recipe_id, plates; batch is not a field
+  of this request`) instead of surfacing Pydantic's 422.
+- `GET /api/production` answers newest-first (`created_at desc, id desc`), and both
+  bounds are inclusive and read in UTC, the zone `created_at` is stored in. A bare date
+  names a whole calendar day, so a run logged at 20:48 UTC on 2026-11-22 is inside
+  `from=2026-11-22&to=2026-11-22` rather than cut off at midnight;
+  `from=2026-11-22T14:00:00+02:00` is read as the same instant as `12:00:00Z`, and a
+  `+` that a client left unencoded (arriving as a space) is accepted as an offset. An
+  unparseable bound is refused with the two shapes a cook can copy.
+- No arithmetic happens in the route. Entries are rendered by
+  `services/production.py::production_row`, which prints the quantities, unit costs and
+  line costs the entry was written with — never a recomputation — so the log a client
+  reads and the production page (T037) a cook sees cannot disagree (INV-5), and the
+  version shown is the one the entry pinned (INV-3). `list_production` carries the dish
+  name in its query and eager-loads lines and user, so the log renders without a query
+  per row.
+- Fixture correction found while proving the file: `tests/contract/test_conformance.py`
+  logged **200** plates to force a shortage. Twenty plates of the demo batch is exactly
+  the seeded stock (10.000 kg flour, 4.000 L milk, 2.000 kg butter, 1.000 kg sugar), so
+  once the route existed that run succeeded instead of being refused. Both conformance
+  cases now ask for **201** plates, which needs 10.050 kg of flour against the 10.000 in
+  stock.
+- Verified: 57 green across `tests/unit/test_production.py`,
+  `tests/contract/test_production_contract.py`, `tests/contract/test_conformance.py`
+  and `tests/integration/test_production_flow.py`; whole suite 209 passed with only the
+  two `/api/summaries/period` failures that T040 must close. Against a live demo
+  database (`app.cli serve`, session cookie, same-origin `Origin`): `POST` 30 plates →
+  201, `total_cost "3.06"`, lines `"1.500"` kg flour at `"0.90"`, `"0.300"` kg butter at
+  `"1.50"`; a second `POST` of 1 plate → 201 `"0.10"`; the log lists `[2, 1]`;
+  `?from=<today>&to=<today>` returns both, `?to=<yesterday>` returns `[]`,
+  `?from=yesterday` → 400 `VALIDATION_ERROR`; a 409 leaves the balances untouched; an
+  unauthenticated `GET` → 401.
+
 ## Production logging service (`app.services.production.log_production`) (T035)
 
 - `src/app/services/production.py` writes a production run in one `BEGIN IMMEDIATE`

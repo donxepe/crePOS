@@ -173,8 +173,11 @@ def test_a_recipe_line_with_no_recorded_price_is_missing_price(session: TestClie
 
 
 def test_insufficient_stock_is_409_with_one_shortfall_row_per_ingredient(session: TestClient):
+    # 200 plates of a 20-plate batch is exactly the seeded stock (10.000 kg flour,
+    # 4.000 L milk, 2.000 kg butter, 1.000 kg sugar), so the run must exceed it:
+    # 201 plates needs 10.050 kg of flour against the 10.000 in stock.
     recipe = _recipe(session, "Crêpe Classique")
-    response = session.post("/api/production", json={"recipe_id": recipe["id"], "plates": 200}, headers=ORIGIN)
+    response = session.post("/api/production", json={"recipe_id": recipe["id"], "plates": 201}, headers=ORIGIN)
     error = assert_error_envelope(response, "INSUFFICIENT_STOCK")
     assert len(error["details"]) >= 1, "a shortfall must name every ingredient that is short"
     for row in error["details"]:
@@ -198,7 +201,7 @@ def test_a_foreign_origin_on_a_state_changing_request_is_unauthorized(session: T
 def test_a_rejected_production_entry_changes_nothing(session: TestClient):
     before = session.get("/api/ingredients?low_stock=all").json()
     recipe = _recipe(session, "Crêpe Classique")
-    response = session.post("/api/production", json={"recipe_id": recipe["id"], "plates": 200}, headers=ORIGIN)
+    response = session.post("/api/production", json={"recipe_id": recipe["id"], "plates": 201}, headers=ORIGIN)
     assert_error_envelope(response, "INSUFFICIENT_STOCK")
     assert session.get("/api/ingredients?low_stock=all").json() == before, "a rejected POST must leave zero state change"
 

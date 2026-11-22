@@ -49,15 +49,10 @@ from app.models.movement import MovementType
 from app.models.production import ProductionEntry, ProductionLine
 from app.models.recipe import Recipe, RecipeVersion
 from app.models.user import User
-from app.services.stock import apply_movement, price_in_force
+from app.services.costing import line_cost_cents, price_at
+from app.services.stock import apply_movement
 from app.times import format_timestamp
-from app.units import (
-    UNIT_SCALE,
-    ceil_quantity,
-    format_cents,
-    format_quantity,
-    round_half_up,
-)
+from app.units import ceil_quantity, format_cents, format_quantity
 
 
 @dataclass(frozen=True)
@@ -86,11 +81,6 @@ def _unit_of(ingredient: Ingredient) -> str:
     return ingredient.unit_of_measure
 
 
-def _line_cost_cents(unit_cost_cents: int, quantity_minor: int, unit: str) -> int:
-    """One line's cost: its rounded-up quantity priced in minor units, half-up to whole cents (research R3)."""
-    return round_half_up(unit_cost_cents * quantity_minor, UNIT_SCALE[unit])
-
-
 def _plan(session: Session, recipe: Recipe, plate_count: int, at: datetime) -> list[PlannedLine]:
     """Every line of the run, with its quantity and snapshot price, before anything is written.
 
@@ -108,7 +98,7 @@ def _plan(session: Session, recipe: Recipe, plate_count: int, at: datetime) -> l
     for line in version.lines:
         ingredient = line.ingredient
         quantity = ceil_quantity(line.quantity_per_batch, plate_count, version.plates_per_batch)  # INV-6
-        unit_cost = price_in_force(session, ingredient.id, at)
+        unit_cost = price_at(session, ingredient.id, at)
         if unit_cost is None:
             raise DomainError(
                 MISSING_PRICE,
@@ -116,7 +106,7 @@ def _plan(session: Session, recipe: Recipe, plate_count: int, at: datetime) -> l
                 f"its {format_quantity(quantity, _unit_of(ingredient))} (FR-014)",
             )
         planned.append(
-            PlannedLine(ingredient, quantity, unit_cost, _line_cost_cents(unit_cost, quantity, _unit_of(ingredient)))
+            PlannedLine(ingredient, quantity, unit_cost, line_cost_cents(unit_cost, quantity, _unit_of(ingredient)))
         )
     return planned
 

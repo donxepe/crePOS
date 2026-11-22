@@ -20,14 +20,12 @@ a refused save leaves no version, no lines and no repoint (conformance #3):
 the projection is exactly what logging will deduct, never "whole batches rounded up".
 Its cost sums already-rounded line values at the prices in force now (research R3).
 
-`version_cost(session, recipe_version, at)` is the same arithmetic for a whole batch,
-read at whatever moment the caller names: the API uses it for the recipe header ("now")
-and for each row of the version history (that version's `created_at`), so no second
-cost formula exists for the UI to disagree with (FR-010, research R4).
+The batch/plate/margin arithmetic is not here: `services/costing.py` (T041) owns it, and
+`version_summary` asks it for the numbers the API and the screen print (FR-010, FR-011),
+so no second cost formula exists for the UI to disagree with.
 """
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 
@@ -39,67 +37,9 @@ from app.errors import MISSING_PRICE, NOT_FOUND, VALIDATION_ERROR, DomainError
 from app.models import utc_now
 from app.models.ingredient import Ingredient, IngredientPrice
 from app.models.recipe import Recipe, RecipeLine, RecipeVersion
-from app.services.stock import price_in_force
+from app.services.costing import line_cost_at, version_cost
 from app.times import format_timestamp
-from app.units import (
-    UNIT_SCALE,
-    ceil_quantity,
-    format_cents,
-    format_quantity,
-    round_half_up,
-)
-
-
-@dataclass(frozen=True)
-class VersionCost:
-    """What one batch and one plate of a version cost at a given moment, in whole cents."""
-
-    batch_cents: int
-    plate_cents: int
-
-
-def _line_cost_cents(unit_cost_cents: int, quantity_minor: int, unit: str) -> int:
-    """One line's cost: its quantity priced in minor units, half-up to whole cents (research R3)."""
-    return round_half_up(unit_cost_cents * quantity_minor, UNIT_SCALE[unit])
-
-
-def _unit_of(line: RecipeLine) -> str:
-    return line.ingredient.unit_of_measure
-
-
-def _line_cost_at(session: Session, line: RecipeLine, quantity_minor: int, at: datetime) -> int:
-    """One line's cost for `quantity_minor` minor units, priced at the cost in force at `at`.
-
-    Refusing when no price row applies (FR-014, INV-7) is the point: crePOS never
-    invents a number for an ingredient nobody has bought.
-    """
-    unit_cost = price_in_force(session, line.ingredient_id, at)
-    if unit_cost is None:
-        raise DomainError(
-            MISSING_PRICE,
-            f"{line.ingredient.name} has no unit cost in force at {format_timestamp(at)}, "
-            f"so its {format_quantity(quantity_minor, _unit_of(line))} cannot be costed (FR-014)",
-        )
-    return _line_cost_cents(unit_cost, quantity_minor, _unit_of(line))
-
-
-def version_cost(session: Session, recipe_version: RecipeVersion, at: datetime) -> VersionCost:
-    """The cost of a version's batch and plate at the prices in force at `at` (FR-010, research R4).
-
-    Every line is rounded to whole cents before it is summed, so the batch total is the
-    sum of the costs a cook can actually see, never the unrounded product (research R3).
-    The plate figure divides that total by the version's own `plates_per_batch`, halves
-    rounding up — the same rule every money figure in crePOS uses.
-
-    `at` is the moment the prices are read from: the API passes "now" for the recipe
-    header and each version's `created_at` for the history, which is what makes an old
-    version keep the price it was costed at (contracts/http-api.md §Recipes).
-    """
-    batch_cents = sum(_line_cost_at(session, line, line.quantity_per_batch, at) for line in recipe_version.lines)
-    return VersionCost(
-        batch_cents=batch_cents,
-        plate_cents=round_half_up(batch_cents, recipe_version.plates_per_batch),
-    )
+from app.units import ceil_quantity, format_cents, format_quantity
 
 
 def version_summary(session: Session, recipe_version: RecipeVersion, at: datetime) -> dict[str, object]:
@@ -298,9 +238,11 @@ def requirements(session: Session, recipe_version: RecipeVersion, plates: int) -
     for line in recipe_version.lines:
         quantity = ceil_quantity(line.quantity_per_batch, plate_count, recipe_version.plates_per_batch)
         # Cannot happen through `save_version` (FR-014), but a projection must
-        # never price a line from nothing (INV-7): `_line_cost_at` refuses.
-        total_cents += _line_cost_at(session, line, quantity, now)
-        required.append({"ingredient_id": line.ingredient_id, "quantity": format_quantity(quantity, _unit_of(line))})
+        # never price a line from nothing (INV-7): `costing.line_cost_at` refuses.
+        total_cents += line_cost_at(session, line.ingredient, quantity, now)
+        required.append(
+            {"ingredient_id": line.ingredient_id, "quantity": format_quantity(quantity, line.ingredient.unit_of_measure)}
+        )
 
     batches = float((Decimal(plate_count) / Decimal(recipe_version.plates_per_batch)).quantize(Decimal("0.01")))
     return {

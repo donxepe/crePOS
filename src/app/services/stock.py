@@ -29,8 +29,6 @@ yet; recipe lines are blocked by FR-014) or because the recorded cost is 0, sinc
 data-model.md/T011's CHECK forbids a movement booked at 0 without that flag.
 """
 
-from datetime import datetime
-
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
@@ -46,6 +44,7 @@ from app.models import utc_now
 from app.models.ingredient import Ingredient, IngredientPrice, IngredientStock
 from app.models.movement import MovementType, StockMovement
 from app.models.user import User
+from app.services.costing import price_at
 from app.times import format_timestamp
 from app.units import format_cents, format_quantity
 
@@ -144,21 +143,6 @@ def _minor_int(name: str, value: object) -> int:
     return value
 
 
-def price_in_force(session: Session, ingredient_id: int, at: datetime) -> int | None:
-    """The `unit_cost_cents` effective at `at`: the greatest `effective_from` at or before it (INV-5).
-
-    `None` means no price row exists at all. The recipe service reads the same rule
-    (requirements cost, FR-014), so a projection and the deduction it predicts cannot
-    price the same line differently.
-    """
-    return session.scalar(
-        select(IngredientPrice.unit_cost_cents)
-        .where(IngredientPrice.ingredient_id == ingredient_id, IngredientPrice.effective_from <= at)
-        .order_by(IngredientPrice.effective_from.desc(), IngredientPrice.id.desc())
-        .limit(1)
-    )
-
-
 def apply_movement(
     session: Session,
     ingredient_id: int,
@@ -227,7 +211,7 @@ def apply_movement(
 
         # INV-5: snapshot the price in force at entry time; only a receipt may change it (INV-2, FR-014).
         entry_time = utc_now()
-        current_cost = price_in_force(session, ingredient_id, entry_time)
+        current_cost = price_at(session, ingredient_id, entry_time)
         if type_ is MovementType.RECEIPT:
             if unit_cost_cents is None:
                 raise DomainError(VALIDATION_ERROR, "a receipt must state unit_cost_cents")

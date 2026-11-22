@@ -31,8 +31,9 @@ from sqlalchemy.orm import Session, selectinload
 from app.auth import current_user, get_session
 from app.errors import NOT_FOUND, DomainError
 from app.models import Recipe, RecipeLine, RecipeVersion, utc_now
+from app.services.costing import price_at
 from app.services.recipes import recipe_header, version_summary
-from app.services.stock import list_stock, price_in_force
+from app.services.stock import list_stock
 from app.units import format_cents
 
 
@@ -47,7 +48,7 @@ def ingredient_options(session: Session) -> list[dict[str, object]]:
     options = []
     for row in list_stock(session):
         ingredient_id = int(row["id"])
-        unit_cost = price_in_force(session, ingredient_id, now)
+        unit_cost = price_at(session, ingredient_id, now)
         options.append(
             {
                 "id": ingredient_id,

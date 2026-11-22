@@ -2,6 +2,32 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Recipe endpoints read their cost from `services/costing.py` (T043)
+
+- `GET /api/recipes` and `GET /api/recipes/{id}/versions` answer with `cost_per_batch`,
+  `cost_per_plate` and `margin` (FR-010, FR-011): the header at the prices in force now
+  (`utc_now()`), every history row at its own `created_at`, so version 1 still reads the
+  flour price it was saved at after a later price row (contracts §Recipes, research R4).
+- Migration, not an addition — there is no second payload builder or cost formula. Both
+  endpoints call `services/recipes.py::version_summary`, which delegates the arithmetic to
+  `services/costing.py::version_cost` (T041 cut over `api/recipes.py`'s own
+  `_version_summary`/`_recipe_header`, removed in T030, plus `stock.price_in_force` and
+  `production._line_cost_cents`); the recipe editor page and the `PUT` response use the
+  same function, so the screen and the JSON cannot disagree (Principle IV, SC-002). No
+  endpoint selects `IngredientPrice` directly anymore — only `costing.price_at` and the
+  entry-time snapshots in `stock`/`production`.
+- A recipe row with no version — unreachable through the API, since a dish is created with
+  version 1 in the same transaction — still carries the contract's cost keys as `0.00`
+  instead of omitting them, so the header's shape never varies.
+- Verified on the running demo database (`app.cli serve --port 8010`): the seeded
+  `Crêpe Classique` header reads `2.04` / `0.10` / `2.90`; after
+  `POST /api/ingredients/3/prices {"unit_cost":"5.50"}` the header reads `2.14` / `0.11` /
+  `2.89` while `GET /api/recipes/1/versions` still reports version 1 at `2.04` / `0.10` /
+  `2.90` (INV-5).
+- Suite state: `tests/contract/test_recipes_contract.py` and `tests/unit/test_costing.py`
+  green (30 passed); the whole suite is 249 passed / 18 failed, every failure on
+  `GET /api/summaries/period` — the RED state T044/T045 must close.
+
 ## Costing-flow integration tests: a new price moves today, never history (T040)
 
 - `tests/integration/test_costing_flow.py` (9 tests) runs quickstart Scenarios E and F

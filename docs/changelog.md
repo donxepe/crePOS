@@ -2,6 +2,51 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Production flow integration tests: the run, the refusal, the residue (T033)
+
+- `tests/integration/test_production_flow.py` (10 tests) runs quickstart Scenarios B, C
+  and H end to end through the HTTP boundary only — no service call, no SQL — in the order
+  the quickstart runs them, so Scenario C sees exactly the state Scenario B left:
+  - **Scenario B**: 30 plates of Crêpe Classique → 201 with `total_cost` `"3.06"`, the
+    entry's own line costs summing to it, and balances flour 8.500 / milk 3.400 /
+    butter 1.700 / sugar 0.850. Every booked line is the movement that actually left
+    stock, at the price in force at log time, credited to the cook who logged it, and each
+    balance still equals its opening receipts plus the sum of its movements (INV-1, INV-5,
+    FR-003, FR-005, FR-008).
+  - **The version pin (FR-007, INV-3)**: after a `PUT` appends version 2, the next run
+    deducts version 2's quantities (3.000 kg of flour for 30 plates, not the 1.500 kg of
+    version 1) and pins its own version; the earlier entry keeps its reference, and the
+    save itself moves no stock and rewrites no ledger.
+  - **Scenario C**: 200 plates → 409 `INSUFFICIENT_STOCK` naming all four short
+    ingredients, the flour row exactly `required "10.000" / available "8.500"`, and the
+    balances, movement list and entry list identical before and after — twice over —
+    while the stock that is available is still loggable afterwards (V-1, conformance #3).
+    A recipe where only butter is short names butter alone and leaves milk untouched.
+  - **Scenario H (INV-6, conformance #4)**: 1 plate of a 3-plate batch books
+    `ceil(100 000 ÷ 3) = 33 334 mg` of flour and `ceil(100 ÷ 3) = 34 mL` of milk. The
+    litre line shows the residue exactly at 3 dp (`"-0.034"`, never `"-0.033"`); the kg
+    line is pinned by opening a dedicated ingredient at exactly 0.100 kg: two 1-plate logs
+    leave `0.033` and the third plate is refused. A truncated 33 333 mg deduction would
+    have left 33 334 mg and that third plate would have logged.
+  - The log needs a session, refuses `plates` 0, −5 and an unknown dish inside the
+    contract envelope and creates no entry for any of them (FR-013); `GET /api/production`
+    answers newest-first and a `from`/`to` window brackets the run (FR-008).
+- Deliberate non-assertions, so the file does not pre-decide what T034–T036 own: the
+  contract names neither the key carrying a line's cost nor the key carrying the quantity
+  it booked, so costs are read from `line_cost`/`cost`/`line_cost_cents` and quantities
+  from `quantity_used`/`quantity` when present; an entry's own id is required, since
+  `StockMovement.source_ref` references it.
+- Corrections found while proving the file: the residue test summed the rendered
+  movement strings (`0.033 + 0.033 = 0.066`) and expected `0.067` — the 3 dp rendering
+  cannot show a milligram, so it now asserts the refusal instead, where both `available`
+  and `required` read `"0.033"` yet the run is still a 409; the movement count in the
+  partial-shortfall test is compared against the logged entry's booked lines, not 1.
+- RED by design: `ProductionEntry`/`ProductionLine` (T034), `services/production.py`
+  (T035) and `api/production.py` (T036) do not exist, so all 10 tests currently answer
+  404 inside the contract envelope. They were run against a throwaway stub of that
+  interface — all 10 pass — so the failure is the missing endpoint, not a broken fixture.
+  Closing the gap is T034/T035/T036.
+
 ## Production logging contract tests: the 409, the round-up, the pinned version (T032)
 
 - `tests/contract/test_production_contract.py` (11 tests) pins `POST /api/production`

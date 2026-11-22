@@ -20,8 +20,9 @@ Config comes from the environment, so the same factory serves the CLI
 `api/ingredients.py` (T020), `api/recipes.py` (T029) and `api/production.py` (T036)
 mount here; the remaining resource routers (`api/summaries.py`, `api/backup.py`) mount
 here as their tasks land (T021+). Server-rendered pages mount as routers too:
-`ui/stock.py` (T023) adds `GET /stock` and `ui/recipes.py` (T030) adds
-`GET /recipes` and `GET /recipes/{recipe_id}`.
+`ui/stock.py` (T023) adds `GET /stock`, `ui/recipes.py` (T030) adds
+`GET /recipes` and `GET /recipes/{recipe_id}`, and `ui/production.py` (T037) adds
+`GET /production`.
 """
 
 import logging
@@ -45,6 +46,7 @@ from app.auth import AuthConfig, add_origin_guard, create_auth_router
 from app.db import build_engine, session_factory
 from app.errors import DomainError, envelope
 from app.models import create_schema
+from app.ui.production import create_production_ui_router
 from app.ui.recipes import create_recipes_ui_router
 from app.ui.stock import create_stock_router
 
@@ -202,6 +204,7 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
     app.include_router(create_production_router())
     app.include_router(create_stock_router())
     app.include_router(create_recipes_ui_router())
+    app.include_router(create_production_ui_router())
 
     @app.get("/")
     def dashboard(request: Request):

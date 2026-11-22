@@ -2,6 +2,42 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Production entry page `GET /production` (T037)
+
+- `src/app/ui/production.py` mounts `GET /production` on `create_app`; the dashboard,
+  stock and recipe nav now link to it. There is no page-only write route: the form's
+  submit handler posts JSON to `POST /api/production` (T036), the same endpoint an API
+  client hits, so a run is checked and booked by
+  `services/production.py::log_production` and its V-1 check inside one `BEGIN
+  IMMEDIATE` transaction like any other client's (FR-008, FR-003, INV-1).
+- Nothing is computed in the browser or in the template. The picker rows are
+  `services/recipes.py::recipe_header` (the objects `GET /api/recipes` prints, costed at
+  the prices in force now), the log cards are `services/production.py::production_row`
+  (the rows `GET /api/production` returns), and the on-hand strip is
+  `services/stock.py::list_stock` — so the quantity a cook reads is the quantity the
+  `StockMovement` booked, at 3 dp, never a display rounding (INV-5, INV-6). After a
+  successful run the page reloads and re-reads from the database instead of echoing the
+  posted payload.
+- A 409 is listed, not swallowed: the contract's `details` rows (`ingredient_id`,
+  `name`, `available`, `required`) are printed as "Flour: needs 10.050 kg, only 8.500 kg
+  on hand", the unit coming from `ingredient_units` in the page module; the log is
+  untouched because nothing was written.
+- The page prints the 20 most recent runs (`RECENT_ENTRIES`) and names the rest with a
+  link to `/api/production` rather than dropping them (FR-008).
+- Fixture corrections found while proving the file: `SCENARIO_B_LINES` had milk at
+  `"0.300"` — 30 plates of the 20-plate batch is 1.5 batches of 0.400 L, so the booked
+  line is `0.600 L`; the constant now carries the unit the page prints. The shortfall
+  assertion indexes `const UNITS` with `str(ingredient_id)` because `tojson` emits JSON
+  keys as strings (JS coerces the numeric lookup on the page), and the line-cost cents
+  sum parses the number out of `"0.90 EUR"` rather than the whole cell.
+- Verified: 13 green in `tests/integration/test_production_ui.py`. Driven in a real
+  browser against a seeded demo database (`app.cli serve` on 127.0.0.1:8010, logged in
+  through `POST /auth/login`): 30 plates → the log shows `30 plate(s) of Crêpe Classique`
+  `3.06 EUR` with lines `1.500 kg / 0.600 L / 0.300 kg / 0.150 kg` and balances `8.500 kg`,
+  `3.400 L`, `1.700 kg`, `0.850 kg`; 201 plates → "Cannot log production: stock
+  insufficient for 4 ingredients" with the four shortfall rows and the 30-plate entry
+  still the only card.
+
 ## Production API: `POST /api/production` and `GET /api/production?from&to` (T036)
 
 - `src/app/api/production.py` mounts on `create_app` (T036, FR-008, FR-003). It is a

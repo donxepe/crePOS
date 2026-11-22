@@ -44,6 +44,7 @@
   <body>
     <nav>
       <a href="/">crePOS</a> · <a href="/stock">Stock</a> ·
+      <a href="/production">Production</a> ·
       {% if recipe %}Recipes · <strong>{{ recipe.name }}</strong>{% else %}Recipes{% endif %}
       {% if user %}<span> · {{ user.display_name }}</span>{% endif %}
     </nav>

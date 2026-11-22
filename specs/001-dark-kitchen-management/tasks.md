@@ -138,7 +138,7 @@ description: "Task list for Dark Kitchen Management (feature 001)"
 
 ### Implementation for User Story 4
 
-- [ ] T041 [P] [US4] Implement `src/app/services/costing.py`: `price_at(ingredient_id, instant)`, `version_cost(recipe_version_id, instant)` → batch cost, plate cost, margin — reading only stored rows, never mutating history (FR-009, FR-010, FR-011)
+- [x] T041 [P] [US4] Implement `src/app/services/costing.py`: `price_at(ingredient_id, instant)`, `version_cost(recipe_version_id, instant)` → batch cost, plate cost, margin — reading only stored rows, never mutating history (FR-009, FR-010, FR-011)
 - [ ] T042 [US4] Implement `src/app/api/prices.py`: `POST /api/ingredients/{id}/prices` (`{unit_cost, effective_from?}`, default now, append-only) and `GET /api/ingredients/{id}/prices` newest-first `{unit_cost, effective_from}` (FR-009, INV-2)
 - [ ] T043 [US4] Wire costing from T041 into `src/app/api/recipes.py` so `GET /api/recipes` and `GET /api/recipes/{id}/versions` return `cost_per_batch`, `cost_per_plate`, and `margin` — migrate the existing summary payload in the same change, no parallel legacy path (Principle IV, FR-010, FR-011)
 - [ ] T044 [US4] Implement `src/app/services/summaries.py`: period aggregation of production cost per dish, waste quantity and value, movement totals by type (received / produced / wasted / corrected), and ending stock value at current prices, all from entry-time snapshots (FR-012, INV-5)

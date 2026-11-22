@@ -40,6 +40,7 @@ from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.ingredients import create_ingredients_router
+from app.api.prices import create_prices_router
 from app.api.production import create_production_router
 from app.api.recipes import create_recipes_router
 from app.auth import AuthConfig, add_origin_guard, create_auth_router
@@ -200,6 +201,7 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
     register_error_handlers(app)
     app.include_router(create_auth_router())
     app.include_router(create_ingredients_router())
+    app.include_router(create_prices_router())
     app.include_router(create_recipes_router())
     app.include_router(create_production_router())
     app.include_router(create_stock_router())

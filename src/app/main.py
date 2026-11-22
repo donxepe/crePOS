@@ -17,9 +17,10 @@ Config comes from the environment, so the same factory serves the CLI
 | `CREPOS_CURRENCY` | the one currency, fixed at setup |
 | `CREPOS_SECRET_KEY` | signs the session cookie |
 
-`api/ingredients.py` (T020), `api/recipes.py` (T029) and `api/production.py` (T036)
-mount here; the remaining resource routers (`api/summaries.py`, `api/backup.py`) mount
-here as their tasks land (T021+). Server-rendered pages mount as routers too:
+`api/ingredients.py` (T020), `api/recipes.py` (T029), `api/prices.py` (T042) and
+`api/production.py` (T036) mount here, as does the period report
+(`api/summaries.py`, T045); `api/backup.py` mounts as its task lands. Server-rendered
+pages mount as routers too:
 `ui/stock.py` (T023) adds `GET /stock`, `ui/recipes.py` (T030) adds
 `GET /recipes` and `GET /recipes/{recipe_id}`, and `ui/production.py` (T037) adds
 `GET /production`.
@@ -43,6 +44,7 @@ from app.api.ingredients import create_ingredients_router
 from app.api.prices import create_prices_router
 from app.api.production import create_production_router
 from app.api.recipes import create_recipes_router
+from app.api.summaries import create_summaries_router
 from app.auth import AuthConfig, add_origin_guard, create_auth_router
 from app.db import build_engine, session_factory
 from app.errors import DomainError, envelope
@@ -204,6 +206,7 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
     app.include_router(create_prices_router())
     app.include_router(create_recipes_router())
     app.include_router(create_production_router())
+    app.include_router(create_summaries_router())
     app.include_router(create_stock_router())
     app.include_router(create_recipes_ui_router())
     app.include_router(create_production_ui_router())

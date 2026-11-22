@@ -134,7 +134,7 @@ def _waste_section(rows: list[MovementRow]) -> dict[str, Any]:
     return {
         "quantity_by_item": [
             {
-                "item": name,
+                "name": name,  # the same key the stock list uses for an ingredient
                 "unit_of_measure": item["unit_of_measure"],  # the unit the 3 dp quantity is in
                 "quantity": format_quantity(item["quantity"], item["unit_of_measure"]),
                 "value": format_cents(item["value"]),

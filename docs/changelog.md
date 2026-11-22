@@ -2,6 +2,31 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## `GET /api/summaries/period` answers the period report (T045)
+
+- `src/app/api/summaries.py` mounts `GET /api/summaries/period?from&to` over
+  `services/summaries.py::period_summary` (T044), so a cook or an owner reads
+  production cost by dish, waste quantity and value, the four movement totals and the
+  current stock value straight from the ledger — SC-005's 30-day report needs no
+  spreadsheet. Omitting a bound leaves that side open: no parameters is the whole
+  ledger.
+- The `from`/`to` parsing moved from `api/production.py`'s private `_window_bound` into
+  `app.api.parsing.parse_window_bound` (one convention, Principle IV): bare date =
+  whole UTC day at both ends, an offset is converted to UTC, an unparseable bound is a
+  400 envelope naming the field and the two accepted spellings. `api/production.py` now
+  calls the same function, so the log and the summary cannot disagree about what a day
+  contains.
+- `waste.quantity_by_item` rows are keyed `name`, the same key `GET /api/ingredients`
+  uses for an ingredient, so a client joining the summary against the stock list needs no
+  translation.
+- Verified live against the seeded fixture: `from=<today-30>&to=<today>` returns
+  `{Crêpe Classique, 50 plates, "5.10"}` (a run booked 12 days earlier plus today's),
+  waste `0.800` kg butter at `"4.00"`, totals `20.40 / 3.06 / 4.00 / 0.00` and ending
+  stock `14.84`; the same state read for `from=<today>&to=<today>` reports `2.50` wasted
+  and 30 plates only, and `from=Nov 2026` is refused with
+  `VALIDATION_ERROR`, not an empty period. Suite: 267 passed, 0 failed (the 18
+  summary failures from T044 are now green).
+
 ## The period summary is computed in `services/summaries.py` (T044)
 
 - `period_summary(session, from_at=…, to_at=…)` returns exactly the four contract
@@ -18,8 +43,8 @@ User-visible changes, newest first (constitution: Definition of Done).
   `round_half_up(unit_cost_cents × |quantity| ÷ UNIT_SCALE)` before anything is summed
   (research R3); bounds are naive-UTC instants, inclusive both sides, and a missing bound
   leaves that side open — the bare-date → whole-day conversion is the route's job, the
-  same `_window_bound` `api/production.py` already uses; `quantity_by_item` is a list of
-  `{item, unit_of_measure, quantity, value, price_unknown}` rows, one per item actually
+  `parse_window_bound` now shared in `api/parsing.py` (T045); `quantity_by_item` is a list
+  of `{name, unit_of_measure, quantity, value, price_unknown}` rows, one per item actually
   wasted, so an unpriced (`price_unknown`) waste row is reported as unpriced instead of
   as a free 0.00 (data-model §StockMovement), and it adds nothing to `total_value`.
 - Verified against the seeded fixture with the service called directly (the route is

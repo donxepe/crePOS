@@ -25,9 +25,10 @@ Where each number comes from, and why it cannot move:
   asks "how much stock moved in this window", not "what did the balance do": a −0.200
   kg correction contributes 1.00, not −1.00.
 * **ending stock value** — the balance on the shelf now, priced at the price in force
-  now through `services/costing.py::price_at`. This is the one section INV-5 does not
-  freeze (FR-012: "ending stock value at current prices"): appending a price row moves
-  it while the dish rows, the waste section and the movement totals stay put.
+  now (the `services/costing.py::price_at` rule, read for every ingredient in one
+  query). This is the one section INV-5 does not freeze (FR-012: "ending stock value at
+  current prices"): appending a price row moves it while the dish rows, the waste
+  section and the movement totals stay put.
 
 Rounding is the same rule at every site: `round_half_up(unit_cost_cents ×
 |quantity_signed| ÷ UNIT_SCALE)` per row, then whole cents summed — totals sum
@@ -48,15 +49,14 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, literal, select
 from sqlalchemy.orm import Session
 
 from app.models import utc_now
-from app.models.ingredient import Ingredient, IngredientStock
+from app.models.ingredient import Ingredient, IngredientPrice, IngredientStock
 from app.models.movement import MovementType, StockMovement
 from app.models.production import ProductionEntry
 from app.models.recipe import Recipe, RecipeVersion
-from app.services.costing import price_at
 from app.times import format_timestamp
 from app.units import UNIT_SCALE, format_cents, format_quantity, round_half_up
 
@@ -107,60 +107,96 @@ def _movement_rows(
     return list(session.execute(query.order_by(StockMovement.id)).all())
 
 
-def _movement_value_cents(unit_cost_cents: int, quantity_signed: int, unit: str) -> int:
-    """One movement's entry-time value, unsigned (research R3).
+def _movement_value_cents_sql():
+    """A movement's entry-time value, unsigned, as the SQL twin of `round_half_up`.
 
-    `unit_cost_cents` is the snapshot the row was written with, never today's price. An
-    unpriced row's snapshot is 0, which is why it carries `price_unknown` instead of
-    being booked as a free movement.
+    `(unit_cost_cents × |quantity_signed| + scale // 2) // scale` is the exact integer
+    expression `units.round_half_up` evaluates; `UNIT_SCALE` arrives as a CASE over the
+    ingredient's unit. Both operands are integers, so SQLite's `/` is integer division —
+    no float, and the halves-up rule stays the same one the Python function applies.
     """
-    return round_half_up(unit_cost_cents * abs(quantity_signed), UNIT_SCALE[unit])
+    scale = case(
+        *[(Ingredient.unit_of_measure == unit, literal(scale)) for unit, scale in UNIT_SCALE.items()],
+    )
+    unsigned_value = StockMovement.unit_cost_cents * func.abs(StockMovement.quantity_signed)
+    return (unsigned_value + scale // 2) // scale
 
 
-def _waste_section(rows: list[MovementRow]) -> dict[str, Any]:
+def _waste_section(
+    session: Session,
+    *,
+    from_at: datetime | None,
+    to_at: datetime | None,
+) -> dict[str, Any]:
     """`{quantity_by_item, total_value}` from the window's `WASTE` rows (FR-012).
 
     One row per ingredient actually wasted, ordered by name — nothing with zero waste
     is listed, so an empty period reports an empty list. An ingredient whose waste rows
     are all unpriced still appears: the quantity is real even when the price is not.
+    Grouped in SQL: a 30-day report at research R8's scale has thousands of movement
+    rows, and returning them all just to sum them made the read CPU-bound under ten
+    concurrent sessions (T048).
     """
-    by_item: dict[str, dict[str, Any]] = {}
-    total_cents = 0
-    for type_, quantity_signed, unit_cost_cents, price_unknown, name, unit, _ in rows:
-        if type_ is not MovementType.WASTE:
-            continue
-        value = _movement_value_cents(unit_cost_cents, quantity_signed, unit)
-        item = by_item.setdefault(name, {"unit_of_measure": unit, "quantity": 0, "value": 0, "price_unknown": False})
-        item["quantity"] += abs(quantity_signed)
-        item["value"] += value
-        item["price_unknown"] = item["price_unknown"] or price_unknown
-        total_cents += value
+    query = (
+        select(
+            Ingredient.name,
+            Ingredient.unit_of_measure,
+            func.sum(func.abs(StockMovement.quantity_signed)).label("quantity"),
+            func.sum(_movement_value_cents_sql()).label("value"),
+            func.max(StockMovement.price_unknown).label("price_unknown"),
+        )
+        .join(Ingredient, Ingredient.id == StockMovement.ingredient_id)
+        .where(StockMovement.type == MovementType.WASTE)
+        .group_by(Ingredient.name, Ingredient.unit_of_measure)
+        .order_by(Ingredient.name)
+    )
+    if from_at is not None:
+        query = query.where(StockMovement.created_at >= from_at)
+    if to_at is not None:
+        query = query.where(StockMovement.created_at <= to_at)
 
+    rows = session.execute(query).all()
     return {
         "quantity_by_item": [
             {
                 "name": name,  # the same key the stock list uses for an ingredient
-                "unit_of_measure": item["unit_of_measure"],  # the unit the 3 dp quantity is in
-                "quantity": format_quantity(item["quantity"], item["unit_of_measure"]),
-                "value": format_cents(item["value"]),
-                "price_unknown": item["price_unknown"],
+                "unit_of_measure": unit,  # the unit the 3 dp quantity is in
+                "quantity": format_quantity(quantity, unit),
+                "value": format_cents(value),
+                "price_unknown": bool(price_unknown),
             }
-            for name, item in sorted(by_item.items())
+            for name, unit, quantity, value, price_unknown in rows
         ],
-        "total_value": format_cents(total_cents),
+        "total_value": format_cents(sum(row.value for row in rows)),
     }
 
 
-def _movement_totals(rows: list[MovementRow]) -> dict[str, str]:
+def _movement_totals(
+    session: Session,
+    *,
+    from_at: datetime | None,
+    to_at: datetime | None,
+) -> dict[str, str]:
     """The value of each movement type in the window, as the contract's four keys.
 
     `produced` is the value of the `PRODUCTION_USAGE` rows, which by construction
     equals the sum of the dish rows' costs: the logger books one usage movement per
-    line from the same snapshot it costed the entry with (INV-5).
+    line from the same snapshot it costed the entry with (INV-5). The per-row rounding
+    runs in SQL for the same reason `_waste_section` does (T048).
     """
+    query = (
+        select(StockMovement.type, func.sum(_movement_value_cents_sql()))
+        .join(Ingredient, Ingredient.id == StockMovement.ingredient_id)
+        .group_by(StockMovement.type)
+    )
+    if from_at is not None:
+        query = query.where(StockMovement.created_at >= from_at)
+    if to_at is not None:
+        query = query.where(StockMovement.created_at <= to_at)
+
     totals: dict[MovementType, int] = {member: 0 for member in MovementType}
-    for type_, quantity_signed, unit_cost_cents, _, _, unit, _ in rows:
-        totals[type_] += _movement_value_cents(unit_cost_cents, quantity_signed, unit)
+    for type_, cents in session.execute(query).all():
+        totals[type_] += cents
     return {key: format_cents(totals[member]) for key, member in TOTAL_KEYS}
 
 
@@ -248,6 +284,28 @@ def stock_valuation(session: Session, *, at: datetime | None = None) -> StockVal
     the stock list uses, so the total can be checked line by line.
     """
     instant = at if at is not None else utc_now()
+    # One windowed read of the price in force per ingredient, not one query per
+    # ingredient (32 statements at the quickstart scale). Same rule as `price_at`:
+    # greatest `effective_from` at or before the instant, later append breaking a tie.
+    priced = (
+        select(
+            IngredientPrice.ingredient_id.label("ingredient_id"),
+            IngredientPrice.unit_cost_cents.label("unit_cost_cents"),
+            func.row_number()
+            .over(
+                partition_by=IngredientPrice.ingredient_id,
+                order_by=(IngredientPrice.effective_from.desc(), IngredientPrice.id.desc()),
+            )
+            .label("position"),
+        )
+        .where(IngredientPrice.effective_from <= instant)
+        .subquery()
+    )
+    prices = dict(
+        session.execute(
+            select(priced.c.ingredient_id, priced.c.unit_cost_cents).where(priced.c.position == 1)
+        ).all()
+    )
     total_cents = 0
     rows: list[dict[str, Any]] = []
     for ingredient, quantity in session.execute(
@@ -255,7 +313,7 @@ def stock_valuation(session: Session, *, at: datetime | None = None) -> StockVal
         .join(IngredientStock, IngredientStock.ingredient_id == Ingredient.id)
         .order_by(Ingredient.name)
     ).all():
-        unit_cost = price_at(session, ingredient.id, instant)
+        unit_cost = prices.get(ingredient.id)
         if unit_cost is None:
             rows.append(
                 {
@@ -308,10 +366,9 @@ def period_summary(
     from a row's stored snapshot, so re-reading the same window after a price row is
     appended returns the same numbers (INV-5); only `ending_stock_value` moves.
     """
-    rows = _movement_rows(session, from_at=from_at, to_at=to_at)
     return {
         "production_cost_by_dish": _production_by_dish(session, from_at=from_at, to_at=to_at),
-        "waste": _waste_section(rows),
-        "movement_totals": _movement_totals(rows),
+        "waste": _waste_section(session, from_at=from_at, to_at=to_at),
+        "movement_totals": _movement_totals(session, from_at=from_at, to_at=to_at),
         "ending_stock_value": ending_stock_value(session),
     }

@@ -2,6 +2,45 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## The reads hold 500 ms at ten staff sessions (T048)
+
+- `tests/integration/test_performance.py` pins plan.md's Performance Goal as a
+  measurement: a seeded kitchen at research R8's ceiling (32 ingredients, 13 dishes, a
+  year of history, ~1 170 production entries in the last 30 days), hit by ten logged-in
+  `TestClient` sessions at once, 200 timed requests per endpoint. It asserts the 95th
+  percentile of `GET /stock`, `POST /api/production` and
+  `GET /api/summaries/period?from&to` (30 days) stays under 500 ms and that every
+  measured response carries the status the contract names (a fast 409 is not a page).
+  A fixture guard asserts the scale first — 30-day entry count, a year-deep ledger, and
+  every balance equal to the sum of its movements (INV-1) — so the latency assertions
+  cannot pass vacuously against an empty database.
+- The measurement found real costs, and they are fixed here rather than hidden by a
+  weaker test:
+  - `src/app/ui/stock.py::ledger` ranked the newest `RECENT_MOVEMENTS` rows per
+    ingredient in SQL and hydrated only those; it previously loaded the whole ledger
+    (56 000 rows in the fixture) to print twenty per item. One `/stock` request went
+    from ~0.57 s to ~0.035 s.
+  - `src/app/services/summaries.py` now aggregates the waste section and the four
+    movement totals in SQL, with the per-row half-up expression
+    `(cost × |quantity| + scale // 2) // scale` — the exact integer rule
+    `units.round_half_up` applies — instead of returning thousands of movement rows to
+    sum in Python. `stock_valuation` reads the price in force for every ingredient in
+    one windowed query rather than one query per ingredient. The 30-day summary went
+    from ~24 ms to ~6 ms single-threaded, and the 500 ms p95 gate now passes under
+    ten-way contention.
+  - `units.round_half_up` is exact integer arithmetic now, with the same
+    halves-away-from-zero result, so the summarising hot path allocates no `Decimal`.
+- `ix_stock_movement_created_at` is added to `StockMovement.__table_args__`: the period
+  report asks for "every movement between two instants" across the whole kitchen, and
+  `EXPLAIN QUERY PLAN` now reports `SEARCH stock_movement USING INDEX
+  ix_stock_movement_created_at` instead of a full scan.
+- Fixtures in the new test also correct the traps the earlier attempts hit: historical
+  price rows use an explicit past `effective_from` (otherwise past entries cannot be
+  costed), piece-unit recipe lines are whole pieces, waste is only booked against
+  stocked items, and every fixture date comes from `datetime.now(UTC).date()`, never
+  the host's local clock.
+- Verified: `pytest -q tests` → 288 passed; `ruff check src tests` → clean.
+
 ## The ledger reads are indexed (T047)
 
 - `create_schema` now creates `ix_stock_movement_ingredient_id_id`,

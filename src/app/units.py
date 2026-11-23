@@ -14,7 +14,7 @@ Rounding policy, applied at every arithmetic site:
 * totals sum already-rounded line values, never unrounded inputs.
 """
 
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation
 
 UNIT_SCALE: dict[str, int] = {"kg": 1_000_000, "L": 1_000, "pieces": 1}
 
@@ -130,10 +130,14 @@ def round_half_up(numerator: int, scale: int) -> int:
     """Round `numerator / scale` to a whole cent, halves rounding up (INV-6).
 
     `numerator` is `unit_cost_cents x quantity_in_minor_units`, `scale` is the
-    ingredient's `UNIT_SCALE`.
+    ingredient's `UNIT_SCALE`. Exact integer arithmetic — no `Decimal` allocation on
+    the summarising hot path (a period report rounds one value per movement), and
+    identical to `Decimal` `ROUND_HALF_UP`: halves round away from zero.
     """
     top = _as_minor_int("numerator", numerator)
     bottom = _as_minor_int("scale", scale)
     if bottom <= 0:
         raise ValueError(f"scale must be > 0, got {bottom}")
-    return int((Decimal(top) / Decimal(bottom)).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+    if top >= 0:
+        return (top + bottom // 2) // bottom
+    return -((-top + bottom // 2) // bottom)

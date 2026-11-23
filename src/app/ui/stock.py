@@ -24,7 +24,7 @@ number is computed here.
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
 
 from app.auth import current_user, get_session
@@ -39,24 +39,38 @@ RECENT_MOVEMENTS = 20
 def ledger(session: Session) -> tuple[dict[int, list[dict[str, object]]], dict[int, int]]:
     """Newest movements per ingredient, plus how many movements each item has in total.
 
-    One query for the whole kitchen rather than one per ingredient. Each row is
-    rendered by `movement_row`, so the numbers printed here are byte-identical to
-    what the API returns for the same movement.
+    Two queries for the whole kitchen rather than one per ingredient. The newest
+    ``RECENT_MOVEMENTS`` rows are ranked in SQL and only those are hydrated, so a year
+    of ledger is never loaded just to print twenty rows per item (research R8). Each
+    rendered row goes through `movement_row`, so the numbers printed here are
+    byte-identical to what the API returns for the same movement.
     """
-    movements = session.execute(
+    ranked = (
+        select(
+            StockMovement.id.label("movement_id"),
+            func.row_number()
+            .over(partition_by=StockMovement.ingredient_id, order_by=StockMovement.id.desc())
+            .label("position"),
+        )
+        .subquery()
+    )
+    recent = session.execute(
         select(StockMovement)
         .options(joinedload(StockMovement.ingredient), joinedload(StockMovement.user))
+        .join(ranked, ranked.c.movement_id == StockMovement.id)
+        .where(ranked.c.position <= RECENT_MOVEMENTS)
         .order_by(StockMovement.ingredient_id, StockMovement.id.desc())
     ).scalars()
 
     rows: dict[int, list[dict[str, object]]] = {}
-    totals: dict[int, int] = {}
-    for movement in movements:
-        ingredient_id = movement.ingredient_id
-        totals[ingredient_id] = totals.get(ingredient_id, 0) + 1
-        recent = rows.setdefault(ingredient_id, [])
-        if len(recent) < RECENT_MOVEMENTS:
-            recent.append(movement_row(movement))
+    for movement in recent:
+        rows.setdefault(movement.ingredient_id, []).append(movement_row(movement))
+
+    totals = dict(
+        session.execute(
+            select(StockMovement.ingredient_id, func.count()).group_by(StockMovement.ingredient_id)
+        ).all()
+    )
     return rows, totals
 
 

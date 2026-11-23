@@ -68,13 +68,16 @@ class StockMovement(Base):
         # "`WASTE` (−, reason required: e.g. expired/spilled)" — the reason text
         # is carried in `source_ref`.
         CheckConstraint("type <> 'WASTE' OR (source_ref IS NOT NULL AND source_ref <> '')"),
-        # SQLite indexes nothing on a bare foreign key (research R8), so the two
-        # reads that touch this table need their own: the ingredient history page
-        # (`api/ingredients.py`, `WHERE ingredient_id = ? AND id < cursor ORDER BY
-        # id DESC`) and the period scans in `services/summaries.py` both walk a
-        # year of rows. `(ingredient_id, id)` serves the filter and the newest-first
-        # cursor in one index, so a history page is a seek, not a full scan.
+        # SQLite indexes nothing on a bare foreign key (research R8), so both reads
+        # that touch this table need their own. `(ingredient_id, id)` serves the
+        # ingredient history page (`api/ingredients.py`: `WHERE ingredient_id = ?
+        # AND id < cursor ORDER BY id DESC`), so it is a seek, not a scan. The period
+        # summary instead asks one question across the whole kitchen — "every
+        # movement between two instants" (FR-012) — so `created_at` gets its own
+        # index: measured at a year of history (T048), scanning the ledger was the
+        # summary's dominant cost, and the index turns it into a range seek.
         Index("ix_stock_movement_ingredient_id_id", "ingredient_id", "id"),
+        Index("ix_stock_movement_created_at", "created_at"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)

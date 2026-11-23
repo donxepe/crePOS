@@ -110,8 +110,10 @@ def create_production_router() -> APIRouter:
         it, its line costs and its `total_cost` — all entry-time snapshots, so a price
         change after the run cannot alter what the log reports (INV-5).
         """
-        lower = parse_window_bound(from_date, "from", is_upper=False) if from_date is not None else None
-        upper = parse_window_bound(to_date, "to", is_upper=True) if to_date is not None else None
+        # An empty bound (`from=`, what the reports form submits for an untouched date
+        # field) leaves that side open, exactly as leaving the parameter out does.
+        lower = parse_window_bound(from_date, "from", is_upper=False) if from_date else None
+        upper = parse_window_bound(to_date, "to", is_upper=True) if to_date else None
         return list_production(session, from_at=lower, to_at=upper)
 
     return router

@@ -44,6 +44,7 @@ first and last microsecond is the HTTP layer's job, as `api/production.py` alrea
 for the log. Omitting a bound leaves that side open.
 """
 
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
@@ -56,11 +57,14 @@ from app.models.movement import MovementType, StockMovement
 from app.models.production import ProductionEntry
 from app.models.recipe import Recipe, RecipeVersion
 from app.services.costing import price_at
+from app.times import format_timestamp
 from app.units import UNIT_SCALE, format_cents, format_quantity, round_half_up
 
-# A movement as the summary needs it: (type, signed quantity, snapshot cost,
-# unpriced flag, ingredient name, ingredient unit).
-MovementRow = tuple[MovementType, int, int, bool, str, str]
+# A movement as the report needs it: (type, signed quantity, snapshot cost,
+# unpriced flag, ingredient name, ingredient unit, entry time). The timestamp is
+# not used by the four contract figures; it is what lets the reports page name the
+# row it is calling unpriced (T046).
+MovementRow = tuple[MovementType, int, int, bool, str, str, datetime]
 
 # The contract's four total keys, in the order the contract lists them.
 TOTAL_KEYS: tuple[tuple[str, MovementType], ...] = (
@@ -92,6 +96,7 @@ def _movement_rows(
             StockMovement.price_unknown,
             Ingredient.name,
             Ingredient.unit_of_measure,
+            StockMovement.created_at,
         )
         .join(Ingredient, Ingredient.id == StockMovement.ingredient_id)
     )
@@ -121,7 +126,7 @@ def _waste_section(rows: list[MovementRow]) -> dict[str, Any]:
     """
     by_item: dict[str, dict[str, Any]] = {}
     total_cents = 0
-    for type_, quantity_signed, unit_cost_cents, price_unknown, name, unit in rows:
+    for type_, quantity_signed, unit_cost_cents, price_unknown, name, unit, _ in rows:
         if type_ is not MovementType.WASTE:
             continue
         value = _movement_value_cents(unit_cost_cents, quantity_signed, unit)
@@ -154,9 +159,41 @@ def _movement_totals(rows: list[MovementRow]) -> dict[str, str]:
     line from the same snapshot it costed the entry with (INV-5).
     """
     totals: dict[MovementType, int] = {member: 0 for member in MovementType}
-    for type_, quantity_signed, unit_cost_cents, _, _, unit in rows:
+    for type_, quantity_signed, unit_cost_cents, _, _, unit, _ in rows:
         totals[type_] += _movement_value_cents(unit_cost_cents, quantity_signed, unit)
     return {key: format_cents(totals[member]) for key, member in TOTAL_KEYS}
+
+
+def unpriced_movements(
+    session: Session,
+    *,
+    from_at: datetime | None = None,
+    to_at: datetime | None = None,
+) -> list[dict[str, Any]]:
+    """Every movement in the window booked without a price (`price_unknown`, data-model.md).
+
+    Such a row has no snapshot, so it adds 0 cents to the contract's totals — and the
+    data-model is explicit that a summary must report it as unpriced rather than as a 0
+    value. The reports page (T046) prints one row per unpriced movement naming the item,
+    the quantity, the type and the moment it was entered, so a `0.00` total is never read
+    as "this stock moved for free".
+    """
+    return [
+        {
+            # The type is printed with the same name `services/stock.py::movement_row`
+            # puts in the movement history, so a row on the report and a row in the
+            # history read as the same event (SC-002).
+            "type": type_.name,
+            "name": name,
+            "unit_of_measure": unit,
+            "quantity": format_quantity(abs(quantity_signed), unit),
+            "created_at": format_timestamp(created_at),
+        }
+        for type_, quantity_signed, _, price_unknown, name, unit, created_at in _movement_rows(
+            session, from_at=from_at, to_at=to_at
+        )
+        if price_unknown
+    ]
 
 
 def _production_by_dish(
@@ -191,27 +228,70 @@ def _production_by_dish(
     ]
 
 
-def ending_stock_value(session: Session, *, at: datetime | None = None) -> str:
-    """What the stock on the shelf is worth at the prices in force at `at` (FR-012).
+@dataclass(frozen=True)
+class StockValuation:
+    """The shelf at one instant: the total in cents and the item rows it is made of."""
+
+    total_cents: int
+    rows: list[dict[str, Any]]
+
+
+def stock_valuation(session: Session, *, at: datetime | None = None) -> StockValuation:
+    """Every ingredient on the shelf, priced at the price in force at `at` (FR-012).
 
     The materialized balance is priced row by row — `round_half_up(quantity ×
-    unit_cost_cents ÷ UNIT_SCALE)` — and the already-rounded cent values are summed. An
-    ingredient with no price row in force has no value to report and contributes 0;
-    the stock list and the reports page (T046) surface it as unpriced rather than as a
-    0.00 figure.
+    unit_cost_cents ÷ UNIT_SCALE)` — and the already-rounded cent values are summed, the
+    same rule as every other money figure here (research R3). An ingredient with no price
+    row in force has no value to report: its row carries `price_unknown: True` and no
+    `value` at all, contributing 0 cents to the total, so the reports page (T046) prints
+    it as unpriced instead of as a 0.00 figure. Rows come in name order, the same order
+    the stock list uses, so the total can be checked line by line.
     """
     instant = at if at is not None else utc_now()
     total_cents = 0
+    rows: list[dict[str, Any]] = []
     for ingredient, quantity in session.execute(
-        select(Ingredient, IngredientStock.quantity).join(
-            IngredientStock, IngredientStock.ingredient_id == Ingredient.id
-        )
+        select(Ingredient, IngredientStock.quantity)
+        .join(IngredientStock, IngredientStock.ingredient_id == Ingredient.id)
+        .order_by(Ingredient.name)
     ).all():
         unit_cost = price_at(session, ingredient.id, instant)
         if unit_cost is None:
+            rows.append(
+                {
+                    "name": ingredient.name,
+                    "unit_of_measure": ingredient.unit_of_measure,
+                    "quantity": format_quantity(quantity, ingredient.unit_of_measure),
+                    "unit_cost": None,
+                    "value": None,
+                    "price_unknown": True,
+                }
+            )
             continue
-        total_cents += round_half_up(unit_cost * quantity, UNIT_SCALE[ingredient.unit_of_measure])
-    return format_cents(total_cents)
+        value_cents = round_half_up(unit_cost * quantity, UNIT_SCALE[ingredient.unit_of_measure])
+        total_cents += value_cents
+        rows.append(
+            {
+                "name": ingredient.name,
+                "unit_of_measure": ingredient.unit_of_measure,
+                "quantity": format_quantity(quantity, ingredient.unit_of_measure),
+                "unit_cost": format_cents(unit_cost),
+                "value": format_cents(value_cents),
+                "price_unknown": False,
+            }
+        )
+    return StockValuation(total_cents=total_cents, rows=rows)
+
+
+def ending_stock_value(session: Session, *, at: datetime | None = None) -> str:
+    """What the stock on the shelf is worth at the prices in force at `at` (FR-012).
+
+    The one section INV-5 does not freeze: appending a price row moves this figure while
+    the dish rows, the waste section and the movement totals stay put. Ingredients with no
+    price in force contribute nothing — see `stock_valuation` for the rows the reports
+    page prints as unpriced.
+    """
+    return format_cents(stock_valuation(session, at=at).total_cents)
 
 
 def period_summary(

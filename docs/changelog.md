@@ -2,6 +2,50 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## `GET /reports`: the owner's report page (T046)
+
+- `src/app/ui/reports.py` mounts `GET /reports` over `src/app/ui/templates/reports.html`:
+  a per-dish table (plates per batch, selling price, cost per batch, cost per plate,
+  margin per plate), a period picker (`from`/`to` dates plus one-click **Last 7 days**,
+  **Last 30 days** and **Whole ledger** links), the window's production by dish, waste
+  and four movement totals, and the stock on the shelf right now, item by item. It is
+  linked from the dashboard and from every page's nav, and it needs a session like the
+  rest of the app (Principle III). SC-005's 30-day report is now one click, not a
+  spreadsheet.
+- Every figure is the ledger's, not the template's (SC-002): the dish table is
+  `services/recipes.py::recipe_catalog` — the same call `GET /api/recipes` now uses,
+  which replaces the production page's private `dishes()` — the window is
+  `services/summaries.py::period_summary`, and the shelf is
+  `services/summaries.py::stock_valuation`. No arithmetic happens in the route, the
+  template or the browser.
+- Unpriced rows are named, not zeroed (data-model.md `price_unknown`):
+  `services/summaries.py::unpriced_movements` lists every movement in the window booked
+  without a price — type, item, quantity, the moment it was entered — the waste table
+  prints those rows as `unpriced` instead of a value, and `stock_valuation` returns rows
+  with `price_unknown: True` and no `value`, so the shelf total is the sum of the priced
+  rows only and the page says which items carry no value.
+- `ending_stock_value` is now `stock_valuation(...).total_cents` rendered, one
+  computation feeding both the total and the item rows, so the printed total can be
+  checked line by line.
+- Correction while proving the page: the unpriced list prints movement types as the enum
+  names (`CORRECTION`, `WASTE`), exactly as `services/stock.py::movement_row` prints them
+  in an ingredient's history — the test expected a page-local lowercase, which would have
+  been a second spelling of the same event. The `<time>` element carries
+  `app.times.format_timestamp`'s offset-bearing ISO-8601 string, as every other timestamp
+  does.
+- An empty bound (`from=`, which the form submits for an untouched date field) leaves that
+  side open in `/reports`, `/api/production` and `/api/summaries/period`, the same as
+  omitting the parameter.
+- Verified live against the seeded fixture on a served app: the dish table is
+  `GET /api/recipes` verbatim (Crêpe Classique 2.14 / 0.11 / 2.89); a dish sold at 0.10
+  against 1.000 kg of flour prints `-0.20 EUR` margin in red; `from=today&to=today` reads
+  30 plates at `3.06 EUR`, waste `0.500 kg` butter at `2.50 EUR`, totals
+  `20.40 / 3.06 / 2.50 / 0.00` and shelf `15.44 EUR`; a sea-salt jar nobody ever priced
+  prints `unpriced` in the waste table and `no price recorded` on the shelf, with its two
+  unpriced movements listed (quantity and booking time) and adding nothing to the totals;
+  `to=banana` is a 400 `VALIDATION_ERROR` naming the field; `from=2026-11-20&to=2026-11-21`
+  prints "Nothing was produced in this window". Suite: 283 passed, 0 failed.
+
 ## `GET /api/summaries/period` answers the period report (T045)
 
 - `src/app/api/summaries.py` mounts `GET /api/summaries/period?from&to` over

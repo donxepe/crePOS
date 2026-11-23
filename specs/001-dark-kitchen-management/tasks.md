@@ -143,7 +143,7 @@ description: "Task list for Dark Kitchen Management (feature 001)"
 - [x] T043 [US4] Wire costing from T041 into `src/app/api/recipes.py` so `GET /api/recipes` and `GET /api/recipes/{id}/versions` return `cost_per_batch`, `cost_per_plate`, and `margin` — migrate the existing summary payload in the same change, no parallel legacy path (Principle IV, FR-010, FR-011)
 - [x] T044 [US4] Implement `src/app/services/summaries.py`: period aggregation of production cost per dish, waste quantity and value, movement totals by type (received / produced / wasted / corrected), and ending stock value at current prices, all from entry-time snapshots (FR-012, INV-5)
 - [x] T045 [US4] Implement `src/app/api/summaries.py`: `GET /api/summaries/period?from&to` returning the T044 payload (SC-005: 30-day summary "without any manual spreadsheet work")
-- [ ] T046 [US4] Implement the reports page `src/app/ui/templates/reports.html` + routes: per-dish cost/plate/margin table, period summary picker, current stock value; unpriced movements surfaced as unpriced rather than as a 0 value (data-model `price_unknown`)
+- [x] T046 [US4] Implement the reports page `src/app/ui/templates/reports.html` + routes: per-dish cost/plate/margin table, period summary picker, current stock value; unpriced movements surfaced as unpriced rather than as a 0 value (data-model `price_unknown`)
 
 **Checkpoint**: Cost and margin answers are computable from recorded prices alone; history is stable under price changes.
 

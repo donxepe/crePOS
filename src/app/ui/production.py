@@ -26,36 +26,18 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session
 
 from app.auth import current_user, get_session
 from app.models.ingredient import Ingredient
 from app.models.production import ProductionEntry
-from app.models.recipe import Recipe, RecipeLine, RecipeVersion
 from app.services.production import list_production
-from app.services.recipes import recipe_header
+from app.services.recipes import recipe_catalog
 from app.services.stock import list_stock
 
 # The page prints the tail of the log; the rest is linked, never hidden, so an
 # older run stays reachable through the API's windowed query (FR-008).
 RECENT_ENTRIES = 20
-
-
-def dishes(session: Session) -> list[dict[str, object]]:
-    """Every dish in the picker, with the version in force and its lines.
-
-    Each row is `recipe_header` — the same object `GET /api/recipes` prints — so
-    the batch size and cost shown beside the dish name are the API's, costed at
-    the prices in force now (SC-002).
-    """
-    recipes = session.execute(
-        select(Recipe)
-        .options(
-            selectinload(Recipe.current_version).selectinload(RecipeVersion.lines).joinedload(RecipeLine.ingredient)
-        )
-        .order_by(Recipe.name)
-    ).scalars()
-    return [recipe_header(session, recipe) for recipe in recipes]
 
 
 def ingredient_units(session: Session) -> dict[int, str]:
@@ -91,7 +73,7 @@ def create_production_ui_router() -> APIRouter:
             {
                 "currency": request.app.state.config.currency,
                 "user": user,
-                "dishes": dishes(session),
+                "dishes": recipe_catalog(session),
                 "entries": entries,
                 "total_entries": total_entries,
                 "recent_limit": RECENT_ENTRIES,

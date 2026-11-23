@@ -30,7 +30,7 @@ from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.db import begin_immediate
 from app.errors import MISSING_PRICE, NOT_FOUND, VALIDATION_ERROR, DomainError
@@ -90,6 +90,23 @@ def recipe_header(session: Session, recipe: Recipe) -> dict[str, object]:
             "lines": [],
         }
     return {"id": recipe.id, "name": recipe.name, **version_summary(session, version, utc_now())}
+
+
+def recipe_catalog(session: Session) -> list[dict[str, object]]:
+    """Every dish's header, in name order, costed at the prices in force now.
+
+    One query, shared by `GET /api/recipes`, the production picker (T037) and the
+    reports table (T046): no screen builds its own dish list or its own cost, so a
+    plate cost cannot "quietly differ" between two pages (SC-002).
+    """
+    recipes = session.execute(
+        select(Recipe)
+        .options(
+            selectinload(Recipe.current_version).selectinload(RecipeVersion.lines).joinedload(RecipeLine.ingredient)
+        )
+        .order_by(Recipe.name)
+    ).scalars()
+    return [recipe_header(session, recipe) for recipe in recipes]
 
 
 def _whole_number(name: str, value: object, *, minimum: int) -> int:

@@ -23,7 +23,7 @@ Config comes from the environment, so the same factory serves the CLI
 pages mount as routers too:
 `ui/stock.py` (T023) adds `GET /stock`, `ui/recipes.py` (T030) adds
 `GET /recipes` and `GET /recipes/{recipe_id}`, and `ui/production.py` (T037) adds
-`GET /production`.
+`GET /production`; `ui/reports.py` (T046) adds `GET /reports`.
 """
 
 import logging
@@ -51,6 +51,7 @@ from app.errors import DomainError, envelope
 from app.models import create_schema
 from app.ui.production import create_production_ui_router
 from app.ui.recipes import create_recipes_ui_router
+from app.ui.reports import create_reports_ui_router
 from app.ui.stock import create_stock_router
 
 logger = logging.getLogger("crepos")
@@ -210,6 +211,7 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
     app.include_router(create_stock_router())
     app.include_router(create_recipes_ui_router())
     app.include_router(create_production_ui_router())
+    app.include_router(create_reports_ui_router())
 
     @app.get("/")
     def dashboard(request: Request):

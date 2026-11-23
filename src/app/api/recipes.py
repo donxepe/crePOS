@@ -41,6 +41,7 @@ from app.db import begin_immediate
 from app.errors import NOT_FOUND, VALIDATION_ERROR, DomainError
 from app.models import Ingredient, Recipe, RecipeLine, RecipeVersion
 from app.services.recipes import (
+    recipe_catalog,
     recipe_header,
     requirements,
     save_version,
@@ -159,14 +160,7 @@ def create_recipes_router() -> APIRouter:
         _: Annotated[object, Depends(current_user)],
     ) -> list[dict[str, object]]:
         """Every dish with its current version's cost and margin at today's prices (FR-010, FR-011)."""
-        recipes = session.execute(
-            select(Recipe)
-            .options(
-                selectinload(Recipe.current_version).selectinload(RecipeVersion.lines).joinedload(RecipeLine.ingredient)
-            )
-            .order_by(Recipe.name)
-        ).scalars()
-        return [recipe_header(session, recipe) for recipe in recipes]
+        return recipe_catalog(session)
 
     @router.post("", status_code=201)
     def create_recipe(

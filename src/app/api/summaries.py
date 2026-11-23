@@ -51,8 +51,10 @@ def create_summaries_router() -> APIRouter:
         of every row inside it. `ending_stock_value` is the shelf as it stands now, at
         the prices in force now.
         """
-        lower = parse_window_bound(from_date, "from", is_upper=False) if from_date is not None else None
-        upper = parse_window_bound(to_date, "to", is_upper=True) if to_date is not None else None
+        # An empty bound (`from=`, what the reports form submits for an untouched date
+        # field) leaves that side open, exactly as leaving the parameter out does.
+        lower = parse_window_bound(from_date, "from", is_upper=False) if from_date else None
+        upper = parse_window_bound(to_date, "to", is_upper=True) if to_date else None
         return period_summary(session, from_at=lower, to_at=upper)
 
     return router

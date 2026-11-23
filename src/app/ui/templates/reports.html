@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Reports — crePOS</title>
+    <style>
+      :root { font-family: system-ui, sans-serif; color: #1f2329; }
+      body { margin: 1.25rem 1.5rem; }
+      nav { font-size: 0.9rem; color: #5a6270; }
+      nav a { color: #3b5569; text-decoration: none; }
+      table { border-collapse: collapse; width: 100%; max-width: 900px; margin-top: 0.75rem; }
+      th, td { padding: 0.5rem 0.6rem; border-bottom: 1px solid #d8dde3; text-align: left; }
+      th { font-size: 0.8rem; letter-spacing: 0.04em; text-transform: uppercase; color: #5a6270; }
+      td.money, td.count { font-variant-numeric: tabular-nums; }
+      td.negative { color: #b3261e; font-variant-numeric: tabular-nums; }
+      .badge { display: inline-block; padding: 0.25rem 0.6rem; border-radius: 6px; font-size: 0.8rem; font-weight: 600; }
+      .badge.unpriced { background: #f3e8c8; color: #6a4c14; }
+      .empty { color: #5a6270; }
+
+      /* the period picker (T046) */
+      form.window { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; margin-top: 0.75rem; max-width: 900px; }
+      form.window label { font-size: 0.85rem; color: #5a6270; }
+      form.window input { padding: 0.4rem 0.5rem; border: 1px solid #c3ccd4; border-radius: 6px; font: inherit; }
+      form.window button { padding: 0.45rem 0.8rem; border: 0; border-radius: 6px; background: #3b5569; color: #fff; font: inherit; }
+      .presets { display: flex; flex-wrap: wrap; gap: 0.6rem; margin-top: 0.5rem; font-size: 0.85rem; }
+      .totals { display: flex; flex-wrap: wrap; gap: 0.8rem; margin-top: 0.75rem; }
+      .totals .figure { border: 1px solid #d8dde3; border-radius: 8px; padding: 0.5rem 0.8rem; }
+      .totals .figure span { display: block; font-size: 0.75rem; color: #5a6270; text-transform: uppercase; letter-spacing: 0.04em; }
+      .totals .figure strong { font-variant-numeric: tabular-nums; font-size: 1.05rem; }
+      .note { font-size: 0.85rem; color: #6a4c14; margin-top: 0.6rem; }
+      ol.unpriced-list { list-style: none; margin: 0.6rem 0 0; padding: 0; }
+      ol.unpriced-list li { display: flex; flex-wrap: wrap; gap: 0.5rem; padding: 0.35rem 0; border-bottom: 1px solid #e6eaef; font-size: 0.85rem; }
+    </style>
+  </head>
+  <body>
+    <nav>
+      <a href="/">crePOS</a> · <a href="/stock">Stock</a> ·
+      <a href="/recipes">Recipes</a> · <a href="/production">Production</a> · Reports
+      {% if user %}<span> · {{ user.display_name }}</span>{% endif %}
+    </nav>
+    <main>
+      <h1>Reports</h1>
+      <p>
+        Every figure here comes from the ledger: dish costs at the prices in force now, the
+        period's production, waste and movements at the price each row was booked with, and
+        the shelf value at today's prices. Every price in this kitchen is recorded in
+        {{ currency }}.
+      </p>
+
+      <h2>Dish costs</h2>
+      {% if dishes %}
+        <table>
+          <thead>
+            <tr>
+              <th>Dish</th>
+              <th>Plates / batch</th>
+              <th>Selling price</th>
+              <th>Cost / batch</th>
+              <th>Cost / plate</th>
+              <th>Margin / plate</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for dish in dishes %}
+              <tr class="dish-row" data-recipe-id="{{ dish.id }}">
+                <td class="name"><a href="/recipes/{{ dish.id }}">{{ dish.name }}</a></td>
+                <td class="count">{{ dish.plates_per_batch }}</td>
+                <td class="money">{{ dish.selling_price }} {{ currency }}</td>
+                <td class="money">{{ dish.cost_per_batch }} {{ currency }}</td>
+                <td class="money">{{ dish.cost_per_plate }} {{ currency }}</td>
+                <td class="{% if dish.margin.startswith("-") %}negative{% else %}money{% endif %}">
+                  {{ dish.margin }} {{ currency }}
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+        <p class="empty">Costs are the version in force, priced at the prices recorded today; a negative margin is a dish that loses money per plate.</p>
+      {% else %}
+        <p class="empty">No dishes yet — add one under <a href="/recipes">Recipes</a> to see its cost here.</p>
+      {% endif %}
+
+      <h2>Period summary</h2>
+      <form class="window" method="get" action="/reports">
+        <label>From (date)
+          <input name="from" type="date" value="{{ from_date }}">
+        </label>
+        <label>To (date)
+          <input name="to" type="date" value="{{ to_date }}">
+        </label>
+        <button type="submit">Read the period</button>
+      </form>
+      <p class="presets">
+        {% for preset in presets %}
+          <a href="/reports?from={{ preset.from }}&amp;to={{ preset.to }}">{{ preset.label }}</a>
+        {% endfor %}
+      </p>
+      <p>Window: <strong>{{ window_label }}</strong> — bounds are whole UTC days, inclusive at both ends.</p>
+
+      <section class="period-summary" data-from="{{ from_date }}" data-to="{{ to_date }}">
+        <h3>Production by dish</h3>
+        {% if summary.production_cost_by_dish %}
+          <table>
+            <thead>
+              <tr><th>Dish</th><th>Plates</th><th>Cost</th></tr>
+            </thead>
+            <tbody>
+              {% for row in summary.production_cost_by_dish %}
+                <tr class="production-row" data-dish="{{ row.dish }}">
+                  <td class="name">{{ row.dish }}</td>
+                  <td class="count">{{ row.plates }}</td>
+                  <td class="money">{{ row.cost }} {{ currency }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        {% else %}
+          <p class="empty">Nothing was produced in this window.</p>
+        {% endif %}
+
+        <h3>Waste</h3>
+        {% if summary.waste.quantity_by_item %}
+          <table>
+            <thead>
+              <tr><th>Item</th><th>Quantity wasted</th><th>Value</th></tr>
+            </thead>
+            <tbody>
+              {% for item in summary.waste.quantity_by_item %}
+                <tr class="waste-row" data-item="{{ item.name }}">
+                  <td class="name">{{ item.name }}</td>
+                  <td class="count">{{ item.quantity }} {{ item.unit_of_measure }}</td>
+                  <td class="money">
+                    {% if item.price_unknown %}
+                      <span class="badge unpriced">unpriced</span>
+                    {% else %}
+                      {{ item.value }} {{ currency }}
+                    {% endif %}
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+          <p>Total waste value in this window: <strong>{{ summary.waste.total_value }} {{ currency }}</strong>
+            — items with no price recorded are listed as unpriced and add nothing to that total.</p>
+        {% else %}
+          <p class="empty">No waste was recorded in this window.</p>
+        {% endif %}
+
+        <h3>Movement totals</h3>
+        <div class="totals">
+          {% for key in ["received", "produced", "wasted", "corrected"] %}
+            <div class="figure" data-type="{{ key }}">
+              <span>{{ key }}</span>
+              <strong>{{ summary.movement_totals[key] }} {{ currency }}</strong>
+            </div>
+          {% endfor %}
+        </div>
+
+        {% if unpriced %}
+          <p class="note">
+            {{ unpriced | length }} movement(s) in this window were booked with no price recorded.
+            They are not counted as 0 in the totals above — their value is simply unknown:
+          </p>
+          <ol class="unpriced-list">
+            {% for move in unpriced %}
+              <li class="unpriced-movement" data-type="{{ move.type }}" data-item="{{ move.name }}">
+                <span class="movement-type">{{ move.type }}</span>
+                <span class="movement-quantity">{{ move.quantity }} {{ move.unit_of_measure }}</span>
+                <span class="movement-item">{{ move.name }}</span>
+                <span class="badge unpriced">unpriced</span>
+                <time class="movement-time">{{ move.created_at }}</time>
+              </li>
+            {% endfor %}
+          </ol>
+        {% endif %}
+      </section>
+
+      <h2>Current stock value</h2>
+      <p>
+        On the shelf right now: <strong class="stock-total">{{ stock_value }} {{ currency }}</strong>,
+        priced at the price in force today.
+      </p>
+      {% if stock_rows %}
+        <table>
+          <thead>
+            <tr><th>Item</th><th>On hand</th><th>Unit cost</th><th>Value</th></tr>
+          </thead>
+          <tbody>
+            {% for item in stock_rows %}
+              <tr class="stock-value-row" data-item="{{ item.name }}">
+                <td class="name">{{ item.name }}</td>
+                <td class="count">{{ item.quantity }} {{ item.unit_of_measure }}</td>
+                <td class="money">
+                  {% if item.price_unknown %}
+                    <span class="badge unpriced">no price recorded</span>
+                  {% else %}
+                    {{ item.unit_cost }} {{ currency }}
+                  {% endif %}
+                </td>
+                <td class="money">
+                  {% if item.price_unknown %}
+                    <span class="badge unpriced">unpriced</span>
+                  {% else %}
+                    {{ item.value }} {{ currency }}
+                  {% endif %}
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+        {% if unpriced_stock %}
+          <p class="note">
+            {{ unpriced_stock | length }} item(s) on the shelf have no price recorded, so they carry
+            no value in this total; record a price for them under <a href="/stock">Stock</a>.
+          </p>
+        {% endif %}
+      {% else %}
+        <p class="empty">No ingredients on file.</p>
+      {% endif %}
+    </main>
+  </body>
+</html>

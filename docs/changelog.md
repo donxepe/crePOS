@@ -19,6 +19,25 @@ User-visible changes, newest first (constitution: Definition of Done).
 - `waste.quantity_by_item` rows are keyed `name`, the same key `GET /api/ingredients`
   uses for an ingredient, so a client joining the summary against the stock list needs no
   translation.
+- Bound correction: a bound written without an offset (`from=2026-11-22`,
+  `from=2026-11-22T01:00:00`) is already a UTC wall clock and is now used unchanged.
+  Before this, `parse_window_bound` ran `astimezone(UTC)` on it, which re-zoned the naive
+  value through the machine's own timezone — on this UTC−06:00 box `from=2026-11-22`
+  became 06:00 UTC and `to=2026-11-22` became 2026-11-23 05:59:59.999999, so
+  `GET /api/production` and `GET /api/summaries/period` both dropped every run booked
+  before 06:00 UTC and swallowed the following day's. `created_at` is stored as naive UTC
+  (`app.models.utc_now`), so the comparison had to be wall-clock to wall-clock; only a
+  bound that carries an offset is converted. Pinned by `tests/unit/test_window_bounds.py`,
+  and the summary/integration fixtures now ask for the UTC day
+  (`datetime.now(UTC).date()`), not the local one, for the same reason.
+- Verified live against the seeded fixture (recovery run, with a run backdated 12 days):
+  `from=<today-30>&to=<today>` → `80 plates, "8.16"`, waste `0.500` kg butter at `"2.50"`,
+  totals `20.40 / 8.16 / 2.50 / 0.00`, ending stock `"9.74"`; appending a `5.50`/kg butter
+  price leaves every dish, waste and total figure identical (INV-5) and only moves the
+  shelf value to `"10.09"`; `from=<today>&to=<today>` reads 30 plates / `"3.06"`, the
+  backdated day alone reads 50 plates / `"5.10"`, no bounds reads the whole ledger,
+  `to=banana` is a 400 `VALIDATION_ERROR`, and an unauthenticated request is a 401.
+  Suite: 273 passed, 0 failed.
 - Verified live against the seeded fixture: `from=<today-30>&to=<today>` returns
   `{Crêpe Classique, 50 plates, "5.10"}` (a run booked 12 days earlier plus today's),
   waste `0.800` kg butter at `"4.00"`, totals `20.40 / 3.06 / 4.00 / 0.00` and ending

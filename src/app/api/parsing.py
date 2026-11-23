@@ -90,12 +90,15 @@ def parse_window_bound(raw: str, field: str, *, is_upper: bool) -> datetime:
 
     `created_at` is written as naive UTC (`app.models.utc_now`) and rendered with an
     offset by `app.times.format_timestamp`; a bound with an offset is converted the
-    other way. A bare date has no time: `from` then means the start of that day and
-    `to` its last microsecond, so the day is included whole rather than cut at
-    midnight (FR-008, FR-012). A `+` in a query string arrives as a space unless the
-    client percent-encoded it, so `T14:00:00+02:00` and `T14:00:00 02:00` are read as
-    the same bound. Anything `fromisoformat` cannot read is refused with the shape a
-    cook can copy.
+    other way. A bound without an offset is already a UTC wall clock, so it is used
+    unchanged — calling `astimezone` on a naive value would re-zone it through the
+    machine's own timezone and shift the window by hours (this machine is UTC−06:00).
+    A bare date has no time: `from` then means the start of that UTC day and `to` its
+    last microsecond, so the day is included whole rather than cut at midnight
+    (FR-008, FR-012). A `+` in a query string arrives as a space unless the client
+    percent-encoded it, so `T14:00:00+02:00` and `T14:00:00 02:00` are read as the same
+    bound. Anything `fromisoformat` cannot read is refused with the shape a cook can
+    copy.
     """
     text = raw.strip()
     value: datetime | None = None
@@ -113,6 +116,8 @@ def parse_window_bound(raw: str, field: str, *, is_upper: bool) -> datetime:
             [f"{field} accepts a whole UTC day (2026-11-22) or an instant (2026-11-22T14:00:00+02:00)"],
         )
 
-    if is_upper and len(text) == DATE_LENGTH:  # a bare date includes its whole day
+    if is_upper and len(text) == DATE_LENGTH:  # a bare date includes its whole UTC day
         value += END_OF_DAY
+    if value.tzinfo is None:
+        return value  # already the naive-UTC wall clock `created_at` is stored in
     return value.astimezone(UTC).replace(tzinfo=None)

@@ -47,7 +47,7 @@ green when those land, not by being weakened.
 
 import re
 from collections.abc import Iterator
-from datetime import date
+from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 
@@ -217,7 +217,8 @@ def _summary(session: TestClient, *, from_date: str, to_date: str) -> dict:
 
 
 def _today() -> str:
-    return date.today().isoformat()
+    """The UTC day the ledger is keyed on; `created_at` is naive UTC (`app.models.utc_now`)."""
+    return datetime.now(UTC).date().isoformat()
 
 
 def _dish_rows(summary: dict) -> dict[str, dict]:

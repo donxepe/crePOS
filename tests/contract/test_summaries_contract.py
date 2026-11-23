@@ -56,7 +56,7 @@ these tests pin; they turn green when the endpoint exists, not by being weakened
 
 import re
 from collections.abc import Iterator
-from datetime import date, timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -149,11 +149,21 @@ def assert_error_envelope(response, code: str) -> dict:
 
 
 def _today() -> str:
-    return date.today().isoformat()
+    """The UTC day the ledger is keyed on — `created_at` is naive UTC (`app.models.utc_now`).
+
+    A bare `from`/`to` names a whole UTC day, so the day a test writes rows into must be
+    the UTC day, not the machine's local one; on a UTC−06:00 box those differ after 18:00
+    local and the window would then exclude the rows the test just booked.
+    """
+    return datetime.now(UTC).date().isoformat()
 
 
 def _yesterday() -> str:
-    return (date.today() - timedelta(days=1)).isoformat()
+    return (datetime.now(UTC).date() - timedelta(days=1)).isoformat()
+
+
+def _now_utc() -> str:
+    return datetime.now(UTC).isoformat()
 
 
 def _summary(session: TestClient, *, from_date: str | None = None, to_date: str | None = None) -> dict:

@@ -22,7 +22,7 @@ and SQLite refuses any row that would still break the rule.
 from datetime import datetime
 from enum import Enum
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index
 from sqlalchemy import Enum as SQLAlchemyEnum
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -68,6 +68,13 @@ class StockMovement(Base):
         # "`WASTE` (−, reason required: e.g. expired/spilled)" — the reason text
         # is carried in `source_ref`.
         CheckConstraint("type <> 'WASTE' OR (source_ref IS NOT NULL AND source_ref <> '')"),
+        # SQLite indexes nothing on a bare foreign key (research R8), so the two
+        # reads that touch this table need their own: the ingredient history page
+        # (`api/ingredients.py`, `WHERE ingredient_id = ? AND id < cursor ORDER BY
+        # id DESC`) and the period scans in `services/summaries.py` both walk a
+        # year of rows. `(ingredient_id, id)` serves the filter and the newest-first
+        # cursor in one index, so a history page is a seek, not a full scan.
+        Index("ix_stock_movement_ingredient_id_id", "ingredient_id", "id"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)

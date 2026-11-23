@@ -2,10 +2,11 @@
 
 Asserts externally observable behaviour only: the pragmas every connection
 applies, what a `begin_immediate` block does to stored rows on success and on
-failure, and that a second writer is blocked while the first transaction is
-open. That last one is the guarantee research R5 relies on: a stock mutation
-is never half-applied, so a balance and its movement rows always move together
-(INV-1, INV-4).
+failure, that a second writer is blocked while the first transaction is
+open, and that schema init indexes the columns the history pages and the period
+report read (T047, research R8). The writer test is the guarantee research R5
+relies on: a stock mutation is never half-applied, so a balance and its movement
+rows always move together (INV-1, INV-4).
 """
 
 import threading
@@ -15,8 +16,35 @@ import pytest
 from sqlalchemy import text
 
 from app.db import begin_immediate, build_engine, session_factory
+from app.models import create_schema
 
 HELD_SECONDS = 0.3
+
+# The three query shapes the API and the period report actually issue (T047,
+# research R8): the ingredient history cursor, the price in force at an instant,
+# and a production window. Each must be resolved by the index schema init
+# creates, not by walking the table.
+INDEXED_QUERY_SHAPES: tuple[tuple[str, str, str], ...] = (
+    (
+        "an ingredient's newest-first movement history",
+        ("SELECT id FROM stock_movement WHERE ingredient_id = 1 AND id < 100 "
+         "ORDER BY id DESC LIMIT 20"),
+        "ix_stock_movement_ingredient_id_id",
+    ),
+    (
+        "the price in force at an instant",
+        ("SELECT unit_cost_cents FROM ingredient_price "
+         "WHERE ingredient_id = 1 AND effective_from <= datetime('now') "
+         "ORDER BY effective_from DESC, id DESC LIMIT 1"),
+        "ix_ingredient_price_ingredient_id_effective_from",
+    ),
+    (
+        "the production entries in a period",
+        ("SELECT id FROM production_entry "
+         "WHERE created_at >= datetime('now', '-30 days')"),
+        "ix_production_entry_created_at",
+    ),
+)
 
 
 def _pragma(session, name: str):
@@ -106,3 +134,26 @@ def test_a_second_writer_waits_for_the_open_transaction_instead_of_interleaving(
 def test_an_unusable_database_path_fails_fast_with_an_actionable_message(tmp_path):
     with pytest.raises(ValueError, match="kitchen.db"):
         build_engine(tmp_path / "does-not-exist" / "kitchen.db")
+
+
+def test_schema_init_indexes_the_reads_the_reports_and_history_depend_on(tmp_path):
+    """Every read the ledger and the period report issue must seek, not scan (R8, FR-012).
+
+    SQLite indexes nothing on a bare foreign key, so without these three indexes a
+    year of movements and price rows is walked row by row on every history page and
+    every report. `EXPLAIN QUERY PLAN` is the observable check.
+
+    `create_schema` runs twice on purpose: the second pass sees tables that already
+    exist and must still add the indexes to a database created before them, which is
+    the upgrade path for a kitchen already running on `kitchen.db`.
+    """
+    engine = build_engine(tmp_path / "kitchen.db")
+    create_schema(engine)
+    create_schema(engine)
+
+    with session_factory(engine)() as session:
+        for label, sql, index_name in INDEXED_QUERY_SHAPES:
+            plan = "\n".join(
+                row[-1] for row in session.execute(text(f"EXPLAIN QUERY PLAN {sql}"))
+            )
+            assert index_name in plan, f"{label} walks the table instead of seeking: {plan}"

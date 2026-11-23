@@ -23,7 +23,7 @@ SQLite refuses any row that would still break these rules.
 
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
@@ -40,6 +40,10 @@ class ProductionEntry(Base):
     __table_args__ = (
         CheckConstraint("plates >= 1"),  # an entry that produced nothing is not a log
         CheckConstraint("total_cost_cents >= 0"),  # sum of line snapshots, never negative
+        # The period report and the production log both select entries by date
+        # range (`created_at` between two instants), so the window is resolved by
+        # index rather than by scanning a year of entries (FR-012, R8).
+        Index("ix_production_entry_created_at", "created_at"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)

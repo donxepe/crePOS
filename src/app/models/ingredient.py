@@ -19,7 +19,7 @@ still break the rule.
 
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
@@ -69,7 +69,14 @@ class IngredientPrice(Base):
     """
 
     __tablename__ = "ingredient_price"
-    __table_args__ = (CheckConstraint("unit_cost_cents >= 0"),)
+    __table_args__ = (
+        CheckConstraint("unit_cost_cents >= 0"),
+        # `services/costing.py::price_at` asks "the greatest `effective_from` at or
+        # before this instant" for one ingredient, and the ending-stock valuation
+        # runs it for every item on the shelf. This index is what keeps that a seek
+        # per ingredient instead of a scan of the whole append-only history (R8).
+        Index("ix_ingredient_price_ingredient_id_effective_from", "ingredient_id", "effective_from"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     ingredient_id: Mapped[int] = mapped_column(ForeignKey("ingredient.id"))

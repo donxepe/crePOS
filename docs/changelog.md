@@ -2,6 +2,20 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## The ledger reads are indexed (T047)
+
+- `create_schema` now creates `ix_stock_movement_ingredient_id_id`,
+  `ix_ingredient_price_ingredient_id_effective_from` and `ix_production_entry_created_at`.
+  SQLite indexes nothing on a bare foreign key, so an ingredient's movement history,
+  the "price in force at this instant" lookup and a production date window each walked
+  the whole table — over a year of history that is what makes the 30-day report slow
+  (research R8, FR-012).
+- Schema init is idempotent in the way that matters here: opening a database created
+  before this change adds the three indexes on startup, so an existing `kitchen.db`
+  upgrades without a migration or a re-seed.
+- Verified with `EXPLAIN QUERY PLAN`: the history cursor, the price lookup and the
+  period window all report `SEARCH ... USING INDEX` on the new indexes.
+
 ## `GET /reports`: the owner's report page (T046)
 
 - `src/app/ui/reports.py` mounts `GET /reports` over `src/app/ui/templates/reports.html`:

@@ -151,7 +151,7 @@ description: "Task list for Dark Kitchen Management (feature 001)"
 
 ## Phase 7: Polish & Cross-Cutting Concerns
 
-- [ ] T047 [P] Add indexes in `src/app/db.py` / schema init: `stock_movement(ingredient_id, id)`, `ingredient_price(ingredient_id, effective_from)`, `production_entry(created_at)` — keeps FR-012 summaries fast over a year of history (research R8)
+- [x] T047 [P] Add indexes in `src/app/db.py` / schema init: `stock_movement(ingredient_id, id)`, `ingredient_price(ingredient_id, effective_from)`, `production_entry(created_at)` — keeps FR-012 summaries fast over a year of history (research R8)
 - [ ] T048 [P] Add a latency test `tests/integration/test_performance.py` asserting stock overview, production logging, and the 30-day summary stay under 500 ms p95 across 10 concurrent sessions against a seeded fixture database (plan.md Performance Goals, research R8)
 - [ ] T049 Run every scenario A–H in `specs/001-dark-kitchen-management/quickstart.md` against a `seed-demo` database and verify the hand-computed figures (2.04 batch cost, 3.06 entry, 409 with unchanged balances, 2.14/0.11/2.89 margins, 15.44 stock value, 33334 mg residue)
 - [ ] T050 [P] Add the FR-014 regression test `tests/integration/test_missing_price.py`: create an ingredient with no price, `POST /api/recipes` naming it → 400 `MISSING_PRICE` naming that ingredient, and `GET /api/ingredients` shows its balance untouched (spec edge case "Ingredient without a price")

@@ -2,6 +2,36 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## The staff-facing user guide: stock, recipes, production, reports (T051)
+
+- `docs/user-guide.md` is now the entry point for a cook or an owner: how to run the
+  app, how a session is obtained, then one section each for **Stock**, **Recipes**,
+  **Production** and **Reports**, followed by "why the numbers are exact" (integer
+  cents, integer minor units, quantities round up, money rounds half up) and the
+  refusal table (`UNAUTHORIZED`, `VALIDATION_ERROR`, `NOT_FOUND`, `MISSING_PRICE`,
+  `INSUFFICIENT_STOCK`) with what to do about each.
+- Every command and output in it was executed against a served app on a fresh
+  `seed-demo` database (`app.cli serve --port 8010`) rather than written from the
+  spec: login, `POST /api/ingredients` for Dark Chocolate, the `MISSING_PRICE` that
+  its recipe save raises before it is bought, the receipt that sets its first price,
+  the 30-plate run at `"3.06"`, the 200-plate `409` naming all four shortfalls, the
+  7-plate requirement projection, `GET /api/summaries/period` (`received 24.40`,
+  `produced 3.06`, shelf `22.19`), the duplicate-line and 0.0005 kg refusals, the
+  `from=Nov 2026` bound refusal, and the unit-of-measure PATCH refusal. `/stock`,
+  `/reports?from&to` and `/production` were also opened in a browser after login to
+  confirm the pages render as described.
+- Three behaviours the guide makes explicit because they were only implicit before:
+  **there is no login page** — the session cookie comes only from `POST /auth/login`,
+  so an unauthenticated page returns the `UNAUTHORIZED` envelope instead of HTML;
+  **prices are recorded by receipts** — the stock page has no price form, and
+  `POST /api/ingredients/{id}/prices` is the only way to move a price without stock
+  arriving; and **window bounds are whole UTC days**, inclusive, so a local-date
+  window on a non-UTC host reads an empty period.
+- The guide does not promise backup commands: `crepos` still accepts only
+  `init | seed-demo | serve` and `GET /api/backup/status` is not mounted, so
+  database protection is documented by pointing to `docs/backup.md`.
+- Docs only; `mise run test` → 292 passed, `mise run lint` → clean.
+
 ## Quickstart scenarios A–H run end to end on a seeded kitchen (T049)
 
 - `specs/001-dark-kitchen-management/quickstart.md` was executed in scenario order

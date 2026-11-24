@@ -156,7 +156,7 @@ description: "Task list for Dark Kitchen Management (feature 001)"
 - [x] T049 Run every scenario A–H in `specs/001-dark-kitchen-management/quickstart.md` against a `seed-demo` database and verify the hand-computed figures (2.04 batch cost, 3.06 entry, 409 with unchanged balances, 2.14/0.11/2.89 margins, 15.44 stock value, 33334 mg residue)
 - [x] T050 [P] Add the FR-014 regression test `tests/integration/test_missing_price.py`: create an ingredient with no price, `POST /api/recipes` naming it → 400 `MISSING_PRICE` naming that ingredient, and `GET /api/ingredients` shows its balance untouched (spec edge case "Ingredient without a price")
 - [x] T051 [P] Update `docs/` with a user guide (stock, recipes, production, reports) and add the feature's changelog entry — required by the constitution's Definition of Done for user-visible changes
-- [ ] T052 Constitution compliance sweep over `src/app/` and `tests/`: confirm each FR-001…FR-014 is covered by at least one passing test, that no update/delete path exists for `IngredientPrice` (INV-2) or `RecipeVersion`/`RecipeLine` (INV-3), that all stock writes go through the single `apply_movement` path (INV-1), and that no dead code, shims, or unused config flags remain (Principles I, II, III, V)
+- [X] T052 Constitution compliance sweep over `src/app/` and `tests/`: confirm each FR-001…FR-014 is covered by at least one passing test, that no update/delete path exists for `IngredientPrice` (INV-2) or `RecipeVersion`/`RecipeLine` (INV-3), that all stock writes go through the single `apply_movement` path (INV-1), and that no dead code, shims, or unused config flags remain (Principles I, II, III, V) — FR-001's coverage is now cited in `test_the_ingredient_list_returns_exactly_the_contract_fields`; the only UPDATE/DELETE statements are `IngredientStock` in `apply_movement`; three unreferenced test symbols were removed
 
 ---
 
@@ -241,3 +241,9 @@ Task: "Implement stock overview + forms in src/app/ui/templates/stock.html"
 - Quote constraint text verbatim from data-model.md into code comments/tests: `quantity "MUST be >= 0 at all times"`, `unit_cost_cents ">= 0"`, `plates_per_batch >= 1`, `quantity_per_batch > 0`, reason required for `WASTE`
 - Rounding is not a detail: consumption rounds **up**, money rounds **half-up**, totals sum already-rounded lines (INV-6)
 - Commit after each task or logical group; every PR references this feature and is reviewed against the constitution (Principle V)
+
+---
+
+## Phase 8: Convergence
+
+- [X] T053 Fix the failing performance gate: `tests/integration/test_performance.py::test_stock_overview_stays_under_500_ms_p95` reports p95 548 ms (limit 500 ms) for `GET /stock` under 10 concurrent sessions — investigate the stock overview path (`src/app/ui/stock.py` / templates) and bring it under the plan.md Performance Goals limit (partial, T048/plan: performance goal) — the ledger now reads printed columns in one compound SELECT instead of building an ORM entity per movement (standalone p95 420→303 ms); the full-suite tail was 13 generation-2 collections over pytest's ~780k live bookkeeping objects (up to ~470 ms each), so the harness freezes that heap before timing

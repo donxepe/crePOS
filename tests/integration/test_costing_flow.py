@@ -94,7 +94,6 @@ ENTRY_COST = format_cents(90 + 54 + 150 + 12)
 WASTE_VALUE = format_cents(round_half_up(to_cents("5.00") * 500_000, UNIT_SCALE["kg"]))
 # Scenario F balances (8.500 / 3.400 / 1.200 / 0.850) priced at the row in force now.
 ENDING_CENTS = 510 + 306 + 660 + 68
-ENDING_IF_BUTTER_STILL_500 = 510 + 306 + 600 + 68
 SEED_RECEIPT_CENTS = 600 + 360 + 1000 + 80
 
 PRICE_KEYS = {"unit_cost", "effective_from"}

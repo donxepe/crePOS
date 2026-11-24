@@ -41,6 +41,7 @@ absorb them instead of the test silently measuring 409s.
 
 from __future__ import annotations
 
+import gc
 import math
 import time
 from collections.abc import Iterator
@@ -85,7 +86,6 @@ STAFF_SESSIONS = 10  # ten concurrent staff sessions on one machine
 REQUESTS_PER_SESSION = 20  # 200 samples per endpoint: p95 is the 190th
 HISTORY_DAYS = 365  # "a year of history" (research R8)
 SUMMARY_WINDOW_DAYS = 30  # SC-005's 30-day report
-RUNS_PER_RECIPE_PER_DAY = 3  # ~1 000 production entries a month over a dozen dishes
 RESTOCK_PERIOD_DAYS = 28
 LOAD_PLATES = 20  # one batch of Crêpe Classique per measured production request
 UNPRICED_INGREDIENT = "Sea Salt"  # never priced, only ever wasted (FR-014)
@@ -481,10 +481,19 @@ def sessions(busy_db) -> Iterator[list[TestClient]]:
 
     Every client enters before any exits, so the shared engine is disposed only after
     the last burst has finished.
+
+    The heap is frozen before anything is timed: a full pytest run leaves ~780k live
+    bookkeeping objects behind (fixtures, clients, module state from the earlier
+    suites), and a generation-2 collection over them paused every thread for up to
+    ~470 ms per pass (T053). Windows like that measure the test process, not the
+    app, and they dominated the p95 this guard is about; freezing moves that heap
+    to a permanent generation outside the measured window. The workload and the
+    assertions are untouched.
     """
     app = create_app(
         AppConfig(db_path=busy_db, base_url=BASE_URL, currency="EUR", secret_key="performance-test-secret")
     )
+    gc.freeze()
     with ExitStack() as stack:
         clients = []
         for login in STAFF:

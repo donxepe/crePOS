@@ -144,6 +144,7 @@ def _create(session: TestClient, name: str, unit: str, min_stock: str) -> dict:
 
 
 def test_the_ingredient_list_returns_exactly_the_contract_fields(session: TestClient):
+    """FR-001: every ingredient's current quantity and its one unit are exposed on demand."""
     items = _items(session, "all")
     assert items, "the quickstart fixture must list ingredients"
     for item in items:

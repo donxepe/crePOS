@@ -24,47 +24,116 @@ number is computed here.
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy import func, select, union_all
+from sqlalchemy.orm import Session
 
 from app.auth import current_user, get_session
 from app.models import StockMovement
-from app.services.stock import list_stock, movement_row
+from app.models.ingredient import Ingredient
+from app.models.user import User
+from app.services.stock import list_stock, movement_fields
 
 # The page prints the tail of each item's ledger; the remainder is linked, never
 # hidden, so a long history stays reachable through the history endpoint (FR-005).
 RECENT_MOVEMENTS = 20
+# SQLite allows 500 terms in a compound SELECT; one batch of this size covers
+# plan.md's ceiling of <200 ingredients in a single round trip, and the next
+# batch is only built if a database exceeds it.
+LEDGER_BATCH = 250
+
+# The columns the ledger prints, in result-tuple order (see `ledger`).
+LEDGER_COLUMNS = (
+    StockMovement.ingredient_id,
+    StockMovement.id,
+    StockMovement.type,
+    StockMovement.quantity_signed,
+    Ingredient.unit_of_measure,
+    StockMovement.unit_cost_cents,
+    User.id,
+    User.login_name,
+    User.display_name,
+    StockMovement.created_at,
+    StockMovement.source_ref,
+    StockMovement.price_unknown,
+)
+
+
+def _recent_movements(session: Session, ingredient_ids: list[int]) -> list[tuple]:
+    """The last `RECENT_MOVEMENTS` movements of every listed ingredient, minimal rows.
+
+    Each batch is one compound SELECT of per-ingredient ``ORDER BY id DESC LIMIT
+    n`` blocks, which the ``(ingredient_id, id)`` index answers as a seek per item
+    (T047): a year of history is never scanned just to print twenty rows per item
+    (research R8). Plain columns, not `StockMovement` entities — constructing one
+    ORM object per movement was the stock page's dominant cost once ten sessions
+    arrived at once (T053).
+    """
+    statement = None
+    for start in range(0, len(ingredient_ids), LEDGER_BATCH):
+        block = union_all(
+            *(
+                select(*LEDGER_COLUMNS)
+                .join(Ingredient, Ingredient.id == StockMovement.ingredient_id)
+                .join(User, User.id == StockMovement.user_id)
+                .where(StockMovement.ingredient_id == ingredient_id)
+                .order_by(StockMovement.id.desc())
+                .limit(RECENT_MOVEMENTS)
+                .subquery()
+                .select()
+                for ingredient_id in ingredient_ids[start : start + LEDGER_BATCH]
+            )
+        )
+        statement = block if statement is None else union_all(statement, block)
+    if statement is None:
+        return []
+    return session.execute(statement).all()
 
 
 def ledger(session: Session) -> tuple[dict[int, list[dict[str, object]]], dict[int, int]]:
     """Newest movements per ingredient, plus how many movements each item has in total.
 
-    Two queries for the whole kitchen rather than one per ingredient. The newest
-    ``RECENT_MOVEMENTS`` rows are ranked in SQL and only those are hydrated, so a year
-    of ledger is never loaded just to print twenty rows per item (research R8). Each
-    rendered row goes through `movement_row`, so the numbers printed here are
-    byte-identical to what the API returns for the same movement.
+    The rows are grouped here because a compound SELECT does not promise an order
+    across its blocks; within an ingredient the id, newest first, is the history
+    order (data-model.md). Each row goes through `movement_fields`, the same
+    formatter `movement_row` uses, so the numbers printed here are byte-identical
+    to what the API returns for the same movement (SC-002).
     """
-    ranked = (
-        select(
-            StockMovement.id.label("movement_id"),
-            func.row_number()
-            .over(partition_by=StockMovement.ingredient_id, order_by=StockMovement.id.desc())
-            .label("position"),
-        )
-        .subquery()
-    )
-    recent = session.execute(
-        select(StockMovement)
-        .options(joinedload(StockMovement.ingredient), joinedload(StockMovement.user))
-        .join(ranked, ranked.c.movement_id == StockMovement.id)
-        .where(ranked.c.position <= RECENT_MOVEMENTS)
-        .order_by(StockMovement.ingredient_id, StockMovement.id.desc())
-    ).scalars()
-
+    ingredient_ids = [
+        row[0] for row in session.execute(select(StockMovement.ingredient_id).distinct()).all()
+    ]
     rows: dict[int, list[dict[str, object]]] = {}
-    for movement in recent:
-        rows.setdefault(movement.ingredient_id, []).append(movement_row(movement))
+    for (
+        ingredient_id,
+        movement_id,
+        movement_type,
+        quantity_signed,
+        unit_of_measure,
+        unit_cost_cents,
+        user_id,
+        login_name,
+        display_name,
+        created_at,
+        source_ref,
+        price_unknown,
+    ) in sorted(
+        _recent_movements(session, ingredient_ids),
+        key=lambda row: (row[0], -row[1]),
+    ):
+        rows.setdefault(ingredient_id, []).append(
+            movement_fields(
+                id=movement_id,
+                type_name=movement_type.name,
+                quantity_signed=quantity_signed,
+                unit_of_measure=unit_of_measure,
+                unit_cost_cents=unit_cost_cents,
+                user_id=user_id,
+                login_name=login_name,
+                display_name=display_name,
+                created_at=created_at,
+                source_ref=source_ref,
+                price_unknown=price_unknown,
+            )
+        )
 
     totals = dict(
         session.execute(

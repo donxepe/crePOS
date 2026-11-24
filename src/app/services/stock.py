@@ -29,6 +29,8 @@ yet; recipe lines are blocked by FR-014) or because the recorded cost is 0, sinc
 data-model.md/T011's CHECK forbids a movement booked at 0 without that flag.
 """
 
+from datetime import datetime
+
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
@@ -100,28 +102,65 @@ def list_stock(session: Session, *, low_stock: str = "all") -> list[dict[str, ob
     ]
 
 
-def movement_row(movement: StockMovement) -> dict[str, object]:
+def movement_fields(
+    *,
+    id: int,
+    type_name: str,
+    quantity_signed: int,
+    unit_of_measure: str,
+    unit_cost_cents: int,
+    user_id: int,
+    login_name: str,
+    display_name: str,
+    created_at: datetime,
+    source_ref: str | None,
+    price_unknown: bool,
+) -> dict[str, object]:
     """One movement in the contract's shape, in the contract's key order (FR-005).
 
-    Shared by the three movement POST routes, the history endpoint and the stock
-    page (T024): the row that was written, the row the API returns and the row the
-    screen prints are built by this one function, so the ledger can never read two
-    different ways (FR-003: history is never silently rewritten).
+    The single formatter behind both movement views: `movement_row` for the ORM
+    entities the write and history routes already hold, and the stock page's
+    ledger, which reads the same columns as plain rows so rendering a page does
+    not construct an entity per movement (T053). Every client of either door
+    prints the same keys and the same formatted values (SC-002).
     """
     return {
-        "id": movement.id,
-        "type": movement.type.name,
-        "quantity_signed": format_quantity(movement.quantity_signed, movement.ingredient.unit_of_measure),
-        "unit_cost": format_cents(movement.unit_cost_cents),
+        "id": id,
+        "type": type_name,
+        "quantity_signed": format_quantity(quantity_signed, unit_of_measure),
+        "unit_cost": format_cents(unit_cost_cents),
         "user": {
-            "id": movement.user.id,
-            "login_name": movement.user.login_name,
-            "display_name": movement.user.display_name,
+            "id": user_id,
+            "login_name": login_name,
+            "display_name": display_name,
         },
-        "created_at": format_timestamp(movement.created_at),  # stored naive UTC, rendered with an offset
-        "source_ref": movement.source_ref,
-        "price_unknown": movement.price_unknown,
+        "created_at": format_timestamp(created_at),  # stored naive UTC, rendered with an offset
+        "source_ref": source_ref,
+        "price_unknown": price_unknown,
     }
+
+
+def movement_row(movement: StockMovement) -> dict[str, object]:
+    """One movement entity in the contract's shape (FR-005).
+
+    Shared by the three movement POST routes and the history endpoint (T024):
+    the row that was written and the row the API returns are built by the same
+    formatter as the stock page's ledger, so the ledger can never read two
+    different ways (FR-003: history is never silently rewritten).
+    """
+    return movement_fields(
+        id=movement.id,
+        type_name=movement.type.name,
+        quantity_signed=movement.quantity_signed,
+        unit_of_measure=movement.ingredient.unit_of_measure,
+        unit_cost_cents=movement.unit_cost_cents,
+        user_id=movement.user.id,
+        login_name=movement.user.login_name,
+        display_name=movement.user.display_name,
+        created_at=movement.created_at,
+        source_ref=movement.source_ref,
+        price_unknown=movement.price_unknown,
+    )
 
 
 def _movement_type(value: object) -> MovementType:

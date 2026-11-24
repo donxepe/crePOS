@@ -162,9 +162,6 @@ def _yesterday() -> str:
     return (datetime.now(UTC).date() - timedelta(days=1)).isoformat()
 
 
-def _now_utc() -> str:
-    return datetime.now(UTC).isoformat()
-
 
 def _summary(session: TestClient, *, from_date: str | None = None, to_date: str | None = None) -> dict:
     params: dict[str, str] = {}

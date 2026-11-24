@@ -110,6 +110,8 @@ Expected: Crêpe Classique batch cost now **2.14**, per-plate `round_half_up(214
 ```bash
 curl -b cookies.txt 'localhost:8000/api/summaries/period?from=<today-T>&to=<today>'
 ```
+Bounds are whole UTC days (T045): on a host whose clock is not UTC, `<today>` is
+`date -u +%Y-%m-%d` — a local-date window reads `[]` for the day's runs.
 Expected today: production cost by dish Crêpe Classique **3.06**; waste value **2.50**; ending stock value at *current* prices = **15.44** (flour 8.500 kg at 0.60 = 5.10, milk 3.400 L at 0.90 = 3.06, butter 1.200 kg at 5.50 = 6.60, sugar 0.850 kg at 0.80 = 0.68).
 
 ## Scenario G — Recipe versioning (User Story 2)
@@ -137,7 +139,13 @@ stored minor-unit integer is authoritative); line cost
 `round_half_up(60 × 33334 ÷ 1_000_000)` = **0.02**. Re-check the movement
 history: the recorded deduction is 33334 mg, not 33333 — the third of a gram
 is never silently dropped, and the balance still equals the movement sum
-(INV-1).
+(INV-1). The 3 dp JSON rendering cannot show a milligram (`"0.033"` is both
+33333 and 33334 mg), so the residue is read from the stored integers:
+
+```bash
+sqlite3 kitchen.db "select quantity_signed from stock_movement where type='PRODUCTION_USAGE' and source_ref='2';"  # -33334
+sqlite3 kitchen.db "select quantity from ingredient_stock where ingredient_id=1;"                                # 8466666 = 10000000 - 1500000 - 33334
+```
 
 Also prove FR-014: `POST /api/ingredients` for a new ingredient (no price), then
 `POST /api/recipes` using it → **400** `MISSING_PRICE` naming the ingredient,

@@ -2,6 +2,46 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Quickstart scenarios A–H run end to end on a seeded kitchen (T049)
+
+- `specs/001-dark-kitchen-management/quickstart.md` was executed in scenario order
+  against a fresh database (`crepos init` + `crepos seed-demo`) served by
+  `crepos serve` on `http://127.0.0.1:8000`, with curl through the real HTTP
+  boundary and the seeded `chef` session cookie. Every hand-computed figure
+  matched, with no code change needed:
+  - **A**: flour `"10.000"`, no item flagged low; the ingredient's only movement
+    is one `RECEIPT` of `10.000`, and that sum is the balance (INV-1).
+  - **B**: 30 plates → 201, `total_cost "3.06"`, balances
+    `8.500 / 3.400 / 1.700 / 0.850`.
+  - **C**: 200 plates → 409 `INSUFFICIENT_STOCK` naming all four items
+    (flour `needs 10.000, has 8.500`); the balances, the movement list and the
+    entry list are identical afterwards.
+  - **D**: 0.500 kg butter wasted → balance `"1.200"`, `is_low_stock: true`,
+    booked at the then-current `5.00` = `2.50`.
+  - **E**: `POST /api/ingredients/3/prices {"unit_cost":"5.50"}` makes
+    `GET /api/recipes` read `2.14` / `0.11` / `2.89` while
+    `GET /api/production` still reports the Scenario B entry at `3.06`
+    (`GET /api/recipes/1/versions` costs version 1 at its own instant: `2.04`).
+  - **F**: same UTC day → dish `3.06`, waste `2.50`, totals
+    `20.40 / 3.06 / 2.50 / 0.00`, `ending_stock_value "15.44"`.
+  - **G**: the `PUT` appends version 2; the earlier entry still pins version 1
+    (flour line `1.500`, `total_cost "3.06"`) and the summary figures are
+    unchanged.
+  - **H**: 1 plate of a 3-plate batch books `33334` mg of flour
+    (`production_line.quantity_used = 33334`, `stock_movement.quantity_signed = -33334`,
+    line cost 2 cents) leaving `8466666` mg = `10000000 − 1500000 − 33334`; the
+    rendered `"0.033"` kg is the same integer at 3 dp, and every balance still
+    equals the sum of its movements.
+  - **FR-014**: an unpriced new ingredient makes `POST /api/recipes` answer 400
+    `MISSING_PRICE` naming "Dark Chocolate", and its balance stays `0.000`.
+- Two gaps in the guide itself, fixed in the same pass because the scenario as
+  written could not be verified as printed: Scenario H's 33334 mg residue is
+  invisible in the JSON (3 dp renders 33333 mg and 33334 mg identically), so the
+  scenario now carries the two `sqlite3` queries that read the stored integers;
+  Scenario F now says the bounds are whole UTC days, since a local-date window on
+  a UTC−06:00 host returns `[]` for the runs booked today.
+- Suite and lint unchanged: `mise run test` → 288 passed, `mise run lint` → clean.
+
 ## The reads hold 500 ms at ten staff sessions (T048)
 
 - `tests/integration/test_performance.py` pins plan.md's Performance Goal as a

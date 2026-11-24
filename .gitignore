@@ -23,6 +23,8 @@ cookies.txt
 
 # Agent/tooling state
 .omp/
+.ralph/
+/tmp/
 
 # Universal
 .DS_Store

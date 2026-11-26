@@ -25,6 +25,16 @@ mise install
 mise run venv
 mise run install
 
+# the URL staff use, the currency and the session-signing key live in a per-environment
+# config file, not in mise.toml (which is committed)
+cat > mise.development.local.toml <<'MKFILE'
+[env]
+CREPOS_BASE_URL = "http://127.0.0.1:8000"   # the URL staff use, and the Origin the guard accepts
+CREPOS_CURRENCY = "EUR"
+CREPOS_SECRET_KEY = "<long random string — keep it out of the repo>"
+MKFILE
+# generate the key: python3 -c 'import secrets; print(secrets.token_hex(32))'
+
 mise run crepos init --db kitchen.db      # schema + admin account (prompts for the password)
 mise run crepos seed-demo                 # the demo ingredients and Crêpe Classique
 mise run crepos serve                     # http://127.0.0.1:8000
@@ -42,7 +52,7 @@ is missing and how to fix it:
 | `CREPOS_DB` | the single SQLite file, default `kitchen.db` |
 | `CREPOS_BASE_URL` | the URL staff use; also the `Origin` the guard accepts |
 | `CREPOS_CURRENCY` | one 3-letter ISO code, fixed at setup — the app has no per-item currency |
-| `CREPOS_SECRET_KEY` | a long random string that signs the session cookie; keep it out of the repo |
+| `CREPOS_SECRET_KEY` | a long random string that signs the session cookie; lives in `mise.development.local.toml`, which is gitignored |
 
 A bad path fails just as loudly: `database path /nope/dir/x.db is not usable:
 /nope/dir is not a directory; create it or point --db at an existing one`.

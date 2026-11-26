@@ -2,6 +2,23 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Environment config moves into a per-environment mise file
+
+- The three `serve`-required settings — the base URL, the currency and the
+  session-signing key — moved out of shell exports into `mise.development.local.toml`
+  (`[env]`), a per-environment config mise loads for every command. A committed
+  `.miserc.toml` selects the `development` environment, so a bare `mise run crepos …`
+  works; a different deployment uses `mise -E <env>` and its own `mise.<env>.local.toml`.
+  `.gitignore` now excludes `mise.local.toml` and `mise.*.local.toml`, so the signing
+  key never lands in version control — `mise.toml` stays tooling-only.
+- `docs/user-guide.md` §1 documents the file and the per-environment selection; `mise
+  run crepos serve` reads the same four variables and fails fast naming the missing
+  one. Nothing is exported by the caller anymore.
+- Config-only change: no code moved, no test added. Verified with `mise config ls`
+  (the file loads), `mise exec -- sh -c` (the values reach the task's environment)
+  and a live `mise run crepos serve` startup (`crePOS listening on
+  http://127.0.0.1:8000`).
+
 ## The staff-facing user guide: stock, recipes, production, reports (T051)
 
 - `docs/user-guide.md` is now the entry point for a cook or an owner: how to run the

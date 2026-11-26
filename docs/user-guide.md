@@ -40,15 +40,21 @@ mise run crepos seed-demo                 # the demo ingredients and Crêpe Clas
 mise run crepos serve                     # http://127.0.0.1:8000
 ```
 
+`.miserc.toml` selects the `development` environment, so a bare `mise run crepos …`
+loads `mise.development.local.toml` with no further flags; a different deployment uses
+`mise -E <env>` and its own `mise.<env>.local.toml`. Nothing in that file is committed —
+`.gitignore` keeps `mise.*.local.toml` out of the repo, so the signing key never lands
+in version control.
+
 `init` needs the database path and the admin password (prompted if `--password`
 is omitted); `seed-demo` needs only the database path. `--db` overrides `CREPOS_DB`,
 and both are idempotent — re-running reports what already exists instead of
 duplicating it, and `init` never resets an existing account's password.
 
-`serve` reads four variables from the environment. Three of them are required to
-start — the base URL, the currency and the secret key — and `serve` refuses to
-start naming the one that is missing and how to fix it. `CREPOS_DB` is optional and
-defaults to `kitchen.db`:
+`serve` reads four variables from the environment — mise injects the three from
+`mise.development.local.toml`. Three of them are required to start — the base URL,
+the currency and the secret key — and `serve` refuses to start naming the one that is
+missing and how to fix it. `CREPOS_DB` is optional and defaults to `kitchen.db`:
 
 | variable | meaning |
 |---|---|

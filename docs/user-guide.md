@@ -40,12 +40,15 @@ mise run crepos seed-demo                 # the demo ingredients and Crêpe Clas
 mise run crepos serve                     # http://127.0.0.1:8000
 ```
 
-`init` and `seed-demo` only need the database path; `--db` overrides `CREPOS_DB`,
+`init` needs the database path and the admin password (prompted if `--password`
+is omitted); `seed-demo` needs only the database path. `--db` overrides `CREPOS_DB`,
 and both are idempotent — re-running reports what already exists instead of
 duplicating it, and `init` never resets an existing account's password.
 
-`serve` reads four variables and refuses to start without them, naming the one that
-is missing and how to fix it:
+`serve` reads four variables from the environment. Three of them are required to
+start — the base URL, the currency and the secret key — and `serve` refuses to
+start naming the one that is missing and how to fix it. `CREPOS_DB` is optional and
+defaults to `kitchen.db`:
 
 | variable | meaning |
 |---|---|
@@ -61,12 +64,11 @@ The pages:
 
 | page | what it is for |
 |---|---|
-| `/` | dashboard: links to the four screens |
+| `/` | dashboard: links to the four screens (no session required; the Backup status section below the links is a placeholder — the backup feature is not wired up yet) |
 | `/stock` | balances, the low-stock badge, and the receipt / waste / correction forms |
 | `/recipes` | the dish catalog, the new-dish form, one dish's editor and version history |
 | `/production` | log a run, see what previous runs took out of stock |
 | `/reports` | dish costs and margins, the period summary, the value of the shelf |
-| `/docs` | the interactive API reference (same routes the pages use) |
 
 ---
 
@@ -79,21 +81,24 @@ alone:
 curl -c cookies.txt -X POST http://127.0.0.1:8000/auth/login \
   -H 'origin: http://127.0.0.1:8000' -H 'content-type: application/json' \
   -d '{"login_name": "chef", "password": "kitchen-demo-password"}'
-# → {"user":{"id":1,"login_name":"chef","display_name":"Chef"}}
+# → {"user":{"id":2,"login_name":"chef","display_name":"Chef"}}
 ```
+
+(`init` created `admin` as user 1; `seed-demo` adds `chef` as user 2. The id is just
+the order the accounts were made.)
 
 That response sets the `crepos_session` cookie (`HttpOnly`, `SameSite=Lax`, `Secure`
 when `CREPOS_BASE_URL` is `https`), which lasts 12 hours of inactivity and is
 re-issued on every request that succeeds. `GET /auth/me` answers who is logged in;
-`POST /auth/logout` clears the cookie. In a browser, log in through `/docs` (or the
-same POST from the page) before opening `/stock` — an unauthenticated page returns
+`POST /auth/logout` clears the cookie. Log in with the same POST before opening
+any other page — there is no login form on any page. An unauthenticated page returns
 the JSON envelope `{"error":{"code":"UNAUTHORIZED", ...}}` rather than HTML.
 
 Two rules worth knowing when you call the API by hand:
 
-- **Every page and endpoint except `/auth/login` needs the session cookie** —
-  including reads. Attribution is not optional: every movement, run and recipe save
-  is recorded against the logged-in staff member.
+- **Every page except the dashboard, and every endpoint except `/auth/login`, needs
+  the session cookie** — including reads. Attribution is not optional: every
+  movement, run and recipe save is recorded against the logged-in staff member.
 - **State-changing requests (POST/PUT/PATCH/DELETE) must carry an `Origin` equal to
   `CREPOS_BASE_URL`.** Browsers send it automatically; `curl` does not, so a hand
   written POST is rejected `UNAUTHORIZED` before it reaches any route:
@@ -109,8 +114,13 @@ Accounts come from `crepos init --admin <name> --password <pw>` (prompted if
 
 `GET /stock` is the one screen a manager opens: every ingredient's **balance, unit,
 minimum and status badge**, with items below their minimum listed first and tinted.
-The comparison against the minimum is made by the server, so nobody does arithmetic
-(`4 item(s) on file, 1 item(s) below minimum`).
+The comparison against the minimum is made by the server, so nobody does arithmetic.
+On the freshly seeded demo the line reads `4 item(s) on file, 0 item(s) below
+minimum`; the badge appears the moment an item drops under its minimum. Note the
+comparison is strict — an item sitting exactly at its minimum is not flagged:
+on a freshly seeded demo a 0.500 kg waste leaves butter at 1.500 kg, still at its
+minimum, so it is not flagged. After the 30-plate run (butter 2.000 → 1.700 kg) a
+0.500 kg waste leaves 1.200 kg, below the 1.500 minimum, and the badge appears.
 
 ### Add an ingredient
 
@@ -138,7 +148,18 @@ Three forms under each item on `/stock`:
 |---|---|---|
 | Receipt | quantity, unit cost, supplier (optional) | adds stock; **this is how a price is recorded** |
 | Waste | quantity, reason | subtracts stock; the reason is required |
-| Correction | signed adjustment, reason (optional) | adds or subtracts, never to zero |
+| Correction | signed adjustment (`delta`), reason (optional) | adds or subtracts, never below zero |
+
+The same three calls work from the API, so a script and the screen write the same row:
+
+```bash
+curl -b cookies.txt -X POST http://127.0.0.1:8000/api/ingredients/5/receipts \
+  -H 'origin: http://127.0.0.1:8000' -H 'content-type: application/json' \
+  -d '{"quantity": "0.800", "unit_cost": "5.00", "supplier": "Casa Oaxaca"}'
+# → 201, the movement row itself: {"id":5,"type":"RECEIPT","quantity_signed":"0.800",
+#    "unit_cost":"5.00","user":{"id":2,"login_name":"chef","display_name":"Chef"},
+#    "created_at":"<the moment you booked it>","source_ref":"Casa Oaxaca","price_unknown":false}
+```
 
 All three post to the same endpoints an API client uses, and the page reloads and
 re-reads from the database rather than adding the numbers up in the browser — what
@@ -156,9 +177,10 @@ newest-first, and nothing in the app edits or deletes a price.
 
 Under each form the page prints that item's history: the signed quantity, the price
 in force at entry (or `no price recorded`), who entered it, and the timestamp. The
-balance **is** the sum of those rows — the page says so in the summary line, and the
-API guarantees it (`quantity == initial + Σ quantity_signed`). Only the newest 20
-rows are printed; the rest are linked, never dropped:
+balance **is** the sum of those rows — the history's summary line says so, and the
+API guarantees it (`quantity == Σ quantity_signed`; every balance row starts at
+0.000 when the ingredient is created, and every movement adds to it). Only the newest
+20 rows are printed; the rest are linked, never dropped:
 
 ```bash
 curl -b cookies.txt 'http://127.0.0.1:8000/api/ingredients/1/movements?limit=2'
@@ -264,7 +286,7 @@ recipe's cost, never a run that already happened.
 The page prints the newest 20 runs and links the rest. To read the log with a window:
 
 ```bash
-curl -b cookies.txt 'http://127.0.0.1:8000/api/production?from=2026-11-17&to=2026-11-23'
+curl -b cookies.txt 'http://127.0.0.1:8000/api/production?from=<from>&to=<to>'   # e.g. a whole day: from=2026-11-25&to=2026-11-25
 ```
 
 Bounds are inclusive and read as **whole UTC days**; `from=2026-11-22T14:00:00+02:00`
@@ -291,12 +313,18 @@ from=2026-11-22T14:00:00+02:00`. Leaving a bound empty leaves that side open.
 Read through the API, the same payload is `GET /api/summaries/period?from&to`:
 
 ```bash
-curl -b cookies.txt 'http://127.0.0.1:8000/api/summaries/period?from=2026-11-17&to=2026-11-23'
+curl -b cookies.txt 'http://127.0.0.1:8000/api/summaries/period?from=<from>&to=<to>'   # the capture below used from=2026-11-17&to=2026-11-23
 # → {"production_cost_by_dish":[{"dish":"Crêpe Classique","plates":30,"cost":"3.06"}],
 #    "waste":{"quantity_by_item":[],"total_value":"0.00"},
 #    "movement_totals":{"received":"24.40","produced":"3.06","wasted":"0.00","corrected":"0.00"},
 #    "ending_stock_value":"22.19"}
 ```
+
+The window and the figures are the capture from this guide's verification pass —
+substitute your own window (and your own kitchen's numbers) when you run it. In the
+capture, the window covers the seed receipts and the Dark Chocolate receipt
+(`received 24.40`), the 30-plate run (`produced 3.06`) and a butter price of 5.50
+in force (`ending_stock_value 22.19`).
 
 Three things this page deliberately does:
 

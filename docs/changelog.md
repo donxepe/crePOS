@@ -2,6 +2,21 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Sign-in route mounted: `GET /signin` validates `next` (T008)
+
+- `GET /signin` now exists and renders for anyone — no session required — through
+  the shared `layout.render_page` helper. The page posts to the existing
+  `POST /auth/login` (research R1): the route touches no credentials, so there is
+  still exactly one credential-verifying path in the app.
+- The open-redirect guard (research R3, contracts/pages.md §3) runs server-side
+  before rendering: `?next=` is accepted only as an absolute same-origin path —
+  a single leading `/`, no `//`, no scheme or authority, and not `/signin`
+  itself — and anything else falls back to `/`. A rejected value never reaches
+  the page, so a crafted link cannot send a cook off the kitchen's own origin.
+- The template (`signin.html`, T009) and the browser-side redirect wiring for the
+  four page routes (T011/T013/T016/T017) are still pending, so the pinned
+  `test_signin_ui.py` assertions stay red by design until those tasks land.
+
 ## Sign-in page tests: the two fields, the Accept-negotiated redirect, the `next` guard (T007)
 
 - `tests/integration/test_signin_ui.py` (18 tests) pins contracts/pages.md §3 before

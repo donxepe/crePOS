@@ -21,6 +21,7 @@ Config comes from the environment, so the same factory serves the CLI
 `api/production.py` (T036) mount here, as does the period report
 (`api/summaries.py`, T045); `api/backup.py` mounts as its task lands. Server-rendered
 pages mount as routers too:
+`ui/signin.py` (T008) adds `GET /signin`,
 `ui/stock.py` (T023) adds `GET /stock`, `ui/recipes.py` (T030) adds
 `GET /recipes` and `GET /recipes/{recipe_id}`, and `ui/production.py` (T037) adds
 `GET /production`; `ui/reports.py` (T046) adds `GET /reports`. Static assets
@@ -54,6 +55,7 @@ from app.models import create_schema
 from app.ui.production import create_production_ui_router
 from app.ui.recipes import create_recipes_ui_router
 from app.ui.reports import create_reports_ui_router
+from app.ui.signin import create_signin_router
 from app.ui.stock import create_stock_router
 
 logger = logging.getLogger("crepos")
@@ -206,6 +208,7 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
     add_origin_guard(app, app.state.auth)
     register_error_handlers(app)
     app.include_router(create_auth_router())
+    app.include_router(create_signin_router())
     app.include_router(create_ingredients_router())
     app.include_router(create_prices_router())
     app.include_router(create_recipes_router())

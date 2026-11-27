@@ -29,7 +29,10 @@ entry time — and the template prints them as unpriced.
 
 T017 (feature 003) wires the route through `layout.render_page` — the shell's
 `currency`, `user` and `page` are injected there — and rewrote the template to extend
-`base.html`; the route's context and figures are otherwise unchanged.
+`base.html`; the route's context and figures are otherwise unchanged. It also swaps
+`current_user` for `layout.require_session`, so a browser navigation without a session
+gets the `303 → /signin?next=/reports` redirect the page contract promises
+(contracts/pages.md §1) while a JSON request still gets the `401` envelope verbatim.
 """
 
 from datetime import timedelta
@@ -39,11 +42,11 @@ from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.orm import Session
 
 from app.api.parsing import parse_window_bound
-from app.auth import current_user, get_session
+from app.auth import get_session
 from app.models import utc_now
 from app.services.recipes import recipe_catalog
 from app.services.summaries import period_summary, stock_valuation, unpriced_movements
-from app.ui.layout import render_page
+from app.ui.layout import render_page, require_session
 
 # The quick windows the picker links to, so SC-005's 30-day report is one click. A
 # `days` value of 0 means "no bounds at all" — the whole ledger.
@@ -74,7 +77,7 @@ def create_reports_ui_router() -> APIRouter:
     def reports(
         request: Request,
         session: Annotated[Session, Depends(get_session)],
-        user: Annotated[object, Depends(current_user)],
+        user: Annotated[object, Depends(require_session)],
         from_date: Annotated[str | None, Query(alias="from", description="ISO-8601 date or datetime, inclusive")] = None,
         to_date: Annotated[str | None, Query(alias="to", description="ISO-8601 date or datetime, inclusive")] = None,
     ):

@@ -71,6 +71,7 @@ The pages:
 | page | what it is for |
 |---|---|
 | `/` | dashboard: links to the four screens (no session required; the Backup status section below the links is a placeholder — the backup feature is not wired up yet) |
+| `/signin` | the sign-in form; every other page sends you here when you are not signed in |
 | `/stock` | balances, the low-stock badge, and the receipt / waste / correction forms |
 | `/recipes` | the dish catalog, the new-dish form, one dish's editor and version history |
 | `/production` | log a run, see what previous runs took out of stock |
@@ -80,8 +81,20 @@ The pages:
 
 ## 2. Log in
 
-There is **no login form on any page**. Sessions are created by the auth endpoint
-alone:
+Staff sign in from the app itself. Open any screen without a session — say
+`http://127.0.0.1:8000/stock` — and the browser lands on `/signin`; type the login
+name and password, submit, and you are on the screen you asked for. The header of a
+signed-in page carries **Sign out**, which clears the session and returns you to
+`/signin`. This form is the only place a password is entered.
+
+`/signin` accepts `?next=<path>` — the screen to return to after a successful
+sign-in, which is how the redirect above remembers where you were going. The value
+must be an absolute path inside the app: no scheme, no host, and not `/signin`
+itself. Anything else is ignored and you land on the dashboard, so a hand-written
+`/stock?next=https://elsewhere.example` can never pull you out of the app.
+
+The same session is created by the auth endpoint directly, so scripts and `curl`
+work too — this is the API path:
 
 ```bash
 curl -c cookies.txt -X POST http://127.0.0.1:8000/auth/login \
@@ -96,9 +109,14 @@ the order the accounts were made.)
 That response sets the `crepos_session` cookie (`HttpOnly`, `SameSite=Lax`, `Secure`
 when `CREPOS_BASE_URL` is `https`), which lasts 12 hours of inactivity and is
 re-issued on every request that succeeds. `GET /auth/me` answers who is logged in;
-`POST /auth/logout` clears the cookie. Log in with the same POST before opening
-any other page — there is no login form on any page. An unauthenticated page returns
-the JSON envelope `{"error":{"code":"UNAUTHORIZED", ...}}` rather than HTML.
+`POST /auth/logout` clears the cookie. A wrong password is refused with one message,
+`Login name or password is not recognised.`, and the sign-in page keeps the login
+name you typed with the focus back on the password field.
+
+How an unauthenticated request is answered depends on what it asked for: a browser
+navigation asks for HTML and gets `303 See Other → /signin?next=<the path you asked
+for>`; a script or `curl` that does not ask for HTML gets the JSON envelope
+`{"error":{"code":"UNAUTHORIZED", ...}}` instead.
 
 Two rules worth knowing when you call the API by hand:
 

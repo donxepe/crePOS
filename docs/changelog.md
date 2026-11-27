@@ -2,6 +2,24 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Landing page and shared-shell tests (T018)
+
+- `tests/integration/test_app_shell.py` keeps its 16 existing assertions and
+  adds 5, all RED until T019 rewrites `dashboard.html` on the shared shell:
+  `#backup-status` must hold exactly one paragraph saying backups are not
+  configured yet and no child `div`s (research R7 — the four empty divs are
+  dead markup); the signed-in display name renders in the header
+  (contracts/pages.md §2); the low-stock count is a link to `/stock` (§4);
+  `GET /static/app.css` and `GET /static/app.js` answer 200 with no session
+  (§1); every page (`/`, `/signin`, `/stock`, `/recipes`, `/production`,
+  `/reports`) ships exactly one `/static/app.css` link, exactly one `defer`
+  `/static/app.js`, and no inline `<style>` (§2).
+- RED-by-design: proven satisfiable against a throwaway stub of the pinned
+  interface (route renders through `layout.render_page` with a `low_stock`
+  count; template extends `base.html`), stub deleted; the file now fails 4,
+  passes 16. The 2 pre-existing reds in `test_signin_ui.py` (Accept-negotiated
+  redirect wiring) are untouched.
+
 ## Reports page rewritten on the shared shell (T017)
 
 - `src/app/ui/templates/reports.html` now extends `base.html`: no inline

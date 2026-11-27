@@ -14,12 +14,48 @@ rather than through its internals (constitution Principle II/III):
 FastAPI defaults are the point of the envelope tests: without the shared
 handler an unknown route answers `{"detail": "Not Found"}` and a bad body
 answers 422, neither of which is the contract shape (contracts/http-api.md).
+
+Landing page and shared shell (T018; specs/003-responsive-ui, tests first):
+
+* research R7: "keep `<section id="backup-status">` and replace the four empty
+  divs with one server-rendered paragraph stating that backups are not
+  configured yet — no script, no empty nodes." The `id` stays so feature 002's
+  own UI task can replace the paragraph with real state.
+* contracts/pages.md §4, landing row: "`#backup-status` containing a paragraph
+  (no empty child divs), the four destination links, the signed-in name, the
+  low-stock count as a link to `/stock`".
+* contracts/pages.md §1: "The landing page … renders normally" without a
+  session, showing "count of items below minimum"; "`GET /static/app.css` and
+  `GET /static/app.js` need no session and are cacheable".
+* contracts/pages.md §2: "Stylesheet — exactly one link: `/static/app.css`; no
+  page may inline a `<style>` block"; "Script — exactly one script:
+  `/static/app.js`, `defer`"; "Header — product name, the four destinations,
+  the current page marked with `aria-current="page"`, the signed-in display
+  name, and a sign-out control".
+
+The interface the implementation must provide (RED until T019 rewrites
+`src/app/ui/templates/dashboard.html` and the `/` route renders through
+`app.ui.layout.render_page`):
+
+* `GET /` renders `dashboard.html` extending `base.html`, with `user`
+  (signed-in display name in the header), `currency`, the low-stock count as
+  `<a href="/stock">`, and `#backup-status` holding exactly one paragraph
+  saying backups are not configured yet;
+* the four page templates and `signin.html` extend `base.html`, so the shell
+  assertions hold on every page.
+
+The assertions were proven satisfiable against a throwaway stub of exactly
+this interface (route + rewritten template), which was then deleted, leaving
+the file red.
 """
+
+import re
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
+from app.cli import seed_demo
 from app.main import create_app
 
 GOOD_CONFIG = {
@@ -30,6 +66,17 @@ GOOD_CONFIG = {
 }
 
 TABLES = {"user", "ingredient", "ingredient_stock", "ingredient_price", "stock_movement"}
+
+BASE_URL = GOOD_CONFIG["CREPOS_BASE_URL"]
+ORIGIN = {"Origin": BASE_URL}
+DEMO_LOGIN = "chef"
+DEMO_PASSWORD = "kitchen-demo-password"
+DEMO_DISPLAY_NAME = "Chef"  # seed_demo's default display name
+
+# Markup hooks read by attribute rather than by free text (contracts/pages.md §2).
+LINK_RE = re.compile(r'<link\b[^>]*rel="stylesheet"[^>]*>')
+SCRIPT_RE = re.compile(r"<script\b[^>]*>")
+BACKUP_SECTION_RE = re.compile(r'<section\b[^>]*id="backup-status"[^>]*>(.*?)</section>', re.DOTALL | re.IGNORECASE)
 
 
 def _set_config(monkeypatch, tmp_path, **overrides) -> None:
@@ -58,6 +105,45 @@ def _envelope(response) -> dict:
     assert isinstance(error["message"], str) and error["message"]
     assert isinstance(error["details"], list)
     return error
+
+
+def _signin(client: TestClient) -> None:
+    """Log the demo staff account in, so the header shows the display name."""
+    login = client.post(
+        "/auth/login", json={"login_name": DEMO_LOGIN, "password": DEMO_PASSWORD}, headers=ORIGIN
+    )
+    assert login.status_code == 200, login.text
+
+
+def _create_ingredient(client: TestClient, name: str, unit: str, min_stock: str) -> dict:
+    response = client.post(
+        "/api/ingredients",
+        json={"name": name, "unit_of_measure": unit, "min_stock_quantity": min_stock},
+        headers=ORIGIN,
+    )
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def _receipt(client: TestClient, ingredient_id: int, quantity: str) -> None:
+    response = client.post(
+        f"/api/ingredients/{ingredient_id}/receipts",
+        json={"quantity": quantity, "unit_cost": "10.000"},
+        headers=ORIGIN,
+    )
+    assert response.status_code == 201, response.text
+
+
+def _backup_section(html: str) -> str:
+    """The inner markup of `<section id="backup-status">`."""
+    match = BACKUP_SECTION_RE.search(html)
+    assert match, "the landing page must keep <section id=\"backup-status\"> (research R7)"
+    return match.group(1)
+
+
+def _text(fragment: str) -> str:
+    """The fragment with tags and whitespace collapsed, for honest-word checks."""
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]*>", " ", fragment)).strip()
 
 
 # --- startup config: fail fast, before anything is served ---------------------
@@ -157,6 +243,99 @@ def test_the_auth_router_is_mounted_and_protected(monkeypatch, tmp_path):
         me = client.get("/auth/me")
     assert me.status_code == 401
     assert _envelope(me)["code"] == "UNAUTHORIZED"
+
+
+# --- landing page: honest placeholder, live figures ---------------------------
+
+
+def test_backup_status_is_one_honest_paragraph_and_no_dead_divs(monkeypatch, tmp_path):
+    """research R7: one paragraph, no empty nodes; the `id` stays for feature 002."""
+    _set_config(monkeypatch, tmp_path)
+
+    with TestClient(create_app()) as client:
+        response = client.get("/")
+    assert response.status_code == 200
+    section = _backup_section(response.text)
+    assert "<div" not in section, f"the four empty divs must be gone: {section!r}"
+    assert "<script" not in section, f"no script may fill the section (research R7): {section!r}"
+    paragraphs = re.findall(r"<p\b[^>]*>", section)
+    assert len(paragraphs) == 1, f"exactly one paragraph expected, found {len(paragraphs)}: {section!r}"
+    words = _text(section).lower()
+    assert "backup" in words, f"the paragraph must talk about backups: {_text(section)!r}"
+    assert "not configured" in words, (
+        f"the paragraph must state backups are not configured yet: {_text(section)!r}"
+    )
+
+
+def test_the_landing_page_shows_the_signed_in_display_name(monkeypatch, tmp_path):
+    """contracts/pages.md §2 header: "the signed-in display name"."""
+    _set_config(monkeypatch, tmp_path)
+
+    with TestClient(create_app()) as client:
+        seed_demo(client.app.state.config.db_path, login_name=DEMO_LOGIN, password=DEMO_PASSWORD)
+        _signin(client)
+        landing = client.get("/")
+    assert landing.status_code == 200
+    assert DEMO_DISPLAY_NAME in landing.text, "the header must show who is signed in"
+
+
+def test_the_low_stock_count_is_a_link_to_the_stock_page(monkeypatch, tmp_path):
+    """contracts/pages.md §4 landing: "the low-stock count as a link to `/stock`"."""
+    _set_config(monkeypatch, tmp_path)
+
+    with TestClient(create_app()) as client:
+        seed_demo(client.app.state.config.db_path, login_name=DEMO_LOGIN, password=DEMO_PASSWORD)
+        _signin(client)
+        _create_ingredient(client, "Test flour", "kg", "5.000")  # 0.000 < 5.000 -> low
+        butter = _create_ingredient(client, "Test butter", "kg", "1.500")
+        _receipt(client, butter["id"], "2.000")  # 2.000 >= 1.500 -> not low
+        landing = client.get("/")
+    assert landing.status_code == 200
+    hrefs = re.findall(r'<a\b[^>]*href="(/[^"]*)"[^>]*>(.*?)</a>', landing.text)
+    stock_links = [(href, _text(body)) for href, body in hrefs if href == "/stock"]
+    assert stock_links, f"the landing page must link to /stock with the low-stock count: {hrefs!r}"
+    counts = [int(m.group(1)) for _, body in stock_links if (m := re.search(r"\b(\d+)", body))]
+    assert counts and 1 in counts, (
+        f"exactly one test ingredient is below minimum, so the count must be 1: {stock_links!r}"
+    )
+
+
+# --- shared shell and static assets -------------------------------------------
+
+
+def test_static_assets_are_served_without_a_session(monkeypatch, tmp_path):
+    """contracts/pages.md §1: "`GET /static/app.css` and `GET /static/app.js` need no session"."""
+    _set_config(monkeypatch, tmp_path)
+
+    with TestClient(create_app()) as client:
+        css = client.get("/static/app.css")
+        script = client.get("/static/app.js")
+    assert css.status_code == 200, f"app.css: {css.status_code}"
+    assert script.status_code == 200, f"app.js: {script.status_code}"
+
+
+def test_every_page_ships_one_stylesheet_one_defer_script_and_no_inline_style(monkeypatch, tmp_path):
+    """contracts/pages.md §2: exactly one `/static/app.css` link, one `defer` `/static/app.js`,
+    and "no page may inline a `<style>` block"."""
+    _set_config(monkeypatch, tmp_path)
+
+    with TestClient(create_app()) as client:
+        seed_demo(client.app.state.config.db_path, login_name=DEMO_LOGIN, password=DEMO_PASSWORD)
+        _signin(client)
+        paths = ["/", "/signin", "/stock", "/recipes", "/production", "/reports"]
+        pages = {path: client.get(path) for path in paths}
+
+    for path, response in pages.items():
+        assert response.status_code == 200, f"{path}: {response.status_code}"
+        html = response.text
+        links = LINK_RE.findall(html)
+        assert len(links) == 1, f"{path}: expected exactly one stylesheet link, found {len(links)}"
+        assert 'href="/static/app.css"' in links[0], f"{path}: stylesheet must be /static/app.css: {links[0]!r}"
+        scripts = SCRIPT_RE.findall(html)
+        assert len(scripts) == 1, f"{path}: expected exactly one script, found {len(scripts)}"
+        assert 'src="/static/app.js"' in scripts[0], f"{path}: script must be /static/app.js: {scripts[0]!r}"
+        assert "defer" in scripts[0], f"{path}: the script must be deferred: {scripts[0]!r}"
+        assert "<style" not in html, f"{path}: no page may inline a <style> block"
 
 
 # --- the shared error handler over FastAPI's own defaults ---------------------

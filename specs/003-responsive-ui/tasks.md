@@ -138,7 +138,7 @@ stylesheet, one script, one mount, no new dependency.
 
 ### Tests for User Story 5 (red-first) ⚠️
 
-- [ ] T018 [US5] Update `tests/integration/test_app_shell.py`: keep existing assertions; add — `#backup-status` contains exactly one paragraph stating backups are not configured yet and no child divs (research R7); the signed-in display name and the currency render; the low-stock count is shown as a link to `/stock`; `GET /static/app.css` and `GET /static/app.js` return 200 without a session; every page ships exactly one stylesheet link `/static/app.css` and one `defer` script `/static/app.js` and no inline `<style>` block (contracts/pages.md §2).
+- [x] T018 [US5] Update `tests/integration/test_app_shell.py`: keep existing assertions; add — `#backup-status` contains exactly one paragraph stating backups are not configured yet and no child divs (research R7); the signed-in display name and the currency render; the low-stock count is shown as a link to `/stock`; `GET /static/app.css` and `GET /static/app.js` return 200 without a session; every page ships exactly one stylesheet link `/static/app.css` and one `defer` script `/static/app.js` and no inline `<style>` block (contracts/pages.md §2).
 
 ### Implementation for User Story 5
 

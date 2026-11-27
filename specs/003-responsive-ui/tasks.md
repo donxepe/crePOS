@@ -142,8 +142,8 @@ stylesheet, one script, one mount, no new dependency.
 
 ### Implementation for User Story 5
 
-- [ ] T019 [US5] Rewrite `src/app/ui/templates/dashboard.html` extending `base.html`: the four destinations as clear actions, signed-in name, currency, low-stock count linking to `/stock`, the `#backup-status` placeholder paragraph (`id` kept so feature 002 can replace it), no-data state pointing at adding the first ingredient (FR-021).
-- [ ] T020 [US5] Extend the dashboard route in `src/app/main.py` to pass `user`, `currency` and the low-stock count into the template context, reusing `services/stock.py::list_stock` (no new query — the performance limit in `tests/integration/test_performance.py` must hold), via `layout.render_page`.
+- [x] T019 [US5] Rewrite `src/app/ui/templates/dashboard.html` extending `base.html`: the four destinations as clear actions, signed-in name, currency, low-stock count linking to `/stock`, the `#backup-status` placeholder paragraph (`id` kept so feature 002 can replace it), no-data state pointing at adding the first ingredient (FR-021).
+- [x] T020 [US5] Extend the dashboard route in `src/app/main.py` to pass `user`, `currency` and the low-stock count into the template context, reusing `services/stock.py::list_stock` (no new query — the performance limit in `tests/integration/test_performance.py` must hold), via `layout.render_page`.
 
 **Checkpoint**: All five pages share one shell; landing answers "do I need to reorder" at a glance.
 

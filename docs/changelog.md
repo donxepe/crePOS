@@ -2,6 +2,37 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Landing page rewritten on the shared shell (T019 + T020)
+
+- `src/app/ui/templates/dashboard.html` now extends `base.html`: no inline
+  `<style>`/`<script>`, the shell supplies the nav with `aria-current`, the
+  message region, `/static/app.css` and the defer `/static/app.js`; the page
+  title is `Dashboard — crePOS` (contracts/pages.md §2). The four
+  destinations render as a clear action list (FR-020), and the page still
+  works with JavaScript disabled.
+- The signed-in display name and the configured currency render (FR-020);
+  the count of items below minimum is a link to `/stock`
+  (contracts/pages.md §4) — the number comes from
+  `services/stock.py::list_stock`'s own `is_low_stock` flag, the same
+  expression the stock page and the API filter use, so the two can never
+  disagree (SC-002, FR-012). When nothing is below minimum the page says so.
+- `#backup-status` keeps its `id` for feature 002 and replaces the four
+  empty divs with one honest server-rendered paragraph stating backups are
+  not configured yet (research R7); no script fills it.
+- With no ingredients on file the page states the first action — add the
+  first ingredient — instead of showing nothing (FR-021).
+- `src/app/main.py` (T020): the dashboard route renders through
+  `layout.render_page` (injects `currency` and the optionally-signed-in
+  `user`, contracts/pages.md §1) and passes `low_stock_count` and
+  `total_items` computed from one `list_stock` call — no new query, no
+  second comparison path.
+- Verified: `tests/integration/test_app_shell.py` 20/20 (was 16/20); full
+  suite 320 passed, the 2 `test_signin_ui.py` reports-redirect reds are
+  pre-existing (reports route not yet on `require_session`). Browser check
+  at 360/768/1280 px: zero horizontal overflow, signed-in name, currency,
+  "1 item(s) below minimum" linking to `/stock`, one backup paragraph no
+  child divs, empty state on a fresh database.
+
 ## Landing page and shared-shell tests (T018)
 
 - `tests/integration/test_app_shell.py` keeps its 16 existing assertions and

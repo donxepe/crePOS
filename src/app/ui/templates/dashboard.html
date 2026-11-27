@@ -1,25 +1,47 @@
-<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>crePOS dashboard</title>
-  </head>
-  <body>
-    <main>
-      <h1>crePOS</h1>
-      <p>Every price in this kitchen is recorded in {{ currency }}.</p>
-      <p><a href="/stock">Stock overview</a></p>
-      <p><a href="/recipes">Recipes</a></p>
-      <p><a href="/production">Production</a></p>
-      <p><a href="/reports">Reports</a></p>
-      <section id="backup-status">
-        <h2>Backup status</h2>
-        <div id="last-good"></div>
-        <div id="next-run"></div>
-        <div id="flag"></div>
-        <div id="protection"></div>
-      </section>
-    </main>
-  </body>
-</html>
+{% extends "base.html" %}
+{#
+  Landing page (feature 003, T019; contracts/pages.md §2, §4; FR-020, FR-021).
+  The four destinations are the page's own actions; the header nav carries the
+  same links with `aria-current` (base.html). `user`, `currency` and
+  `low_stock_count` come from the route context (T020 wires `layout.render_page`
+  plus `services/stock.py::list_stock`) — nothing here recomputes a figure
+  (FR-012): the count is the server's, printed verbatim.
+  research R7: `#backup-status` keeps its `id` so feature 002 can replace the
+  placeholder paragraph with real backup state; no script, no empty nodes.
+#}
+{% block title %}Dashboard{% endblock %}
+
+{% block content %}
+  <h1>crePOS</h1>
+  <p>Every price in this kitchen is recorded in {{ currency }}.</p>
+
+  {# FR-020: the four areas as clear actions, not bare links in a paragraph. #}
+  <ul class="actions">
+    <li><a href="/stock">Stock overview</a></li>
+    <li><a href="/recipes">Recipes</a></li>
+    <li><a href="/production">Production</a></li>
+    <li><a href="/reports">Reports</a></li>
+  </ul>
+
+  {# FR-020 + contracts/pages.md §4: the count of items below minimum leads to
+     those items; the number is `list_stock`'s, never recomputed here. #}
+  {% if low_stock_count is not none %}
+    {% if low_stock_count > 0 %}
+      <p><a href="/stock">{{ low_stock_count }} item(s) below minimum — see the reorder list</a></p>
+    {% else %}
+      <p>Nothing is below minimum.</p>
+    {% endif %}
+  {% endif %}
+
+  {# FR-021: no data states the first action instead of showing nothing. #}
+  {% if total_items is not none and total_items == 0 %}
+    <p class="empty">No ingredients yet — add the first ingredient to start tracking stock: <code>POST /api/ingredients</code> with a name, unit and minimum.</p>
+  {% endif %}
+
+  <section id="backup-status">
+    <h2>Backup status</h2>
+    {# research R7: one honest paragraph until feature 002 ships real backup
+       state; the `id` stays for that replacement. #}
+    <p>Backups are not configured yet — automatic database backups will appear here once feature 002 provides them.</p>
+  </section>
+{% endblock %}

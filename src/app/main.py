@@ -34,12 +34,14 @@ from collections.abc import Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Annotated
 from urllib.parse import urlparse
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.templating import Jinja2Templates
+from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.staticfiles import StaticFiles
 
@@ -48,11 +50,12 @@ from app.api.prices import create_prices_router
 from app.api.production import create_production_router
 from app.api.recipes import create_recipes_router
 from app.api.summaries import create_summaries_router
-from app.auth import AuthConfig, add_origin_guard, create_auth_router
+from app.auth import AuthConfig, add_origin_guard, create_auth_router, get_session
 from app.db import build_engine, session_factory
 from app.errors import DomainError, envelope
 from app.models import create_schema
-from app.ui.layout import add_page_auth
+from app.services.stock import list_stock
+from app.ui.layout import add_page_auth, render_page
 from app.ui.production import create_production_ui_router
 from app.ui.recipes import create_recipes_ui_router
 from app.ui.reports import create_reports_ui_router
@@ -228,7 +231,22 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
     @app.get("/")
-    def dashboard(request: Request):
-        return app.state.templates.TemplateResponse(request, "dashboard.html", {"currency": config.currency})
+    def dashboard(request: Request, session: Annotated[Session, Depends(get_session)]):
+        # T020: the landing page answers "do I need to reorder" at a glance
+        # (FR-020). The low-stock count is `list_stock`'s own filtered query —
+        # the same expression the stock page and the API filter use, so the
+        # landing number cannot disagree with the stock page (SC-002) and no
+        # second comparison path exists (FR-012). `render_page` injects
+        # `currency` and the optionally-signed-in `user` (contracts/pages.md §1).
+        rows = list_stock(session)
+        return render_page(
+            request,
+            "dashboard.html",
+            {
+                "currency": config.currency,
+                "low_stock_count": sum(1 for row in rows if row["is_low_stock"]),
+                "total_items": len(rows),
+            },
+        )
 
     return app

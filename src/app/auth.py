@@ -228,6 +228,18 @@ class LoginRequest(BaseModel):
     password: str
 
 
+def authenticate(session: Session, login_name: str, password: str) -> User:
+    """The one credential-verifying path (research R1, Principle IV).
+
+    Returns the matching staff member, or raises `UNAUTHORIZED`. One message
+    covers both failures so the response never says which half was wrong.
+    """
+    user = session.scalar(select(User).where(User.login_name == login_name))
+    if user is None or not verify_password(password, user.password_hash):
+        raise _unauthorized("Login name or password is not recognised.")
+    return user
+
+
 def _user_summary(user: User) -> dict[str, object]:
     return {"id": user.id, "login_name": user.login_name, "display_name": user.display_name}
 
@@ -243,10 +255,7 @@ def create_auth_router() -> APIRouter:
         config: Annotated[AuthConfig, Depends(get_auth_config)],
         session: Annotated[Session, Depends(get_session)],
     ) -> dict[str, object]:
-        user = session.scalar(select(User).where(User.login_name == payload.login_name))
-        # One message for both failures: the response never says which half was wrong.
-        if user is None or not verify_password(payload.password, user.password_hash):
-            raise _unauthorized("Login name or password is not recognised.")
+        user = authenticate(session, payload.login_name, payload.password)
         _set_session_cookie(response, user.id, config)
         return {"user": _user_summary(user)}
 

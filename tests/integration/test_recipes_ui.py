@@ -67,8 +67,10 @@ def _catalog_rows(page: str) -> dict[int, dict[str, str]]:
     """The catalog table as `{recipe_id: {field: text}}`, keyed by dish id."""
     rows = {}
     for recipe_id, cells in DISH_RE.findall(page):
-        counts = [text.strip() for text in re.findall(r'<td class="count">(.*?)</td>', cells)]
-        money = [text.strip() for text in re.findall(r'<td class="money">(.*?)</td>', cells)]
+        # Attribute-order agnostic: the rewrite adds presentation-only
+        # `data-label` to cells (contracts/pages.md §4, research R5).
+        counts = [text.strip() for text in re.findall(r'<td[^>]*class="count"[^>]*>(.*?)</td>', cells)]
+        money = [text.strip() for text in re.findall(r'<td[^>]*class="money"[^>]*>(.*?)</td>', cells)]
         name = re.search(r'<a href="/recipes/\d+">(.*?)</a>', cells).group(1)
         rows[int(recipe_id)] = {
             "name": name,

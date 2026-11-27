@@ -52,6 +52,7 @@ from app.auth import AuthConfig, add_origin_guard, create_auth_router
 from app.db import build_engine, session_factory
 from app.errors import DomainError, envelope
 from app.models import create_schema
+from app.ui.layout import add_page_auth
 from app.ui.production import create_production_ui_router
 from app.ui.recipes import create_recipes_ui_router
 from app.ui.reports import create_reports_ui_router
@@ -207,6 +208,10 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
 
     add_origin_guard(app, app.state.auth)
     register_error_handlers(app)
+    # T011: `layout.add_page_auth` turns `RedirectToSignin` (raised by
+    # `require_session` on an HTML request without a session) into the
+    # `303 → /signin?next=…` the page contract promises (contracts/pages.md §1).
+    add_page_auth(app)
     app.include_router(create_auth_router())
     app.include_router(create_signin_router())
     app.include_router(create_ingredients_router())

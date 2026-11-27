@@ -57,9 +57,12 @@ DEMO_LOGIN = "chef"
 DEMO_PASSWORD = "kitchen-demo-password"
 
 # One table row per ingredient; each cell is addressable by a class so the test
-# reads the rendered values instead of scraping free text.
+# reads the rendered values instead of scraping free text. The cell pattern is
+# attribute-order agnostic because the rewrite (T011, contracts/pages.md §4,
+# research R5) adds the presentation-only `data-label` attribute to every cell:
+# the class capture and the cell text are the contract, their attribute order is not.
 ROW_RE = re.compile(r'<tr class="stock-row([^"]*)"[^>]*>(.*?)</tr>', re.DOTALL)
-CELL_RE = re.compile(r'<td class="([a-z-]+)">(.*?)</td>', re.DOTALL)
+CELL_RE = re.compile(r'<td[^>]*class="([a-z-]+)"[^>]*>(.*?)</td>', re.DOTALL)
 
 
 @pytest.fixture()

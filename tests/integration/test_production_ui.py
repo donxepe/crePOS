@@ -47,8 +47,10 @@ BALANCE_RE = re.compile(r'<tr class="balance-row[^"]*" data-ingredient-id="(\d+)
 RUN_RE = re.compile(r'<article class="run" data-entry-id="(\d+)">(.*?)</article>', re.DOTALL)
 RUN_HEAD_RE = re.compile(r"<h3>(\d+) plate\(s\) of (.*?)</h3>.*?against version (\d+) of the recipe.*?total cost <strong>(.*?)</strong>", re.DOTALL)
 RUN_LINE_RE = re.compile(
-    r'<tr class="run-line" data-ingredient-id="\d+">\s*<td class="name">(.*?)</td>\s*'
-    r'<td class="quantity">(.*?)</td>\s*<td class="money">(.*?)</td>\s*<td class="money">(.*?)</td>',
+    # Attribute-order agnostic: the rewrite adds presentation-only
+    # `data-label` to cells (contracts/pages.md §4, research R5).
+    r'<tr class="run-line" data-ingredient-id="\d+">\s*<td[^>]*class="name"[^>]*>(.*?)</td>\s*'
+    r'<td[^>]*class="quantity"[^>]*>(.*?)</td>\s*<td[^>]*class="money"[^>]*>(.*?)</td>\s*<td[^>]*class="money"[^>]*>(.*?)</td>',
     re.DOTALL,
 )
 FULL_LOG_LINK_RE = re.compile(r'<a href="/api/production">full log</a>')
@@ -78,7 +80,7 @@ def _balances(page: str) -> dict[int, tuple[str, str]]:
     """The on-hand strip as `{ingredient_id: ("8.500 kg", badge)}`."""
     rows = {}
     for ingredient_id, body in BALANCE_RE.findall(page):
-        quantity = re.search(r'<td class="quantity">(.*?)</td>', body).group(1)
+        quantity = re.search(r'<td[^>]*class="quantity"[^>]*>(.*?)</td>', body).group(1)
         badge = re.search(r'<span class="badge (\w+)">', body).group(1)
         rows[int(ingredient_id)] = (quantity, badge)
     return rows

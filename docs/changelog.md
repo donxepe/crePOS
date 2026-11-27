@@ -2,6 +2,49 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Stock overview rewritten on the shared shell (T011)
+
+- `src/app/ui/templates/stock.html` now extends `base.html`: no inline
+  `<style>`/`<script>` (contracts/pages.md §2); the shell supplies the nav,
+  the message region, `/static/app.css` and the defer `/static/app.js`.
+- Every markup hook the integration tests parse keeps its meaning
+  (contracts/pages.md §4): `tr.stock-row` (+ `is-low`), `td.name|quantity|minimum|status`,
+  `article.item[data-ingredient-id]`, three `form.movement[action][data-kind]`
+  (`receipts`, `waste`, `corrections`) whose input names are exactly the
+  endpoint payload keys (`quantity/unit_cost/supplier`, `quantity/reason`,
+  `delta/reason`), `details`/`ol.history`/`li.movement` with its span/time
+  cells, the newest-20 ledger plus the link to the remainder (FR-013), and
+  the server-computed `"{n} item(s) on file, {m} item(s) below minimum"` line.
+- Research R6: `<details>` carries `open` only for items below their minimum;
+  collapsed panels still hold every movement `<li>` in the DOM.
+- Research R11: a `#stock-filter` search input; `app.js` hides non-matching
+  rows and panels client-side and never touches the counts line.
+- Research R5: row cells carry presentation-only `data-label` attributes for
+  the restacked phone layout.
+- Research R13: decimal fields keep `type="text" inputmode="decimal"`.
+- FR-021: the empty state names the first action ("add the first ingredient")
+  instead of rendering an empty table.
+- FR-012: the reconciliation statement ("the sum of these quantities is the
+  balance above") stays in each history summary.
+- `src/app/ui/stock.py` context and figures are unchanged; the route is wired
+  through `layout.render_page` (shared `currency`/`user`/`page`) and
+  `layout.require_session`, so an anonymous browser navigation gets
+  `303 → /signin?next=/stock` (contracts/pages.md §1, research R2) while API
+  clients still get the `401` envelope. `src/app/main.py` registers
+  `layout.add_page_auth` so `RedirectToSignin` renders that 303.
+- Test regexes in `test_stock_overview.py`, `test_recipes_ui.py`,
+  `test_production_ui.py` and `test_reports_ui.py` that pinned `<td class="…">`
+  attribute order are relaxed to attribute-order-agnostic patterns: the class
+  capture and cell text are the contract, the new `data-label` placement is
+  not.
+- Verified: 45 stock/recipes/production/reports UI tests + 130 unit tests
+  green, ruff clean; browser run on a seeded demo DB confirmed the 303 for
+  anonymous HTML, low-stock-first ordering with only the low item's history
+  open, the filter hiding non-matching rows while the counts line stays, a
+  receipt posting through the page (balance + history update on reload), a
+  refused negative quantity printing the contract error verbatim with the
+  balance untouched, and the empty state naming the first action.
+
 ## Stock-page tests: low-stock-only open history, filter control (T010)
 
 - `tests/integration/test_stock_overview.py` gains the specs/003-responsive-ui

@@ -52,7 +52,9 @@ SALT_WASTE = "0.200"
 SALT_ON_SHELF = "0.300"
 
 DISH_ROW_RE = re.compile(r'<tr class="dish-row" data-recipe-id="(\d+)">(.*?)</tr>', re.DOTALL)
-CELL_RE = re.compile(r'<td class="[^"]*">(.*?)</td>', re.DOTALL)
+# Attribute-order agnostic: the rewrite adds presentation-only `data-label` to
+# cells (contracts/pages.md §4, research R5).
+CELL_RE = re.compile(r'<td[^>]*class="[^"]*"[^>]*>(.*?)</td>', re.DOTALL)
 PRODUCTION_ROW_RE = re.compile(r'<tr class="production-row" data-dish="([^"]+)">(.*?)</tr>', re.DOTALL)
 WASTE_ROW_RE = re.compile(r'<tr class="waste-row" data-item="([^"]+)">(.*?)</tr>', re.DOTALL)
 TOTAL_RE = re.compile(r'<div class="figure" data-type="(\w+)">\s*<span>.*?</span>\s*<strong>(.*?)</strong>', re.DOTALL)
@@ -226,7 +228,7 @@ def test_a_negative_margin_is_printed_as_negative(session: TestClient):
         f"{FLOUR_PLATE_COST} EUR",
         "-0.20 EUR",
     ], row["cells"]
-    assert '<td class="negative">' in body, f"a negative margin is not marked: {body!r}"
+    assert re.search(r'<td[^>]*class="[^"]*negative[^"]*"[^>]*>', body), f"a negative margin is not marked: {body!r}"
     assert "0.00 EUR" not in row["money"], "a loss was printed as zero"
 
 

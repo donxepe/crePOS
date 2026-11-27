@@ -19,6 +19,16 @@ Rows arrive ordered by name from the query and are re-ordered here so items belo
 their minimum come first: the reorder list is at the top of the screen rather than
 scattered through it (SC-006). Only ordering happens in this module; no displayed
 number is computed here.
+
+T011 (feature 003) wires the route through `layout.render_page` — the shell's
+`currency`, `user` and `page` are injected there — and swaps `current_user` for
+`layout.require_session`, so a browser navigation without a session gets the
+`303 → /signin?next=/stock` the page contract promises (contracts/pages.md §1,
+research R2) while every API client still gets the `401` envelope untouched.
+The template now extends `base.html`: history opens only for below-minimum
+items (research R6), the page carries a client-side name filter (R11), and the
+empty state names the first action (FR-021). The context and the figures are
+unchanged.
 """
 
 from typing import Annotated
@@ -27,11 +37,12 @@ from fastapi import APIRouter, Depends, Request
 from sqlalchemy import func, select, union_all
 from sqlalchemy.orm import Session
 
-from app.auth import current_user, get_session
+from app.auth import get_session
 from app.models import StockMovement
 from app.models.ingredient import Ingredient
 from app.models.user import User
 from app.services.stock import list_stock, movement_fields
+from app.ui.layout import render_page, require_session
 
 # The page prints the tail of each item's ledger; the remainder is linked, never
 # hidden, so a long history stays reachable through the history endpoint (FR-005).
@@ -151,17 +162,17 @@ def create_stock_router() -> APIRouter:
     def stock_overview(
         request: Request,
         session: Annotated[Session, Depends(get_session)],
-        user: Annotated[object, Depends(current_user)],
+        user: Annotated[object, Depends(require_session)],
     ):
         rows = list_stock(session, low_stock="all")
         rows.sort(key=lambda row: (not row["is_low_stock"], row["name"]))
         movements, totals = ledger(session)
-        return request.app.state.templates.TemplateResponse(
+        # T011: the shell's shared context (currency, user, page) comes from
+        # `layout.render_page`; the page's own figures stay exactly as computed.
+        return render_page(
             request,
             "stock.html",
             {
-                "currency": request.app.state.config.currency,
-                "user": user,
                 "rows": rows,
                 "low_count": sum(1 for row in rows if row["is_low_stock"]),
                 "movements": movements,

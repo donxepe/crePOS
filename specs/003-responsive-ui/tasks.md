@@ -86,7 +86,7 @@ stylesheet, one script, one mount, no new dependency.
 
 ### Implementation for User Story 2
 
-- [ ] T011 [US2] Rewrite `src/app/ui/templates/stock.html` extending `base.html`: one `article.item[data-ingredient-id]` per ingredient with its row cells carrying `data-label` attributes; three forms (`data-kind` ∈ `receipts`, `waste`, `corrections`, field names exactly the endpoint payload keys); decimal inputs keep `type="text" inputmode="decimal"` (research R13); `<details open>` only for below-minimum items; newest 20 movements plus the existing link to the remainder (FR-013); the reconciliation statement stays; empty state names the first action ("add the first ingredient") instead of an empty table (FR-021); route/context in `src/app/ui/stock.py` unchanged except wiring `layout.render_page`.
+- [x] T011 [US2] Rewrite `src/app/ui/templates/stock.html` extending `base.html`: one `article.item[data-ingredient-id]` per ingredient with its row cells carrying `data-label` attributes; three forms (`data-kind` ∈ `receipts`, `waste`, `corrections`, field names exactly the endpoint payload keys); decimal inputs keep `type="text" inputmode="decimal"` (research R13); `<details open>` only for below-minimum items; newest 20 movements plus the existing link to the remainder (FR-013); the reconciliation statement stays; empty state names the first action ("add the first ingredient") instead of an empty table (FR-021); route/context in `src/app/ui/stock.py` unchanged except wiring `layout.render_page`.
 
 **Checkpoint**: Stock usable one-handed; the ledger contract proven by the existing suite.
 

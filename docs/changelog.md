@@ -2,6 +2,24 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Stock-page tests: low-stock-only open history, filter control (T010)
+
+- `tests/integration/test_stock_overview.py` gains the specs/003-responsive-ui
+  contract on the stock page while keeping every existing hook assertion
+  (`tr.stock-row`/`is-low`, `td.name|quantity|minimum|status`,
+  `article.item[data-ingredient-id]`, `form.movement[data-kind]` field sets,
+  `li.movement` rows, `"{n} item(s) on file, {m} item(s) below minimum"`,
+  low-stock-first ordering):
+  - research R6 / contracts/pages.md §4: `<details>` carries `open` exactly when
+    the item is below its minimum, collapsed otherwise, and a collapsed panel
+    still holds every movement `<li>` in the DOM;
+  - FR-010 / research R11: a `<input type="search">` filter control must exist
+    on the page (hiding is browser-side; the constitution's recorded relaxation
+    pins only the markup — quickstart §3 covers the behaviour).
+- Red by design: 2 new assertions fail on today's markup (unconditional
+  `<details open>`, no filter) and the 10 existing tests pass; green against a
+  throwaway stub of the T011 rewrite, stub removed. RED until T011 lands.
+
 ## Sign-in route mounted: `GET /signin` validates `next` (T008)
 
 - `GET /signin` now exists and renders for anyone — no session required — through

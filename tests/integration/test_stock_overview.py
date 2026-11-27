@@ -19,6 +19,23 @@ in under 10 seconds, without manual arithmetic." At the HTTP boundary that means
   quantity, the staff member who entered it and its timestamp (T024, FR-002,
   FR-003, FR-005).
 
+T010 pins the responsive-UI contract on this same page (specs/003-responsive-ui):
+
+* research R6 / contracts/pages.md §4: "`details` (+ `open` only when the item is
+  below minimum)" — "`<details open>` for ingredients below their minimum,
+  `<details>` collapsed otherwise"; "The movement `<li>` rows stay in the DOM,
+  so ... collapsed is a visibility state, not absent markup";
+* FR-010 / research R11: "a client-side filter input on the stock page" — the
+  constitution's recorded relaxation pins only the markup here, because
+  `TestClient` runs no JavaScript and the hiding behaviour is quickstart §3
+  browser steps;
+* the counts line `"{n} item(s) on file, {m} item(s) below minimum"` stays
+  server-computed (§4: "never recomputed client-side"), and low items stay first.
+
+RED until the stock.html rewrite (T011) provides: exactly one `<details>` per
+item panel carrying the `open` attribute if and only if the item is below its
+minimum, and a `<input type="search">` filter control on the page.
+
 Isolation (Principle III): every test gets its own database in `tmp_path`.
 """
 
@@ -292,3 +309,69 @@ def test_a_long_ledger_is_shown_with_its_older_rows_linked_not_dropped(session: 
     assert f"{len(ledger)} movement(s)" in body, "the total is stated, not silently reduced"
     assert f"and {len(ledger) - RECENT_MOVEMENTS} older movement(s): <a href=\"/api/ingredients/{butter_id}/movements\">" in page
     assert printed[0]["id"] == ledger[0]["id"], "the newest printed line is the newest movement in the ledger"
+
+
+# --- T010: low-stock-only open history and the name filter (research R6, R11; FR-010, FR-013) ---
+
+DETAILS_RE = re.compile(r"<details\b([^>]*)>")
+FILTER_INPUT_RE = re.compile(r'<input\b[^>]*type="search"')
+
+
+def _details_open(body: str) -> bool:
+    """Whether the item panel's history is expanded: exactly one `<details>`, `open` present or absent."""
+    attrs = DETAILS_RE.findall(body)
+    assert len(attrs) == 1, f"one history disclosure per item panel, found {len(attrs)}"
+    return re.search(r"\bopen\b", attrs[0]) is not None
+
+
+def test_history_is_open_only_for_items_below_its_minimum(session: TestClient):
+    """R6 / §4: `<details open>` for below-minimum items, `<details>` collapsed otherwise."""
+    api_items = session.get("/api/ingredients?low_stock=all").json()
+    items = _items(session.get("/stock").text)
+    assert set(items) == {item["id"] for item in api_items}, "one entry panel per ingredient on file"
+    for item in api_items:
+        assert _details_open(items[item["id"]]) is item["is_low_stock"], (
+            f"{item['name']}: history open={_details_open(items[item['id']])} but the API says is_low_stock={item['is_low_stock']}"
+        )
+
+    # quickstart Scenario D: butter 2.000 - 0.800 = 1.200 against a 1.500 minimum.
+    butter_id = next(item["id"] for item in api_items if item["name"] == "Butter")
+    waste = session.post(
+        f"/api/ingredients/{butter_id}/waste",
+        json={"quantity": "0.800", "reason": "expired"},
+        headers=ORIGIN,
+    )
+    assert waste.status_code == 201, waste.text
+
+    items = _items(session.get("/stock").text)
+    assert _details_open(items[butter_id]), "the short item's history must be open (R6)"
+    for item in api_items:
+        if item["id"] != butter_id:
+            assert not _details_open(items[item["id"]]), f"{item['name']} is not short, its history must be collapsed"
+    assert "4 item(s) on file, 1 item(s) below minimum" in session.get("/stock").text
+
+    # a receipt lifts butter back above the minimum: collapsed again, and the ledger
+    # stays in the DOM — collapsed is a visibility state, not absent markup (R6).
+    session.post(
+        f"/api/ingredients/{butter_id}/receipts",
+        json={"quantity": "1.000", "unit_cost": "5.00", "supplier": "Dairy"},
+        headers=ORIGIN,
+    )
+    items = _items(session.get("/stock").text)
+    assert not _details_open(items[butter_id]), "an item back above its minimum is collapsed"
+    assert len(_history(items[butter_id])) == len(
+        session.get(f"/api/ingredients/{butter_id}/movements").json()
+    ), "every movement of a collapsed item is still in the DOM (R6)"
+
+
+def test_a_stock_filter_control_exists_on_the_page(session: TestClient):
+    """FR-010 / R11: the stock page ships a name-filter control.
+
+    Hiding non-matching items is browser-side (R11); `TestClient` runs no
+    JavaScript, so the constitution's recorded relaxation pins only the markup
+    here — the hiding behaviour itself is quickstart §3 browser steps. The
+    movement forms' field-set assertion above already guards that the filter
+    input is not wired into a write path.
+    """
+    page = session.get("/stock").text
+    assert FILTER_INPUT_RE.search(page), "the stock page must offer a filter control (FR-010, R11)"

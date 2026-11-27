@@ -2,6 +2,24 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Reports window-picker tests (T015)
+
+- `tests/integration/test_reports_ui.py` pins the window picker as the markup contract
+  the T017 rewrite must keep (contracts/pages.md §4, research R5):
+  `form.window[method=get][action=/reports]` with exactly two `type=date` inputs named
+  `from`/`to` that echo the bounds the page just read, and the page names the window it
+  read in words — `"{from} to {to}"`, `"from {bound} onward"`, `"up to {bound}"`, or
+  `"the whole ledger"` (`src/app/ui/reports.py::window_label`, route-side, untouched by
+  T017).
+- The negative-margin cell keeps its exact-text comparison (research R10): a label
+  appended inside a money cell would break the API-vs-page equality, so the non-colour
+  cue stays the leading `-` plus the `negative` class.
+- Green by design: unlike T014, these are no-regression pins (FR-022/SC-010), not
+  red-first behaviour — the current template already renders the picker and states the
+  bounds, and the rewrite must not drop them. All existing hooks (dish/production/waste
+  rows, `div.figure[data-type]`, stock-value rows, `span.badge.unpriced`, presets) are
+  kept verbatim.
+
 ## Unknown-dish HTML page tests (T014)
 
 - `tests/integration/test_recipes_ui.py` pins the data-model validation table row

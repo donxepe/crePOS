@@ -13,7 +13,12 @@ things:
 * an unpriced row is printed as unpriced (data-model.md: "summaries report these rows
   as unpriced rather than as a 0 value"). A waste row, a shelf row and the movement
   list name the item, its quantity and the moment it was booked; no cell on such a row
-  prints `0.00`, and the totals exclude it.
+  prints `0.00`, and the totals exclude it;
+* the window picker stays a plain GET form (`form.window[method=get][action=/reports]`)
+  with `from`/`to` `type=date` inputs that echo the bounds just read, and the page
+  names the window it read in words (SC-005). The T017 rewrite may restyle it; the
+  picker, its echoed bounds and the stated bounds are the contract it keeps — as is the
+  negative-margin cell's exact text, which no label may be appended inside (R10).
 
 Isolation (Principle III): every test gets its own database in `tmp_path`.
 """
@@ -62,6 +67,8 @@ STOCK_ROW_RE = re.compile(r'<tr class="stock-value-row" data-item="([^"]+)">(.*?
 PRESET_RE = re.compile(r'<a href="/reports\?from=([^"&]*)(&amp;to=([^"&]*))?">([^<]+)</a>')
 MONEY_CELL_RE = re.compile(r"-?\d+\.\d{2} EUR")
 UNPRICED_BADGE_RE = re.compile(r'<span class="badge unpriced">(.*?)</span>')
+FORM_TAG_RE = re.compile(r"<form[^>]*>")
+INPUT_TAG_RE = re.compile(r"<input[^>]*>")
 UNPRICED_SPAN_RE = re.compile(
     r'<span class="movement-type">(\w+)</span>\s*<span class="movement-quantity">([^<]+)</span>\s*'
     r'<span class="movement-item">([^<]+)</span>',
@@ -83,6 +90,11 @@ class Row(TypedDict):
 def _cells(body: str) -> list[str]:
     """Each `<td>`'s text, whitespace collapsed."""
     return [re.sub(r"\s+", " ", cell).strip() for cell in CELL_RE.findall(body)]
+
+
+def _attrs(tag: str) -> dict[str, str]:
+    """Every `name="value"` pair on an opening tag, attribute order agnostic (R5)."""
+    return dict(re.findall(r'([A-Za-z-]+)="([^"]*)"', tag))
 
 
 def _row(body: str) -> Row:
@@ -217,7 +229,12 @@ def test_the_dish_table_is_the_recipe_api_row_list(session: TestClient):
 
 
 def test_a_negative_margin_is_printed_as_negative(session: TestClient):
-    """FR-011: a dish that loses money per plate is shown as a loss, not floored to 0.00."""
+    """FR-011: a dish that loses money per plate is shown as a loss, not floored to 0.00.
+
+    The money cells are compared by exact text (R10): appending a label inside a cell
+    would break this assertion, so the negative cue stays the leading `-` plus the
+    `negative` class, never extra words in the cell.
+    """
     _add_losing_dish(session)
     page = _report(session)
     body = next(b for _, b in DISH_ROW_RE.findall(page) if LOSING_DISH in b)
@@ -294,6 +311,41 @@ def test_the_quick_presets_are_the_shared_whole_day_bounds(session: TestClient):
         page_totals = {key: value for key, value in TOTAL_RE.findall(rendered)}
         assert page_totals == {key: f"{value} EUR" for key, value in api["movement_totals"].items()}, (from_date, to_date)
         assert len(PRODUCTION_ROW_RE.findall(rendered)) == 1, f"the {from_date}..{to_date} window lost the run"
+
+
+def test_the_window_picker_is_a_get_form_that_echoes_its_bounds(session: TestClient):
+    """SC-005: the picker is a plain GET form; the bounds typed are the bounds sent.
+
+    `form.window[method=get][action=/reports]` and the two `type=date` inputs named
+    `from`/`to` are the markup contract (contracts/pages.md §4); the rewrite may
+    restyle the picker but must keep it, and it must show the cook the bounds the
+    page just read.
+    """
+    page = _report(session, from_date="2026-11-01", to_date="2026-11-10")
+    forms = [_attrs(tag) for tag in FORM_TAG_RE.findall(page)]
+    picker = [form for form in forms if form.get("class") == "window"]
+    assert len(picker) == 1, f"expected one window form, found {forms!r}"
+    assert picker[0].get("method") == "get", picker[0]
+    assert picker[0].get("action") == "/reports", picker[0]
+
+    date_inputs = [_attrs(tag) for tag in INPUT_TAG_RE.findall(page) if _attrs(tag).get("type") == "date"]
+    assert sorted(attrs["name"] for attrs in date_inputs) == ["from", "to"], date_inputs
+    echoed = {attrs["name"]: attrs.get("value", "") for attrs in date_inputs}
+    assert echoed == {"from": "2026-11-01", "to": "2026-11-10"}, (
+        f"the form does not echo the bounds it just read: {echoed}"
+    )
+
+
+def test_the_page_names_the_window_it_read(session: TestClient):
+    """The cook must be able to tell which window a report covers (SC-005).
+
+    `window_label` is route-side (`src/app/ui/reports.py`, untouched by T017), so the
+    wording is pinned exactly: both bounds, one bound, or the whole ledger.
+    """
+    assert "2026-11-01 to 2026-11-10" in _report(session, from_date="2026-11-01", to_date="2026-11-10")
+    assert "from 2026-11-01 onward" in _report(session, from_date="2026-11-01")
+    assert "up to 2026-11-10" in _report(session, to_date="2026-11-10")
+    assert "the whole ledger" in _report(session)
 
 
 def test_an_unreadable_bound_is_a_400_naming_the_field(session: TestClient):

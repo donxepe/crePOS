@@ -2,6 +2,43 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Reports page rewritten on the shared shell (T017)
+
+- `src/app/ui/templates/reports.html` now extends `base.html`: no inline
+  `<style>`/`<script>` (contracts/pages.md §2); the shell supplies the nav
+  with `aria-current`, the message region, `/static/app.css` and the defer
+  `/static/app.js`. Every figure, table, link and the window picker render
+  without JavaScript.
+- Dish, production, waste and stock-value tables restack to labelled blocks
+  at phone width via `td[data-label]` (research R5, FR-007, FR-018); the same
+  rows read as table columns from 700 px up. Verified at 360 px: no
+  horizontal scrolling, every column readable; at 1280 px the tables render
+  as ordinary columns again.
+- The window picker keeps `form.window[method=get][action=/reports]` with
+  `input[name=from|to][type=date]` echoing the bounds just read, and the
+  preset links `/reports?from=…&to=…` (contracts/pages.md §4, SC-005); the
+  shared `form.window` row in `app.css` gives ≥ 44 px inputs and button at
+  phone width (FR-008, R13), and the page states the window bounds in words
+  beside it.
+- A negative margin keeps its server-printed leading `-` plus the
+  `negative` class — the minus is the load-bearing non-colour cue (R10); no
+  label is appended inside the cell, so the exact-text assertions
+  (`test_reports_ui.py`) hold.
+- Empty states name the first action (FR-021): "No dishes yet — add one
+  under Recipes", "Nothing was produced in this window. Log a batch under
+  Production", "No waste was recorded in this window. Record it under
+  Stock", "No ingredients on file — add one under Stock".
+- Unpriced rows print as unpriced, never `0.00` (data-model.md): waste
+  items, shelf rows and the movement list name the item, quantity and
+  booking time; the totals exclude them.
+- `src/app/ui/reports.py` wires the route through `layout.render_page`
+  (shell `currency`, `user`, `page` injected); route context and figures are
+  otherwise unchanged — the page still prints the same payloads
+  `GET /api/recipes` and `GET /api/summaries/period` return (SC-002,
+  FR-012).
+- RED-by-design note: none — this task restyles an implemented page; all 12
+  tests in `tests/integration/test_reports_ui.py` pass after the rewrite.
+
 ## Recipe pages rewritten on the shared shell (T016)
 
 - `src/app/ui/templates/recipes.html` now extends `base.html`: no inline

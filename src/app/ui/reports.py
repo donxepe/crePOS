@@ -26,6 +26,10 @@ unpriced, not as a 0 value). The service hands the page the flagged rows — was
 carry `price_unknown`, the shelf valuation names the ingredients with no price in force,
 and `unpriced_movements` lists every unpriced row in the window with its quantity and
 entry time — and the template prints them as unpriced.
+
+T017 (feature 003) wires the route through `layout.render_page` — the shell's
+`currency`, `user` and `page` are injected there — and rewrote the template to extend
+`base.html`; the route's context and figures are otherwise unchanged.
 """
 
 from datetime import timedelta
@@ -39,6 +43,7 @@ from app.auth import current_user, get_session
 from app.models import utc_now
 from app.services.recipes import recipe_catalog
 from app.services.summaries import period_summary, stock_valuation, unpriced_movements
+from app.ui.layout import render_page
 
 # The quick windows the picker links to, so SC-005's 30-day report is one click. A
 # `days` value of 0 means "no bounds at all" — the whole ledger.
@@ -78,12 +83,12 @@ def create_reports_ui_router() -> APIRouter:
         upper = parse_window_bound(to_date, "to", is_upper=True) if to_date else None
         summary = period_summary(session, from_at=lower, to_at=upper)
         valuation = stock_valuation(session)
-        return request.app.state.templates.TemplateResponse(
+        # `layout.render_page` injects the shell's `currency`, `user` and `page`;
+        # the page's own figures stay exactly as the services computed them.
+        return render_page(
             request,
             "reports.html",
             {
-                "currency": request.app.state.config.currency,
-                "user": user,
                 "from_date": from_date or "",
                 "to_date": to_date or "",
                 "window_label": window_label(from_date, to_date),

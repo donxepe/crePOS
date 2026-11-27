@@ -1,0 +1,59 @@
+<!doctype html>
+{#
+  The sign-in screen (T009; contracts/pages.md §3, research R1/R3).
+
+  Extends `base.html` — no inline `<style>`/`<script>` (§2) — and renders for
+  anyone, session or not (§1). The form posts to the existing `POST /auth/login`
+  (R1: exactly one credential-verifying path); this page adds no second login
+  endpoint. Markup is read by attribute by `tests/integration/test_signin_ui.py`:
+  exactly two visible fields (`login_name`, `password` with
+  `autocomplete="current-password"`), exactly one submit control, one form whose
+  action is `/auth/login`, and the validated `next` carried as a hidden field.
+
+  Renders without JavaScript (§5): the markup and the `next` value are server-side;
+  only the JSON post and the refusal handling need `app.js`. Without JS the form
+  falls back to a plain HTML post, which the endpoint's Origin guard and JSON
+  contract refuse — the page itself still renders.
+
+  FR-003 (failure keeps the typed `login_name`, focus returns to the password):
+  `app.js` owns that — on a `401` from `/auth/login` it prints the endpoint's
+  message verbatim into this form's own `role="status"` region and focuses
+  `password` without reloading the page, so the typed name survives.
+#}
+{% extends "base.html" %}
+
+{% block title %}Sign in{% endblock %}
+
+{% block content %}
+  <h1>Sign in</h1>
+
+  {# One form, one submit control (§3). `method="post"` is the no-JS fallback;
+     app.js intercepts the submit and posts JSON with the browser's Origin. #}
+  <form class="entry" action="/auth/login" method="post">
+    {# The validated `next` (safe_next, research R3): server-side URL-encoded by
+       Jinja autoescaping, never a rejected value. Hidden inputs are plumbing, not
+       fields (§3), and app.js excludes them from the payload while reading this
+       one as the post-login navigation target. #}
+    <input type="hidden" name="next" value="{{ next }}">
+
+    <label>
+      Login name
+      <input name="login_name" type="text" autocomplete="username" required>
+    </label>
+
+    <label>
+      Password
+      {# §3 pins `current-password` so password managers fill the right field. #}
+      <input name="password" type="password" autocomplete="current-password" required>
+    </label>
+
+    <button type="submit">Sign in</button>
+
+    {# The refusal lands here, not in the page-level region: §6 puts a form's
+       own message inside it, and FR-003 keeps this form on screen — the message
+       states the endpoint's refusal verbatim, nothing was recorded. #}
+    <div class="status" role="status"></div>
+  </form>
+
+  <p class="note">The kitchen keeps no other way in: this form is the only place a password is entered.</p>
+{% endblock %}

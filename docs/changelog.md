@@ -2,6 +2,27 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Production-page tests: plate-field minimum, server-rendered deduction preview (T012)
+
+- `tests/integration/test_production_ui.py` gains the specs/003-responsive-ui
+  contract on the production page while keeping every existing hook assertion
+  (`form.production[action="/api/production"][data-method="POST"]`,
+  `select[name=recipe_id][data-batch]`, `input[name=plates]`, `ul.shortfall`,
+  `tr.balance-row[data-ingredient-id]`, `article.run[data-entry-id]` with
+  `tr.run-line` cells, the full-log link, Scenario B/H figures):
+  - research R13 / contracts/pages.md §5: the plate field keeps
+    `type="number" min="1"` through the responsive rewrite;
+  - FR-014 / FR-012 / contracts/pages.md §4: the deduction preview must be
+    markup in the `GET /production` response itself — `tr.preview-line` rows
+    keyed `data-recipe-id`/`data-ingredient-id` with `td.name`/`td.quantity`
+    cells, one per line of every dish's current version, equal to the
+    quantities `GET /api/recipes` reports from `recipe_catalog`. `TestClient`
+    runs no JavaScript, so a browser-assembled preview cannot pass.
+- Red by design: the preview test fails on today's markup (no preview exists);
+  the plate-field check passes and guards the rewrite. Green against a
+  throwaway preview block added to `production.html`, block reverted.
+  RED until T013 lands.
+
 ## Stock overview rewritten on the shared shell (T011)
 
 - `src/app/ui/templates/stock.html` now extends `base.html`: no inline

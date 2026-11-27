@@ -15,7 +15,24 @@ on the two things the page can be held to at that boundary:
   INV-6, SC-002). The round-up residue of a fractional batch is printed, not
   truncated (Scenario H).
 
+T012 (feature 003) adds two checks on the same boundary:
+
+* research R13 / contracts/pages.md §5: "plate counts stay `type="number" min="1"`" —
+  the plate field keeps its number semantics through the responsive rewrite;
+* FR-014 / FR-012 / contracts/pages.md §4: "see the ingredient quantities that will
+  be deducted before it is recorded" and "MUST NOT present a figure computed in the
+  browser". The deduction preview is therefore markup in the `GET /production`
+  response itself — `TestClient` runs no JavaScript, so a preview assembled by the
+  page's script would not appear here at all — and its figures are the stored
+  recipe-line quantities the API reports, never a browser-side derivation.
+
 Isolation (Principle III): every test gets its own database in `tmp_path`.
+
+RED until the rewrite (T013) provides: `tr.preview-line[data-recipe-id][data-ingredient-id]`
+rows with `td.name` and `td.quantity` cells, one per line of every dish's current
+version, rendered server-side from `services/recipes.py::recipe_catalog` (whose
+`lines` carry `name`, `unit_of_measure` and `quantity_per_batch` exactly as
+`GET /api/recipes` reports them) and printed on the page before any submit.
 """
 
 import json
@@ -54,6 +71,9 @@ RUN_LINE_RE = re.compile(
     re.DOTALL,
 )
 FULL_LOG_LINK_RE = re.compile(r'<a href="/api/production">full log</a>')
+PLATES_INPUT_RE = re.compile(r'<input[^>]*name="plates"[^>]*>')
+# Attribute-order agnostic: the rewrite may put the data-* ids before or after class.
+PREVIEW_ROW_RE = re.compile(r'<tr([^>]*class="preview-line"[^>]*)>(.*?)</tr>', re.DOTALL)
 
 
 class RunCard(TypedDict):
@@ -83,6 +103,20 @@ def _balances(page: str) -> dict[int, tuple[str, str]]:
         quantity = re.search(r'<td[^>]*class="quantity"[^>]*>(.*?)</td>', body).group(1)
         badge = re.search(r'<span class="badge (\w+)">', body).group(1)
         rows[int(ingredient_id)] = (quantity, badge)
+    return rows
+
+
+def _preview(page: str) -> dict[tuple[int, int], tuple[str, str]]:
+    """The deduction preview as `{(recipe_id, ingredient_id): (name, "0.500 kg")}`."""
+    rows = {}
+    for attrs, body in PREVIEW_ROW_RE.findall(page):
+        recipe_id = int(re.search(r'data-recipe-id="(\d+)"', attrs).group(1))
+        ingredient_id = int(re.search(r'data-ingredient-id="(\d+)"', attrs).group(1))
+        cells = dict(re.findall(r'<td[^>]*class="(\w+)"[^>]*>(.*?)</td>', body, re.DOTALL))
+        rows[(recipe_id, ingredient_id)] = (
+            " ".join(cells["name"].split()),
+            " ".join(cells["quantity"].split()),
+        )
     return rows
 
 
@@ -359,3 +393,38 @@ def test_the_409_returns_the_shortfall_rows_the_page_lists(session: TestClient):
         # page's script indexes it with the numeric id and JS coerces.
         assert printed_units[str(row["ingredient_id"])] in ("kg", "L", "pieces")
     assert _runs(page) == [], "the refused run wrote nothing: the log is still empty"
+
+
+# --- T012: the plate field and the server-rendered deduction preview (R13, FR-014, FR-012) ---
+
+def test_the_plate_field_stays_a_number_field_with_a_minimum_of_one(session: TestClient):
+    """R13 / pages.md §5: "plate counts stay `type="number" min="1"`" through the rewrite."""
+    tag = PLATES_INPUT_RE.search(_form_body(session.get("/production").text))
+    assert tag is not None, "the run form must take a plate count"
+    attrs = tag.group(0)
+    assert 'type="number"' in attrs, f"the plate field must stay a number field: {attrs}"
+    assert 'min="1"' in attrs, f"the plate field must refuse zero plates: {attrs}"
+
+
+def test_the_deduction_preview_is_markup_in_the_response_not_a_browser_computation(session: TestClient):
+    """FR-014 / FR-012: the quantities that will be deducted are printed before submit.
+
+    `TestClient` executes no JavaScript, so every figure asserted here is markup the
+    server sent: a preview assembled by the page's script would not appear in the
+    response at all. The figures must be the stored recipe-line quantities — the same
+    ones `GET /api/recipes` reports from `recipe_catalog` — not a page-side derivation.
+    """
+    page = session.get("/production").text
+    preview = _preview(page)
+    api = session.get("/api/recipes").json()
+
+    expected = {
+        (dish["id"], line["ingredient_id"]): (
+            line["name"],
+            f"{line['quantity_per_batch']} {line['unit_of_measure']}",
+        )
+        for dish in api
+        for line in dish["lines"]
+    }
+    assert preview, "the seeded recipe must contribute preview rows"
+    assert preview == expected, f"preview {preview} vs API {expected}"

@@ -100,7 +100,7 @@ stylesheet, one script, one mount, no new dependency.
 
 ### Tests for User Story 3 (red-first) ⚠️
 
-- [ ] T012 [US3] Update `tests/integration/test_production_ui.py`: keep every existing hook assertion (`form.production[action="/api/production"][data-method="POST"]`, `select[name=recipe_id][data-batch]`, `input[name=plates]` with `type="number" min="1"`, `ul.shortfall`, `tr.balance-row[data-ingredient-id]`, `article.run[data-entry-id]`, `tr.run-line`); add the plates field keeps `min="1"` and the deduction preview is server-rendered markup (never browser-computed). Red on current markup, green after the rewrite.
+- [x] T012 [US3] Update `tests/integration/test_production_ui.py`: keep every existing hook assertion (`form.production[action="/api/production"][data-method="POST"]`, `select[name=recipe_id][data-batch]`, `input[name=plates]` with `type="number" min="1"`, `ul.shortfall`, `tr.balance-row[data-ingredient-id]`, `article.run[data-entry-id]`, `tr.run-line`); add the plates field keeps `min="1"` and the deduction preview is server-rendered markup (never browser-computed). Red on current markup, green after the rewrite.
 
 ### Implementation for User Story 3
 

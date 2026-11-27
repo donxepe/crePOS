@@ -152,7 +152,7 @@ stylesheet, one script, one mount, no new dependency.
 ## Phase 8: Polish & Cross-Cutting Concerns
 
 - [x] T021 [P] Rewrite `docs/user-guide.md` §2: delete the "no login form on any page" sentences, describe signing in from the app, add `/signin` to the pages table, extend the unauthenticated-page sentence with the browser redirect case, keep the curl login as the API path (Principle V, quickstart §5).
-- [ ] T022 [P] Add the `docs/changelog.md` entry: the shared layout, `/signin`, the Accept-negotiated redirect, the low-stock-only open history, the backup placeholder (Principle V Definition of Done).
+- [x] T022 [P] Add the `docs/changelog.md` entry: the shared layout, `/signin`, the Accept-negotiated redirect, the low-stock-only open history, the backup placeholder (Principle V Definition of Done).
 - [ ] T023 Run the full gates: `mise run lint` and `mise run test` — `test_auth.py`, `test_performance.py` (500 ms p95 `/stock`) and the unchanged-flow suites green; confirm the four UI files' hook assertions and figure-vs-JSON comparisons pass, which is the FR-022/SC-010 no-regression proof.
 - [ ] T024 Manual browser pass per quickstart §3: walk steps 1–11 at 360 px, then 768/1280 px in light and dark themes; record SC-001/SC-006/SC-007 observations (no horizontal scrolling, ≥ 44 px controls, ≥ 4.5:1 contrast); session-expiry check (FR-004) and landing-page check (FR-020) from §3.
 - [ ] T025 Quickstart §4 reconciliation re-run: balances equal history sums, dish costs match the hand calculation, period summary matches `GET /api/summaries/period` — identical values before/after the rewrite.

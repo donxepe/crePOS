@@ -2,6 +2,56 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Responsive UI wave closes: shared shell, `/signin`, Accept-negotiated redirects (T022)
+
+Closing entry for specs/003-responsive-ui; per-task detail lives in the entries
+below. Five user-visible changes now hold together across the whole app:
+
+- **Shared layout.** `src/app/ui/layout.py::render_page` is the single render
+  entry point: it injects the configured `currency`, the signed-in `user`
+  (None without a session) and `page`, so `templates/base.html` marks the
+  current destination with `aria-current="page"`. Every page — `/`, `/signin`,
+  `/stock`, `/recipes`, `/recipes/{id}`, `/production`, `/reports` — extends
+  `base.html`: exactly one `/static/app.css` link, exactly one `defer`
+  `/static/app.js`, the message region, and no inline `<style>`/`<script>`
+  anywhere (contracts/pages.md §2). Both static assets answer 200 with no
+  session, so the shell renders and works with JavaScript disabled.
+- **`/signin`.** `GET /signin` renders for anyone and holds exactly two
+  fields — `login_name` and `password` (`autocomplete="current-password"`) —
+  posting to the existing `POST /auth/login`: still exactly one
+  credential-verifying path in the app (research R1). The open-redirect guard
+  runs server-side before render — `?next=` is accepted only as an absolute
+  same-origin path (single leading `/`, no `//`, no scheme or authority, not
+  `/signin` itself), anything else falls back to `/` and never reaches the
+  page (research R3).
+- **Accept-negotiated redirect.** A browser navigation without a session to
+  `/stock`, `/recipes`, `/recipes/{id}`, `/production` or `/reports` now gets
+  `303 → /signin?next=<path>`, query string percent-encoded so
+  `/reports?from&to` survives whole; the same request without `Accept:
+  text/html` keeps the `401` `UNAUTHORIZED` envelope verbatim (research R2,
+  contracts/pages.md §1). `layout.require_session` delegates the token check
+  to `app.auth.current_user` — no second session-verifying path — and
+  `layout.add_page_auth` (registered in `create_app`) renders the 303. An
+  unknown recipe id splits the same way: HTML gets a page stating the dish is
+  unknown and linking back to the catalogue; every other caller keeps the
+  `404` `NOT_FOUND` envelope.
+- **Low-stock-only open history.** The stock page's `<details>` panels carry
+  `open` exactly when the item is below its minimum (research R6); collapsed
+  panels still hold every movement `<li>` in the DOM, and low-stock items
+  sort first — a cook on a phone sees the reorder list, not forty closed
+  panels.
+- **Backup placeholder.** The dashboard's `#backup-status` replaces the four
+  empty divs with one honest server-rendered paragraph stating backups are
+  not configured yet (research R7); the `id` is kept so feature 002 can
+  replace it, and no script fills it.
+
+Every claim above is pinned by tests, not prose: `test_app_shell.py` (20),
+`test_signin_ui.py` (18), `test_stock_overview.py`, `test_recipes_ui.py`,
+`test_production_ui.py` and `test_reports_ui.py` hold the shell, sign-in,
+redirect and envelope contracts, and the four UI files' hook assertions plus
+figure-vs-JSON comparisons keep the no-regression proof (FR-022, SC-010).
+Full-suite and browser gates run in T023–T025.
+
 ## Landing page rewritten on the shared shell (T019 + T020)
 
 - `src/app/ui/templates/dashboard.html` now extends `base.html`: no inline

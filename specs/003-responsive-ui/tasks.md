@@ -123,7 +123,7 @@ stylesheet, one script, one mount, no new dependency.
 
 ### Implementation for User Story 4
 
-- [ ] T016 [US4] Rewrite `src/app/ui/templates/recipes.html` extending `base.html`: catalogue rows restacked at phone width; editor line rows show the ingredient's unit and current price ("no price recorded" when absent); plates/selling-price fields usable at 360 px; versions list keeps older versions visible; `src/app/ui/recipes.py` gains the HTML branch for unknown ids (page, not envelope) per T014 and `layout.render_page` wiring.
+- [x] T016 [US4] Rewrite `src/app/ui/templates/recipes.html` extending `base.html`: catalogue rows restacked at phone width; editor line rows show the ingredient's unit and current price ("no price recorded" when absent); plates/selling-price fields usable at 360 px; versions list keeps older versions visible; `src/app/ui/recipes.py` gains the HTML branch for unknown ids (page, not envelope) per T014 and `layout.render_page` wiring.
 - [ ] T017 [P] [US4] Rewrite `src/app/ui/templates/reports.html` extending `base.html`: dish table restacked via `td[data-label]`, every column readable at 360 px; date-window form and presets usable at phone width with the window bounds stated; negative margins read with their leading `-` plus the `is`-style non-colour cue from `app.css`; stock-value table restacked; empty states name the first action (FR-021); route/context in `src/app/ui/reports.py` unchanged except `layout.render_page`.
 
 **Checkpoint**: Recipe edit → saved version → reports figure verified on a phone; five-column cost tables no longer clip.

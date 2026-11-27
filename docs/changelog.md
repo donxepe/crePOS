@@ -2,6 +2,41 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Recipe pages rewritten on the shared shell (T016)
+
+- `src/app/ui/templates/recipes.html` now extends `base.html`: no inline
+  `<style>`/`<script>` (contracts/pages.md §2); the shell supplies the nav,
+  the message region, `/static/app.css` and the defer `/static/app.js`, which
+  owns submission, refusal display, in-flight disabling (FR-024), line
+  add/remove with unit naming, and the expired-session refill (§7).
+- Catalogue rows restack to labelled blocks at phone width via
+  `td[data-label]` (research R5, FR-007); the same rows read as table columns
+  from 700 px up. Verified at 360 px: no horizontal scrolling on catalogue,
+  editor or the unknown-dish page.
+- Each editor line now prints the ingredient's unit and the price in force
+  beside the picker — "no price recorded" when nobody has bought it — so the
+  cook sees an FR-014 refusal coming before submitting. The price comes from
+  the same `price_at` the picker prints (`ui/recipes.py::editor_header`), so
+  line and option cannot disagree.
+- Every version stays rendered and visible (no collapsing): the history is
+  the audit trail (FR-007, INV-3). Verified through the UI: saving flour
+  1.000 → 1.200 appended version 2, marked it current, and version 1 stayed
+  readable with its original quantities.
+- `src/app/ui/recipes.py` wires both routes through `layout.render_page` and
+  `layout.require_session`: a browser navigation without a session gets
+  `303 → /signin?next=…` (contracts/pages.md §1, research R2) while API
+  clients keep the `401` envelope. An unknown id now splits on `Accept`:
+  HTML gets the new `recipe_unknown.html` page stating the dish is unknown
+  and linking back to the catalogue (data-model validation table); every
+  other caller keeps the `404` `NOT_FOUND` envelope verbatim.
+- All markup hooks the integration tests parse are kept identical in meaning
+  (contracts/pages.md §4): `tr.dish[data-recipe-id]` with `td.count`/`td.money`,
+  `article.version.is-current[data-version]`, `form.recipe[action][data-method]`,
+  `div.line` with `select[name=ingredient]`/`input[name=quantity]`, the picker
+  option labels, and `type="number" min="1"` plate counts (research R13).
+  `tests/integration/test_recipes_ui.py`: 11/11 green, including the T014
+  red-first unknown-dish test.
+
 ## Reports window-picker tests (T015)
 
 - `tests/integration/test_reports_ui.py` pins the window picker as the markup contract

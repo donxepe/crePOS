@@ -1,0 +1,27 @@
+<!doctype html>
+{#
+  The unknown-dish page (T016; contracts/pages.md §1, data-model validation
+  table: "Unknown recipe id | NOT_FOUND 404 | For an HTML request the page
+  still must not show a raw envelope: states the dish is unknown and links
+  back to the catalogue").
+
+  Rendered only when `Accept` contains `text/html` and the id has no stored
+  dish (research R2): every other caller — API clients, tests that send no
+  `Accept` — keeps the `404` `NOT_FOUND` envelope of http-api.md unchanged.
+  The page states the refusal in words and returns to the catalogue; it
+  prints no figures, so there is nothing here that could disagree with the
+  API (FR-012).
+#}
+{% extends "base.html" %}
+
+{% block title %}Unknown dish{% endblock %}
+
+{% block content %}
+  <h1>Unknown dish</h1>
+  <p>
+    Recipe {{ recipe_id }} is unknown — no dish with that id is stored in this kitchen.
+  </p>
+  <p>
+    <a href="/recipes">Back to the recipe catalogue</a>
+  </p>
+{% endblock %}

@@ -104,7 +104,7 @@ stylesheet, one script, one mount, no new dependency.
 
 ### Implementation for User Story 3
 
-- [ ] T013 [US3] Rewrite `src/app/ui/templates/production.html` extending `base.html`: chooser + plate field + submit visible together at 360 px with no horizontal scrolling; the deduction preview lists every ingredient and quantity before submit; `ul.shortfall` renders every short ingredient with required and available quantity, fully readable at phone width, plus "nothing was deducted"; a dish with no saved version is stated, not offered (US3 scenario 5); empty state points at adding a dish (FR-021); route/context in `src/app/ui/production.py` unchanged except `layout.render_page`.
+- [x] T013 [US3] Rewrite `src/app/ui/templates/production.html` extending `base.html`: chooser + plate field + submit visible together at 360 px with no horizontal scrolling; the deduction preview lists every ingredient and quantity before submit; `ul.shortfall` renders every short ingredient with required and available quantity, fully readable at phone width, plus "nothing was deducted"; a dish with no saved version is stated, not offered (US3 scenario 5); empty state points at adding a dish (FR-021); route/context in `src/app/ui/production.py` unchanged except `layout.render_page`.
 
 **Checkpoint**: One-handed run logging works; balances shown are stored balances (FR-012).
 

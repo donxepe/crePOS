@@ -28,14 +28,18 @@ T012 (feature 003) adds two checks on the same boundary:
 
 Isolation (Principle III): every test gets its own database in `tmp_path`.
 
-RED until the rewrite (T013) provides: `tr.preview-line[data-recipe-id][data-ingredient-id]`
+Provided by the rewrite (T013): `tr.preview-line[data-recipe-id][data-ingredient-id]`
 rows with `td.name` and `td.quantity` cells, one per line of every dish's current
 version, rendered server-side from `services/recipes.py::recipe_catalog` (whose
 `lines` carry `name`, `unit_of_measure` and `quantity_per_batch` exactly as
 `GET /api/recipes` reports them) and printed on the page before any submit.
+The page now extends `base.html` and carries no inline `<style>`/`<script>`
+(contracts/pages.md §2): submission, the shortfall list and the unit a shortfall
+row is quoted in are owned by `/static/app.js`, which reads the unit from the
+on-hand strip's printed text — so the page-level assertions below pin the markup
+hooks, not a page-specific script constant.
 """
 
-import json
 import re
 from collections.abc import Iterator
 from pathlib import Path
@@ -367,13 +371,14 @@ def test_the_cap_links_the_older_runs_instead_of_dropping_them(session: TestClie
 
 
 def test_the_409_returns_the_shortfall_rows_the_page_lists(session: TestClient):
-    """The 409 the form's submit handler turns into the shortfall list (spec US3 scenario 2).
+    """The 409 the shared submit handler turns into the shortfall list (spec US3 scenario 2).
 
-    The list is rendered by the page's script from the contract's `details` rows, so
-    what can be asserted at the HTTP boundary is the shape the script is written
-    against: one row per short ingredient with `name`, `required` and `available`,
-    each of which the page's unit map can turn into "needs 10.000 kg, only 8.500 kg
-    on hand".
+    The list is filled by `/static/app.js` from the contract's `details` rows, so
+    what can be asserted at the HTTP boundary is the shape that script is written
+    against: the `ul.shortfall` hook inside the form, one `details` row per short
+    ingredient with `name`, `required` and `available`, and the ingredient's unit
+    printed on its on-hand row — the text the script quotes the shortfall line in
+    ("needs 10.000 kg, only 8.500 kg on hand").
     """
     recipe_id = _recipe_id(session)
     refused = session.post(
@@ -384,14 +389,18 @@ def test_the_409_returns_the_shortfall_rows_the_page_lists(session: TestClient):
     assert error["code"] == "INSUFFICIENT_STOCK"
 
     page = _log_page(session)
-    units = re.search(r"const UNITS = (\{.*?\});", page)
-    assert units is not None, "the page carries the ingredient -> unit map the list needs"
-    printed_units = json.loads(units.group(1))
+    assert 'class="shortfall"' in _form_body(page), (
+        "the form carries the ul.shortfall hook the shared script fills (contracts §4)"
+    )
+    printed_units = {
+        int(ingredient_id): re.search(r'<td[^>]*class="quantity"[^>]*>(.*?)</td>', body).group(1)
+        for ingredient_id, body in BALANCE_RE.findall(page)
+    }
     for row in error["details"]:
         assert {"ingredient_id", "name", "available", "required"} <= set(row), row
-        # `tojson` emits the map as a JSON object, so its keys are strings; the
-        # page's script indexes it with the numeric id and JS coerces.
-        assert printed_units[str(row["ingredient_id"])] in ("kg", "L", "pieces")
+        # `/static/app.js` quotes each shortfall row in the unit printed on the
+        # ingredient's on-hand row; the values themselves are never reformatted.
+        assert printed_units[row["ingredient_id"]].split()[-1] in ("kg", "L", "pieces"), row
     assert _runs(page) == [], "the refused run wrote nothing: the log is still empty"
 
 

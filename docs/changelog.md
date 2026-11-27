@@ -2,6 +2,51 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Production page rewritten on the shared shell (T013)
+
+- `src/app/ui/templates/production.html` now extends `base.html`: no inline
+  `<style>`/`<script>` (contracts/pages.md §2); the shell supplies the nav,
+  the message region, `/static/app.css` and the defer `/static/app.js`, which
+  owns submission, the shortfall list, in-flight disabling (FR-024) and the
+  expired-session refill (§7).
+- Deduction preview (FR-014, FR-012): server-rendered `tr.preview-line`
+  rows — one per line of every dish's current version, carrying the stored
+  `quantity_per_batch` and unit exactly as `GET /api/recipes` reports them —
+  printed before any submit; the page computes nothing in the browser.
+- A dish with no saved version is stated, not offered (US3 scenario 5): its
+  picker option is disabled and says to save a version first, so a run that
+  would deduct nothing silently cannot be chosen.
+- Empty state names the first action (FR-021): "No dishes yet — add the
+  first dish on the recipe page".
+- `app.css`: the run form's labels shrink below their intrinsic content so
+  the dish picker's longest option no longer forces horizontal scrolling at
+  360 px (FR-007, US3 scenario 1); chooser, plate field and submit sit
+  together on one row; the message region and `ul.shortfall` each take a
+  full row.
+- `src/app/ui/production.py`: wired through `layout.render_page` and
+  `layout.require_session` — a browser navigation without a session gets
+  `303 → /signin?next=/production` (FR-002, R2) while API-shaped requests
+  keep the `401` envelope; the ingredient→unit map the old inline script
+  needed is gone (`app.js` reads the unit a shortfall row is quoted in from
+  the on-hand strip's printed text, §4).
+- All §4 hooks kept: `form.production[action="/api/production"]
+  [data-method="POST"]`, `select[name=recipe_id][data-batch]`,
+  `input[name=plates][type=number][min=1]`, `ul.shortfall`,
+  `tr.balance-row[data-ingredient-id]`, `article.run[data-entry-id]` with
+  `tr.run-line` cells, the full-log link, Scenario B/H figures.
+- `tests/integration/test_production_ui.py`: the `const UNITS` assertion — a
+  pin on the removed inline script — replaced with the observable contract:
+  the `ul.shortfall` hook inside the form and each short ingredient's unit
+  printed on its on-hand row (the text `app.js` quotes the shortfall line in).
+- Verified: full integration suite 126 passed (3 pre-existing reds:
+  `/recipes` and `/reports` 303 wiring, owned by T016/T017), ruff clean;
+  browser pass at 360 px: no horizontal scrolling, 44 px controls, preview
+  rows server-rendered, a 30-plate run logs 3.06 EUR and drops Flour to
+  8.500 kg, a 201-plate run refused with all four shortfall lines and
+  "Nothing was recorded." leaving the log untouched; anonymous HTML request
+  redirects to `/signin?next=/production`, API request keeps the `401`
+  envelope; empty-state page points at the recipe page.
+
 ## Production-page tests: plate-field minimum, server-rendered deduction preview (T012)
 
 - `tests/integration/test_production_ui.py` gains the specs/003-responsive-ui

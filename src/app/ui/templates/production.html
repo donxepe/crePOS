@@ -1,223 +1,196 @@
 <!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Production — crePOS</title>
-    <style>
-      :root { font-family: system-ui, sans-serif; color: #1f2329; }
-      body { margin: 1.25rem 1.5rem; }
-      nav { font-size: 0.9rem; color: #5a6270; }
-      nav a { color: #3b5569; text-decoration: none; }
-      table { border-collapse: collapse; width: 100%; max-width: 900px; margin-top: 0.75rem; }
-      th, td { padding: 0.5rem 0.6rem; border-bottom: 1px solid #d8dde3; text-align: left; }
-      th { font-size: 0.8rem; letter-spacing: 0.04em; text-transform: uppercase; color: #5a6270; }
-      td.money, td.quantity { font-variant-numeric: tabular-nums; }
-      .badge { display: inline-block; padding: 0.25rem 0.6rem; border-radius: 6px; font-size: 0.8rem; font-weight: 600; }
-      .badge.low { background: #b3261e; color: #fff; }
-      .badge.ok { background: #e9eef2; color: #38424d; }
-      .empty { color: #5a6270; }
+{#
+  The production entry page (T037; rewritten for feature 003 by T013).
 
-      /* the run form: dish, plates, submit (T037) */
-      .entry { border: 1px solid #d8dde3; border-radius: 8px; padding: 0.9rem 1rem; margin-top: 1rem; max-width: 900px; }
-      .entry h2 { margin: 0 0 0.5rem; font-size: 1rem; }
-      form.production { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }
-      form.production label { font-size: 0.85rem; color: #5a6270; }
-      form.production input, form.production select { padding: 0.4rem 0.5rem; border: 1px solid #c3ccd4; border-radius: 6px; font: inherit; }
-      button { padding: 0.45rem 0.8rem; border: 0; border-radius: 6px; background: #3b5569; color: #fff; font: inherit; }
-      .production-status { margin: 0.4rem 0 0; font-size: 0.85rem; }
-      .production-status.error { color: #b3261e; }
-      .production-status.ok { color: #245c3a; }
-      ul.shortfall { list-style: none; margin: 0.5rem 0 0; padding: 0; }
-      ul.shortfall li { padding: 0.35rem 0.5rem; border: 1px solid #e2c3c0; background: #fdf0ef; border-radius: 6px; font-size: 0.85rem; margin-bottom: 0.35rem; }
+  Extends `base.html` — the shell owns `<head>`, nav, the message region and
+  the one stylesheet/one defer script (contracts/pages.md §2), so this page
+  carries no inline `<style>`/`<script>`: form submission, refusal display
+  (including the `ul.shortfall` rows), in-flight submit disabling (FR-024) and
+  the expired-session refill (§7) all live in `/static/app.js`.
 
-      /* the log: one card per logged run, its lines printed exactly as booked */
-      article.run { border: 1px solid #d8dde3; border-radius: 8px; padding: 0.8rem 1rem; margin-top: 0.9rem; max-width: 900px; }
-      article.run h3 { margin: 0 0 0.3rem; font-size: 0.95rem; }
-      article.run p.meta { margin: 0 0 0.4rem; font-size: 0.85rem; color: #5a6270; }
-      article.run p.meta strong { color: #1f2329; }
-      .older { font-size: 0.8rem; color: #5a6270; margin-top: 0.5rem; }
-    </style>
-  </head>
-  <body>
-    <nav>
-      <a href="/">crePOS</a> · <a href="/stock">Stock</a> · <a href="/recipes">Recipes</a> ·
-      <strong>Production</strong> · <a href="/reports">Reports</a>
-      {% if user %}<span> · {{ user.display_name }}</span>{% endif %}
-    </nav>
-    <main>
-      <h1>Log production</h1>
-      <p>
-        Pick the dish and the number of plates: the run is deducted from stock in the
-        exact rounded-up quantity the recipe implies, and the numbers below are the
-        quantities that actually left the shelf — the same rows the stock ledger
-        carries, never a figure rounded for display.
-      </p>
+  Every markup hook the integration tests parse is kept identical in meaning
+  (contracts/pages.md §4): `form.production[action="/api/production"]
+  [data-method="POST"]`, `select[name=recipe_id][data-batch]`,
+  `input[name=plates]` with `type="number" min="1"` (research R13),
+  `ul.shortfall`, `tr.balance-row[data-ingredient-id]`,
+  `article.run[data-entry-id]` with its `tr.run-line` cells, and the
+  `<a href="/api/production">full log</a>` link. `data-label` on the cells is
+  presentation-only metadata for the restacked phone layout (research R5);
+  tests never assert on it.
 
-      <section class="entry">
-        <h2>Record a run</h2>
-        <form class="production" action="/api/production" data-method="POST">
-          <label>Dish
-            <select name="recipe_id" required>
-              {% if dishes %}
-                {% for dish in dishes %}
-                  <option value="{{ dish.id }}" data-batch="{{ dish.plates_per_batch }}">
-                    {{ dish.name }}
-                    {% if dish.version %}
-                      — version {{ dish.version }}, {{ dish.plates_per_batch }} plate(s) per batch,
-                      {{ dish.cost_per_plate }} {{ currency }} per plate at today's prices
-                    {% else %}
-                      — no saved version yet
-                    {% endif %}
-                  </option>
-                {% endfor %}
+  What T013 changes:
+  - the deduction preview (FR-014): server-rendered `tr.preview-line` rows,
+    one per line of every dish's current version, carrying the stored recipe
+    quantities exactly as `GET /api/recipes` reports them — nothing is
+    computed in the browser (FR-012);
+  - a dish with no saved version is stated, not offered (US3 scenario 5): its
+    option is disabled and says so, so a run that would deduct nothing
+    silently cannot be chosen;
+  - the empty state points at adding a dish (FR-021);
+  - chooser, plate field and submit share one wrapping row and stack at
+    360 px with no horizontal scrolling (US3 scenario 1, FR-007).
+#}
+{% extends "base.html" %}
+
+{% block title %}Production{% endblock %}
+
+{% block content %}
+  <h1>Log production</h1>
+  <p>
+    Pick the dish and the number of plates: the run is deducted from stock in the
+    exact rounded-up quantity the recipe implies, and the numbers below are the
+    quantities that actually left the shelf — the same rows the stock ledger
+    carries, never a figure rounded for display.
+  </p>
+
+  {% if dishes %}
+    <section class="entry">
+      <h2>Record a run</h2>
+      {# One wrapping row: chooser, plates, submit — all usable at once at
+         360 px (US3 scenario 1, FR-007). app.js posts this form's payload as
+         JSON to POST /api/production, the endpoint an API client uses, so the
+         page has no second write path (INV-1); on success it reloads and
+         re-reads every figure from the database (FR-012). #}
+      <form class="production" action="/api/production" data-method="POST">
+        <label>Dish
+          <select name="recipe_id" required>
+            {% for dish in dishes %}
+              {% if dish.version %}
+                <option value="{{ dish.id }}" data-batch="{{ dish.plates_per_batch }}">
+                  {{ dish.name }} — version {{ dish.version }}, {{ dish.plates_per_batch }} plate(s) per batch, {{ dish.cost_per_plate }} {{ currency }} per plate at today's prices
+                </option>
               {% else %}
-                <option value="">No dishes yet</option>
+                {# US3 scenario 5: stated, not offered — a dish with no saved
+                   version has no lines to deduct, so it must not be runnable. #}
+                <option value="{{ dish.id }}" disabled>{{ dish.name }} — no saved version yet; save a version on the recipe page before logging a run</option>
               {% endif %}
-            </select>
-          </label>
-          <label>Plates made
-            <input name="plates" type="number" min="1" step="1" placeholder="30" required>
-          </label>
-          <button type="submit">Log the run</button>
-          <p class="production-status" role="status" hidden></p>
-          <ul class="shortfall" role="list" hidden></ul>
-        </form>
-      </section>
+            {% endfor %}
+          </select>
+        </label>
+        <label>Plates made
+          {# Research R13: plate counts stay `type="number" min="1"` — whole
+             plates, never zero. #}
+          <input name="plates" type="number" min="1" step="1" placeholder="30" required>
+        </label>
+        <button type="submit">Log the run</button>
+        {# The form's own message region (§6): the endpoint's refusal lands
+           here verbatim, every `details` line included, plus the statement
+           that nothing was recorded (FR-015); app.js disables the submit
+           control while the request is in flight (FR-024). #}
+        <p class="production-status" role="status" hidden></p>
+        {# §4 hook: app.js fills this with one readable line per short
+           ingredient from the 409's `details` rows — "needs X, only Y on
+           hand", the unit read from the on-hand strip below — so every short
+           ingredient is listed with its required and available quantity,
+           fully readable at phone width (US3 scenario 3). #}
+        <ul class="shortfall" role="list" hidden></ul>
+      </form>
+    </section>
 
-      <h2>On hand now</h2>
-      {% if balances %}
+    <h2>Deduction preview</h2>
+    <p>
+      Every batch of a dish takes the quantities below out of stock, straight
+      from its saved recipe lines — the same figures <code>GET /api/recipes</code>
+      reports. A run of <em>N</em> plates deducts <em>ceil(N ÷ plates per batch)</em>
+      batches, so the exact quantities of a typed run appear in the log below
+      once it is recorded; nothing on this screen is computed in the browser
+      (FR-012, FR-014).
+    </p>
+    {% for dish in dishes %}
+      {% if dish.version %}
+        <article class="preview" data-recipe-id="{{ dish.id }}">
+          <h3>{{ dish.name }} — version {{ dish.version }}, {{ dish.plates_per_batch }} plate(s) per batch</h3>
+          <table>
+            <thead>
+              <tr>
+                <th>Ingredient</th>
+                <th>Per batch</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for line in dish.lines %}
+                <tr class="preview-line" data-recipe-id="{{ dish.id }}" data-ingredient-id="{{ line.ingredient_id }}">
+                  <td class="name" data-label="Ingredient">{{ line.name }}</td>
+                  <td class="quantity" data-label="Per batch">{{ line.quantity_per_batch }} {{ line.unit_of_measure }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </article>
+      {% endif %}
+    {% endfor %}
+  {% else %}
+    {# FR-021: the empty state names the first action instead of offering an
+       empty picker. There is no page-only write route (INV-1), so the first
+       dish is added on the recipe page, which posts to the same API. #}
+    <p class="empty">No dishes yet — add the first dish on the <a href="/recipes">recipe page</a> before logging a run.</p>
+  {% endif %}
+
+  <h2>On hand now</h2>
+  {% if balances %}
+    <table>
+      <thead>
+        <tr>
+          <th>Ingredient</th>
+          <th>On hand</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in balances %}
+          <tr class="balance-row{% if row.is_low_stock %} is-low{% endif %}" data-ingredient-id="{{ row.id }}">
+            <td class="name" data-label="Ingredient">{{ row.name }}</td>
+            <td class="quantity" data-label="On hand">{{ row.quantity }} {{ row.unit_of_measure }}</td>
+            <td class="status" data-label="Status">
+              {% if row.is_low_stock %}<span class="badge low">Low stock</span>{% else %}<span class="badge ok">Enough</span>{% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p class="empty">No ingredients yet — record a receipt on the <a href="/stock">stock page</a> first.</p>
+  {% endif %}
+
+  <h2>Production log</h2>
+  {% if entries %}
+    {% for entry in entries %}
+      <article class="run" data-entry-id="{{ entry.id }}">
+        <h3>{{ entry.plates }} plate(s) of {{ entry.recipe_name }}</h3>
+        <p class="meta">
+          logged {{ entry.created_at }} by {{ entry.user.display_name }} ·
+          against version {{ entry.version }} of the recipe ·
+          total cost <strong>{{ entry.total_cost }} {{ currency }}</strong>
+        </p>
         <table>
           <thead>
             <tr>
               <th>Ingredient</th>
-              <th>On hand</th>
-              <th>Status</th>
+              <th>Taken from stock</th>
+              <th>Unit cost</th>
+              <th>Line cost</th>
             </tr>
           </thead>
           <tbody>
-            {% for row in balances %}
-              <tr class="balance-row{% if row.is_low_stock %} is-low{% endif %}" data-ingredient-id="{{ row.id }}">
-                <td class="name">{{ row.name }}</td>
-                <td class="quantity">{{ row.quantity }} {{ row.unit_of_measure }}</td>
-                <td class="status">
-                  {% if row.is_low_stock %}<span class="badge low">Low stock</span>{% else %}<span class="badge ok">Enough</span>{% endif %}
-                </td>
+            {% for line in entry.lines %}
+              <tr class="run-line" data-ingredient-id="{{ line.ingredient_id }}">
+                <td class="name" data-label="Ingredient">{{ line.name }}</td>
+                <td class="quantity" data-label="Taken from stock">{{ line.quantity_used }} {{ line.unit_of_measure }}</td>
+                <td class="money" data-label="Unit cost">{{ line.unit_cost }} {{ currency }}</td>
+                <td class="money" data-label="Line cost">{{ line.line_cost }} {{ currency }}</td>
               </tr>
             {% endfor %}
           </tbody>
         </table>
-      {% else %}
-        <p class="empty">No ingredients yet — record a receipt on the <a href="/stock">stock page</a> first.</p>
-      {% endif %}
-
-      <h2>Production log</h2>
-      {% if entries %}
-        {% for entry in entries %}
-          <article class="run" data-entry-id="{{ entry.id }}">
-            <h3>{{ entry.plates }} plate(s) of {{ entry.recipe_name }}</h3>
-            <p class="meta">
-              logged {{ entry.created_at }} by {{ entry.user.display_name }} ·
-              against version {{ entry.version }} of the recipe ·
-              total cost <strong>{{ entry.total_cost }} {{ currency }}</strong>
-            </p>
-            <table>
-              <thead>
-                <tr>
-                  <th>Ingredient</th>
-                  <th>Taken from stock</th>
-                  <th>Unit cost</th>
-                  <th>Line cost</th>
-                </tr>
-              </thead>
-              <tbody>
-                {% for line in entry.lines %}
-                  <tr class="run-line" data-ingredient-id="{{ line.ingredient_id }}">
-                    <td class="name">{{ line.name }}</td>
-                    <td class="quantity">{{ line.quantity_used }} {{ line.unit_of_measure }}</td>
-                    <td class="money">{{ line.unit_cost }} {{ currency }}</td>
-                    <td class="money">{{ line.line_cost }} {{ currency }}</td>
-                  </tr>
-                {% endfor %}
-              </tbody>
-            </table>
-          </article>
-        {% endfor %}
-        {% if total_entries > entries | length %}
-          <p class="older">
-            …and {{ total_entries - (entries | length) }} older run(s):
-            <a href="/api/production">full log</a>
-          </p>
-        {% endif %}
-      {% else %}
-        <p class="empty">Nothing logged yet — the first run you record appears here with the exact quantity each ingredient took out of stock.</p>
-      {% endif %}
-    </main>
-
-    <script>
-      // The form posts JSON straight to POST /api/production, the endpoint an API
-      // client uses, so the page has no second write path (INV-1): the run is
-      // checked and booked by services/production.py::log_production, and a run
-      // the stock cannot cover is refused before any row is written. On success the
-      // page reloads and re-reads the entry and the balances from the database, so
-      // every quantity and total printed is the stored one (INV-1, INV-5, INV-6).
-      // On a 409 the contract's shortfall rows are listed: every ingredient short,
-      // what the run needs and what is on the shelf (spec US3 scenario 2).
-      const UNITS = {{ units | tojson }};
-      const form = document.querySelector("form.production");
-      const status = form.querySelector(".production-status");
-      const shortfall = form.querySelector(".shortfall");
-
-      function show(message, kind) {
-        status.textContent = message;
-        status.className = `production-status ${kind}`;
-        status.hidden = false;
-      }
-
-      function clearShortfall() {
-        shortfall.replaceChildren();
-        shortfall.hidden = true;
-      }
-
-      form.addEventListener("submit", async (event) => {
-        event.preventDefault();
-        clearShortfall();
-
-        const payload = {
-          recipe_id: Number(form.elements.recipe_id.value),
-          plates: Number(form.elements.plates.value),
-        };
-
-        try {
-          const response = await fetch(form.action, {
-            method: form.dataset.method,
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify(payload),
-          });
-
-          if (!response.ok) {
-            const body = await response.json().catch(() => null);
-            const error = body && body.error
-              ? body.error
-              : { code: "UNKNOWN", message: `The kitchen refused the run (${response.status}).`, details: [] };
-            show(error.message, "error");
-
-            for (const row of error.details) {
-              if (!row || typeof row !== "object" || !("required" in row) || !("available" in row)) continue;
-              const unit = UNITS[row.ingredient_id] || "";
-              const item = document.createElement("li");
-              item.textContent = `${row.name}: needs ${row.required} ${unit}, only ${row.available} ${unit} on hand`;
-              shortfall.append(item);
-            }
-            shortfall.hidden = shortfall.children.length === 0;
-            return;
-          }
-
-          window.location.reload();
-        } catch (error) {
-          show(`Could not log the run: ${error.message}`, "error");
-        }
-      });
-    </script>
-  </body>
-</html>
+      </article>
+    {% endfor %}
+    {% if total_entries > entries | length %}
+      <p class="older">
+        …and {{ total_entries - (entries | length) }} older run(s):
+        <a href="/api/production">full log</a>
+      </p>
+    {% endif %}
+  {% else %}
+    <p class="empty">Nothing logged yet — the first run you record appears here with the exact quantity each ingredient took out of stock.</p>
+  {% endif %}
+{% endblock %}

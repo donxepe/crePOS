@@ -430,6 +430,30 @@ form.window {
   margin: 0.5rem 0;
 }
 
+/* The dish picker's longest option must not widen the form past the viewport
+   (FR-007, US3 scenario 1): flex items shrink below their intrinsic content
+   size, and the picker's own width follows the row, not the option text. The
+   picker gets the larger share so the chosen dish stays readable. */
+form.production label {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+form.production label:has(select) {
+  flex: 2 1 0;
+}
+
+form.production select,
+form.production input {
+  width: 100%;
+}
+
+/* The message region and the shortfall list get a row of their own. */
+form.production .production-status,
+form.production ul.shortfall {
+  flex-basis: 100%;
+}
+
 .lines {
   display: flex;
   flex-wrap: wrap;

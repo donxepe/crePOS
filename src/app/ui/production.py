@@ -20,6 +20,15 @@ from the database rather than echoing what the browser just posted.
 
 Only the picker ordering and the cap of the printed log are decided here; no
 displayed number is derived in this module.
+
+T013 (feature 003) wires the route through `layout.render_page` — the shell's
+`currency`, `user` and `page` are injected there — and swaps `current_user`
+for `layout.require_session`, so a browser navigation without a session gets
+the `303 → /signin?next=/production` redirect (FR-002, research R2) while
+API-shaped requests keep the `401` envelope. The ingredient→unit map the old
+inline script needed is gone: the shared `/static/app.js` reads the unit a
+shortfall row is quoted in from the on-hand strip's printed text
+(contracts/pages.md §4), so the page carries no page-specific data any more.
 """
 
 from typing import Annotated
@@ -28,29 +37,16 @@ from fastapi import APIRouter, Depends, Request
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.auth import current_user, get_session
-from app.models.ingredient import Ingredient
+from app.auth import get_session
 from app.models.production import ProductionEntry
 from app.services.production import list_production
 from app.services.recipes import recipe_catalog
 from app.services.stock import list_stock
+from app.ui.layout import render_page, require_session
 
 # The page prints the tail of the log; the rest is linked, never hidden, so an
 # older run stays reachable through the API's windowed query (FR-008).
 RECENT_ENTRIES = 20
-
-
-def ingredient_units(session: Session) -> dict[int, str]:
-    """`ingredient_id -> unit of measure`, for the shortfall list the 409 renders.
-
-    The contract's shortfall rows carry `available` and `required` as bare 3 dp
-    strings; the unit comes from here so the screen can say "needs 10.000 kg",
-    which is the quantity the run would have booked (INV-6).
-    """
-    return {
-        ingredient.id: ingredient.unit_of_measure
-        for ingredient in session.execute(select(Ingredient).order_by(Ingredient.name)).scalars()
-    }
 
 
 def create_production_ui_router() -> APIRouter:
@@ -61,26 +57,23 @@ def create_production_ui_router() -> APIRouter:
     def production_page(
         request: Request,
         session: Annotated[Session, Depends(get_session)],
-        user: Annotated[object, Depends(current_user)],
+        user: Annotated[object, Depends(require_session)],
     ):
         """Log a run, and show exactly what previous runs took out of stock (FR-008)."""
         entries = list_production(session)[:RECENT_ENTRIES]
         total_entries = session.scalar(select(func.count()).select_from(ProductionEntry)) or 0
         balances = list_stock(session)
-        return request.app.state.templates.TemplateResponse(
+        # Every figure on the page is a service row; the shell's `currency`,
+        # `user` and `page` come from `layout.render_page`.
+        return render_page(
             request,
             "production.html",
             {
-                "currency": request.app.state.config.currency,
-                "user": user,
                 "dishes": recipe_catalog(session),
                 "entries": entries,
                 "total_entries": total_entries,
                 "recent_limit": RECENT_ENTRIES,
                 "balances": balances,
-                # ingredient id -> unit, so the shortfall rows a 409 returns
-                # ("needs 10.000, has 8.500") can be printed with their unit.
-                "units": ingredient_units(session),
             },
         )
 

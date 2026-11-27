@@ -17,7 +17,24 @@ thing the page does on submit is call the recipe endpoints themselves:
 * an ingredient nobody has ever bought is refused before anything is written, and
   the picker says so in its label, naming the ingredient (FR-014).
 
+T014 (feature 003) adds one check on the same boundary, pinning the data-model
+validation table row verbatim:
+
+* "Unknown recipe id | `NOT_FOUND` 404 | For an HTML request the page still must not
+  show a raw envelope: states the dish is unknown and links back to the catalogue"
+  (specs/003-responsive-ui/data-model.md; contracts/pages.md §1: "unknown id → page
+  states the dish is unknown"). A browser navigation sends `Accept: text/html` and
+  gets that page; the envelope path is unchanged for everything else — research R2
+  pins the no-`Accept` request (`TestClient` sends none) to the `404` `NOT_FOUND`
+  envelope, one of the five assertions that must stay green.
+
 Isolation (Principle III): every test gets its own database in `tmp_path`.
+
+RED until T016 exists: `src/app/ui/recipes.py::recipe_editor` must answer
+`GET /recipes/{recipe_id}` with `Accept: text/html` and an id that has no stored dish
+with a `200` `text/html` page that states the dish is unknown and carries a link to
+`/recipes`; the same request without `Accept` keeps raising `DomainError(NOT_FOUND)`,
+rendered as the `404` envelope exactly as today.
 """
 
 import re
@@ -190,9 +207,20 @@ def test_every_catalog_row_matches_the_api_current_version_field_by_field(sessio
 
 
 def test_an_unknown_dish_is_the_404_envelope_not_a_blank_page(session: TestClient):
+    # No `Accept` header (research R2): an API-shaped request keeps the envelope.
     response = session.get("/recipes/4242")
     assert response.status_code == 404, response.text
     assert response.json()["error"]["code"] == "NOT_FOUND", response.text
+
+
+def test_an_unknown_dish_with_html_accept_is_a_page_not_an_envelope(session: TestClient):
+    # data-model validation table: "For an HTML request the page still must not show
+    # a raw envelope: states the dish is unknown and links back to the catalogue".
+    response = session.get("/recipes/4242", headers={"Accept": "text/html"})
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"].startswith("text/html"), response.headers["content-type"]
+    assert "unknown" in response.text.lower(), "the page states the dish is unknown"
+    assert 'href="/recipes"' in response.text, "the page links back to the catalogue"
 
 
 # --- the editor: name, batch size, price, lines (SC-004) ---

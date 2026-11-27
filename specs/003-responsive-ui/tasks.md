@@ -118,7 +118,7 @@ stylesheet, one script, one mount, no new dependency.
 
 ### Tests for User Story 4 (red-first) ⚠️
 
-- [ ] T014 [P] [US4] Update `tests/integration/test_recipes_ui.py`: keep every existing hook (`tr.dish[data-recipe-id]`, `td.count`/`td.money`, `article.version.is-current[data-version]`, `form.recipe[data-method]`, `div.line` with `select[name=ingredient]`/`input[name=quantity]`); add: `GET /recipes/{unknown-id}` with `Accept: text/html` renders a page stating the dish is unknown and links back to the catalogue (data-model validation table) instead of a raw envelope, while the same request without `Accept` keeps the `404` JSON envelope.
+- [x] T014 [P] [US4] Update `tests/integration/test_recipes_ui.py`: keep every existing hook (`tr.dish[data-recipe-id]`, `td.count`/`td.money`, `article.version.is-current[data-version]`, `form.recipe[data-method]`, `div.line` with `select[name=ingredient]`/`input[name=quantity]`); add: `GET /recipes/{unknown-id}` with `Accept: text/html` renders a page stating the dish is unknown and links back to the catalogue (data-model validation table) instead of a raw envelope, while the same request without `Accept` keeps the `404` JSON envelope.
 - [ ] T015 [P] [US4] Update `tests/integration/test_reports_ui.py`: keep every existing hook (`tr.dish-row[data-recipe-id]`, `td.money`/`td.negative` — the negative-margin cell's text comparison must stay exact, no appended label inside the cell, research R10 — `form.window[method=get][action=/reports]`, `input[name=from|to][type=date]`, preset links, `tr.production-row`/`tr.waste-row`/`div.figure[data-type]`/`tr.stock-value-row`, `span.badge.unpriced`); add the date window stays rendered with its bounds stated.
 
 ### Implementation for User Story 4

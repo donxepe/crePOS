@@ -2,6 +2,21 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Unknown-dish HTML page tests (T014)
+
+- `tests/integration/test_recipes_ui.py` pins the data-model validation table row
+  "Unknown recipe id | `NOT_FOUND` 404 | For an HTML request the page still must not
+  show a raw envelope: states the dish is unknown and links back to the catalogue"
+  (specs/003-responsive-ui/data-model.md, contracts/pages.md §1): `GET /recipes/{id}`
+  with `Accept: text/html` and an unknown id must render a `200` HTML page stating the
+  dish is unknown and linking to `/recipes`.
+- The existing no-`Accept` assertion is kept verbatim — research R2 pins it as one of
+  the five envelope assertions that must stay green: the same request keeps the `404`
+  `NOT_FOUND` JSON envelope.
+- RED by design: the new test fails today (the route raises `DomainError(NOT_FOUND)`);
+  assertions were proven against a throwaway HTML branch that was then removed. Green
+  when T016 adds the HTML branch to `src/app/ui/recipes.py::recipe_editor`.
+
 ## Production page rewritten on the shared shell (T013)
 
 - `src/app/ui/templates/production.html` now extends `base.html`: no inline

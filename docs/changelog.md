@@ -2,6 +2,29 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Sign-in page tests: the two fields, the Accept-negotiated redirect, the `next` guard (T007)
+
+- `tests/integration/test_signin_ui.py` (18 tests) pins contracts/pages.md §3 before
+  the page exists — RED by design (Principle II): `GET /signin` answers 404 until
+  T008/T009, and the four page routes answer `401` to a browser until they adopt
+  `layout.require_session` (research R2 wiring, carried by T011/T013/T016/T017).
+- Pinned rules: `GET /signin` shows exactly two fields — `login_name` (text) and
+  `password` (`type="password"`, `autocomplete="current-password"`) — plus one
+  submit control, posting to the existing `POST /auth/login` (research R1, no
+  second login path); an anonymous request with `Accept: text/html` answers `303`
+  to `/signin?next=<path>` with `/reports`' query string preserved, while the same
+  request without `Accept` keeps the `401` `UNAUTHORIZED` envelope verbatim
+  (`http-api.md §Auth`, research R2); `?next=https://evil.example`,
+  `?next=//evil.example` and `?next=/signin` fall back to `/` and the page still
+  renders 200 (research R3 open-redirect guard); a valid `next` is kept; login →
+  cookie → `/stock` renders the display name; a bad password answers exactly
+  "Login name or password is not recognised."; after `POST /auth/logout` a browser
+  page request `303`s back to `/signin`.
+- Proven, not asserted blindly: against a throwaway stub implementing exactly the
+  pinned interface (router mounted, `add_page_auth` registered, routers wired), all
+  18 tests here and the whole integration suite (125 tests) passed; the stub was
+  deleted and the file confirmed red.
+
 ## Environment config moves into a per-environment mise file
 
 - The three `serve`-required settings — the base URL, the currency and the

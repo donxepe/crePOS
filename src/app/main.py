@@ -23,7 +23,8 @@ Config comes from the environment, so the same factory serves the CLI
 pages mount as routers too:
 `ui/stock.py` (T023) adds `GET /stock`, `ui/recipes.py` (T030) adds
 `GET /recipes` and `GET /recipes/{recipe_id}`, and `ui/production.py` (T037) adds
-`GET /production`; `ui/reports.py` (T046) adds `GET /reports`.
+`GET /production`; `ui/reports.py` (T046) adds `GET /reports`. Static assets
+(`ui/static/`) are mounted at `/static` (T003, research R9).
 """
 
 import logging
@@ -39,6 +40,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.staticfiles import StaticFiles
 
 from app.api.ingredients import create_ingredients_router
 from app.api.prices import create_prices_router
@@ -58,6 +60,7 @@ logger = logging.getLogger("crepos")
 
 DEFAULT_DB_PATH = "kitchen.db"
 TEMPLATES_DIR = Path(__file__).parent / "ui" / "templates"
+STATIC_DIR = Path(__file__).parent / "ui" / "static"
 CURRENCY_LENGTH = 3
 VALIDATION_CODE = "VALIDATION_ERROR"
 UNAUTHORIZED_CODE = "UNAUTHORIZED"
@@ -212,6 +215,9 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
     app.include_router(create_recipes_ui_router())
     app.include_router(create_production_ui_router())
     app.include_router(create_reports_ui_router())
+    # The shared stylesheet and script (research R9: Starlette is vendored by
+    # FastAPI, so this mount adds no dependency).
+    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
     @app.get("/")
     def dashboard(request: Request):

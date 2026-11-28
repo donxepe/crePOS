@@ -26,7 +26,6 @@ A refused save raises `DomainError` and leaves no `RecipeVersion` or
 """
 
 import pytest
-from app.services.recipes import save_version
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -35,6 +34,7 @@ from app.errors import MISSING_PRICE, VALIDATION_ERROR, DomainError
 from app.models import create_schema
 from app.models.ingredient import Ingredient, IngredientPrice, IngredientStock
 from app.models.recipe import Recipe, RecipeLine, RecipeVersion
+from app.services.recipes import save_version
 
 
 @pytest.fixture()

@@ -30,7 +30,6 @@ from datetime import datetime
 from itertools import count
 
 import pytest
-from app.services.costing import price_at, version_cost
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -40,6 +39,7 @@ from app.models import create_schema
 from app.models.ingredient import Ingredient, IngredientPrice, IngredientStock
 from app.models.movement import StockMovement
 from app.models.recipe import Recipe, RecipeLine, RecipeVersion
+from app.services.costing import price_at, version_cost
 
 # Naive UTC instants, matching the stored `effective_from` (app/times.py).
 JAN_1 = datetime(2026, 1, 1, 0, 0, 0)

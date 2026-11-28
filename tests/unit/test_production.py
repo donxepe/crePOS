@@ -30,8 +30,6 @@ are the contract's objects — `{ingredient_id, name, available, required}`
 """
 
 import pytest
-from app.models.production import ProductionEntry, ProductionLine
-from app.services.production import log_production
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -40,8 +38,10 @@ from app.errors import INSUFFICIENT_STOCK, VALIDATION_ERROR, DomainError
 from app.models import create_schema
 from app.models.ingredient import Ingredient, IngredientPrice, IngredientStock
 from app.models.movement import MovementType, StockMovement
+from app.models.production import ProductionEntry, ProductionLine
 from app.models.recipe import Recipe, RecipeVersion
 from app.models.user import User, hash_password
+from app.services.production import log_production
 from app.services.recipes import requirements, save_version
 from app.units import UNIT_SCALE, ceil_quantity, format_quantity, round_half_up
 

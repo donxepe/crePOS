@@ -221,3 +221,9 @@ Task: "T019 dashboard.html (US5)"  # T020 main.py edit after T008 mounted signin
 - Never recompute a figure in the browser (FR-012); every number is service output.
 - `mise run test` appends to the whole suite; narrow runs use `mise exec -- python -m pytest -q <file>` (quickstart §2).
 - Commit after each task or logical group; stop at any checkpoint to validate independently.
+
+---
+
+## Phase 9: Convergence
+
+- [X] T026 Delete the unused `recent_limit` context keys passed by `create_stock_router()` (`src/app/ui/stock.py`) and `create_production_ui_router()` (`src/app/ui/production.py`): no template reads them — `stock.html` and `production.html` derive the "older movement(s)/run(s)" counts from `totals`/`total_entries` directly — so they are dead code a change made obsolete. Remove the keys only; the route figures and markup are untouched. `mise run lint` and `mise exec -- python -m pytest -q tests/integration/test_stock_overview.py tests/integration/test_production_ui.py` stay green. (Constitution I — no dead code)

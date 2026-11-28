@@ -177,7 +177,6 @@ def create_stock_router() -> APIRouter:
                 "low_count": sum(1 for row in rows if row["is_low_stock"]),
                 "movements": movements,
                 "totals": totals,
-                "recent_limit": RECENT_MOVEMENTS,
             },
         )
 

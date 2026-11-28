@@ -72,7 +72,6 @@ def create_production_ui_router() -> APIRouter:
                 "dishes": recipe_catalog(session),
                 "entries": entries,
                 "total_entries": total_entries,
-                "recent_limit": RECENT_ENTRIES,
                 "balances": balances,
             },
         )

@@ -155,7 +155,7 @@ stylesheet, one script, one mount, no new dependency.
 - [x] T022 [P] Add the `docs/changelog.md` entry: the shared layout, `/signin`, the Accept-negotiated redirect, the low-stock-only open history, the backup placeholder (Principle V Definition of Done).
 - [x] T023 Run the full gates: `mise run lint` and `mise run test` — `test_auth.py`, `test_performance.py` (500 ms p95 `/stock`) and the unchanged-flow suites green; confirm the four UI files' hook assertions and figure-vs-JSON comparisons pass, which is the FR-022/SC-010 no-regression proof.
 - [x] T024 Manual browser pass per quickstart §3: walk steps 1–11 at 360 px, then 768/1280 px in light and dark themes; record SC-001/SC-006/SC-007 observations (no horizontal scrolling, ≥ 44 px controls, ≥ 4.5:1 contrast); session-expiry check (FR-004) and landing-page check (FR-020) from §3.
-- [ ] T025 Quickstart §4 reconciliation re-run: balances equal history sums, dish costs match the hand calculation, period summary matches `GET /api/summaries/period` — identical values before/after the rewrite.
+- [X] T025 Quickstart §4 reconciliation re-run: balances equal history sums, dish costs match the hand calculation, period summary matches `GET /api/summaries/period` — identical values before/after the rewrite.
 
 ---
 

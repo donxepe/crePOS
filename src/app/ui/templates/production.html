@@ -91,8 +91,9 @@
     <p>
       Every batch of a dish takes the quantities below out of stock, straight
       from its saved recipe lines — the same figures <code>GET /api/recipes</code>
-      reports. A run of <em>N</em> plates deducts <em>ceil(N ÷ plates per batch)</em>
-      batches, so the exact quantities of a typed run appear in the log below
+      reports. A run of <em>N</em> plates deducts each line's exact share,
+      <em>ceil(line quantity × N ÷ plates per batch)</em> — never a whole batch
+      rounded up — so the quantities of a typed run appear in the log below
       once it is recorded; nothing on this screen is computed in the browser
       (FR-012, FR-014).
     </p>

@@ -213,10 +213,13 @@
         <button type="submit">Create dish at version 1</button>
         <p class="recipe-status" role="status" hidden></p>
       </form>
-      {# app.js clones this row for "Add ingredient line" and for the §7
-         expired-session refill, so an added line is identical to one the
-         server printed — same options, same unit naming. #}
-      <template id="line-row">{{ line_row(none) }}</template>
     </section>
   {% endif %}
+  {# app.js clones this row for "Add ingredient line" and for the §7
+     expired-session refill, so an added line is identical to one the
+     server printed — same options, same unit naming. Rendered on both
+     branches: the editor page needs it too (found in the T024 browser
+     pass — the template lived only in the catalogue branch, so the
+     editor's add-line button did nothing). #}
+  <template id="line-row">{{ line_row(none) }}</template>
 {% endblock %}

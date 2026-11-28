@@ -138,6 +138,10 @@ header {
 
 header .product {
   font-weight: 700;
+  /* SC-006: the brand link is a control too — ≥ 44 px tap height */
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
 }
 
 nav {
@@ -151,6 +155,11 @@ nav {
 nav a {
   color: var(--link);
   text-decoration: none;
+  /* SC-006: every interactive control ≥ 44 px on a side at phone width */
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  padding: 0 0.35rem;
 }
 
 nav a[aria-current="page"] {

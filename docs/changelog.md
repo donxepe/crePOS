@@ -2,6 +2,39 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Browser pass fixes: tap targets, deduction wording, dead add-line button (T024)
+
+The quickstart §3 integration pass (360 px steps 1–11, then 768/1280 px in
+light and dark) found three defects and fixes them:
+
+- **Header links now meet the 44 px tap minimum.** The `crePOS` brand link
+  and the four nav links were text-height targets at phone width, so SC-006
+  failed on the shell itself. `app.css` gives `header .product` and `nav a`
+  `display: inline-flex` with `min-height: 2.75rem`; the audit of every page
+  at 360 px (light and dark) now finds zero controls under 44 px.
+- **The production page no longer promises batch rounding.** Its copy said a
+  run of *N* plates deducts `ceil(N ÷ plates per batch)` whole batches, but
+  `services/production.py` deducts each line's exact share,
+  `ceil(line quantity × N ÷ plates per batch)` (INV-6) — the UI and the API
+  disagreed about what a typed run costs. The paragraph now states the rule
+  the server actually applies.
+- **"Add ingredient line" works on the recipe editor again.** The
+  `<template id="line-row">` that `app.js` clones for new lines and for the
+  expired-session refill was rendered only inside the catalogue branch of
+  `recipes.html`, so on `/recipes/{id}` the button silently did nothing.
+  The template now renders on both branches; the editor's cloned row carries
+  the same ingredient options and unit naming as a server-printed one.
+
+Verified on the served app with demo data: sign-in redirect and landing
+(SC-002/SC-003), receipt and production flows with exact server-rendered
+figures (SC-004/SC-005), shortfall refusal listing every short ingredient
+(SC-009), negative margin reading `-0.06 EUR` with its leading minus
+(FR-019), version 2 created with recomputed cost while version 1 stays
+listed (FR-017), session-expiry keep-and-refill (FR-004), and the landing
+page's four destinations, name, currency, low-stock link and single backup
+paragraph (FR-020). No page scrolls sideways at 360/768/1280 px (SC-001);
+minimum measured contrast is 6.15:1 light and 7.91:1 dark (SC-007).
+
 ## Responsive UI wave closes: shared shell, `/signin`, Accept-negotiated redirects (T022)
 
 Closing entry for specs/003-responsive-ui; per-task detail lives in the entries

@@ -1,0 +1,197 @@
+<!doctype html>
+{#
+  The production entry page (T037; rewritten for feature 003 by T013).
+
+  Extends `base.html` — the shell owns `<head>`, nav, the message region and
+  the one stylesheet/one defer script (contracts/pages.md §2), so this page
+  carries no inline `<style>`/`<script>`: form submission, refusal display
+  (including the `ul.shortfall` rows), in-flight submit disabling (FR-024) and
+  the expired-session refill (§7) all live in `/static/app.js`.
+
+  Every markup hook the integration tests parse is kept identical in meaning
+  (contracts/pages.md §4): `form.production[action="/api/production"]
+  [data-method="POST"]`, `select[name=recipe_id][data-batch]`,
+  `input[name=plates]` with `type="number" min="1"` (research R13),
+  `ul.shortfall`, `tr.balance-row[data-ingredient-id]`,
+  `article.run[data-entry-id]` with its `tr.run-line` cells, and the
+  `<a href="/api/production">full log</a>` link. `data-label` on the cells is
+  presentation-only metadata for the restacked phone layout (research R5);
+  tests never assert on it.
+
+  What T013 changes:
+  - the deduction preview (FR-014): server-rendered `tr.preview-line` rows,
+    one per line of every dish's current version, carrying the stored recipe
+    quantities exactly as `GET /api/recipes` reports them — nothing is
+    computed in the browser (FR-012);
+  - a dish with no saved version is stated, not offered (US3 scenario 5): its
+    option is disabled and says so, so a run that would deduct nothing
+    silently cannot be chosen;
+  - the empty state points at adding a dish (FR-021);
+  - chooser, plate field and submit share one wrapping row and stack at
+    360 px with no horizontal scrolling (US3 scenario 1, FR-007).
+#}
+{% extends "base.html" %}
+
+{% block title %}Production{% endblock %}
+
+{% block content %}
+  <h1>Log production</h1>
+  <p>
+    Pick the dish and the number of plates: the run is deducted from stock in the
+    exact rounded-up quantity the recipe implies, and the numbers below are the
+    quantities that actually left the shelf — the same rows the stock ledger
+    carries, never a figure rounded for display.
+  </p>
+
+  {% if dishes %}
+    <section class="entry">
+      <h2>Record a run</h2>
+      {# One wrapping row: chooser, plates, submit — all usable at once at
+         360 px (US3 scenario 1, FR-007). app.js posts this form's payload as
+         JSON to POST /api/production, the endpoint an API client uses, so the
+         page has no second write path (INV-1); on success it reloads and
+         re-reads every figure from the database (FR-012). #}
+      <form class="production" action="/api/production" data-method="POST">
+        <label>Dish
+          <select name="recipe_id" required>
+            {% for dish in dishes %}
+              {% if dish.version %}
+                <option value="{{ dish.id }}" data-batch="{{ dish.plates_per_batch }}">
+                  {{ dish.name }} — version {{ dish.version }}, {{ dish.plates_per_batch }} plate(s) per batch, {{ dish.cost_per_plate }} {{ currency }} per plate at today's prices
+                </option>
+              {% else %}
+                {# US3 scenario 5: stated, not offered — a dish with no saved
+                   version has no lines to deduct, so it must not be runnable. #}
+                <option value="{{ dish.id }}" disabled>{{ dish.name }} — no saved version yet; save a version on the recipe page before logging a run</option>
+              {% endif %}
+            {% endfor %}
+          </select>
+        </label>
+        <label>Plates made
+          {# Research R13: plate counts stay `type="number" min="1"` — whole
+             plates, never zero. #}
+          <input name="plates" type="number" min="1" step="1" placeholder="30" required>
+        </label>
+        <button type="submit">Log the run</button>
+        {# The form's own message region (§6): the endpoint's refusal lands
+           here verbatim, every `details` line included, plus the statement
+           that nothing was recorded (FR-015); app.js disables the submit
+           control while the request is in flight (FR-024). #}
+        <p class="production-status" role="status" hidden></p>
+        {# §4 hook: app.js fills this with one readable line per short
+           ingredient from the 409's `details` rows — "needs X, only Y on
+           hand", the unit read from the on-hand strip below — so every short
+           ingredient is listed with its required and available quantity,
+           fully readable at phone width (US3 scenario 3). #}
+        <ul class="shortfall" role="list" hidden></ul>
+      </form>
+    </section>
+
+    <h2>Deduction preview</h2>
+    <p>
+      Every batch of a dish takes the quantities below out of stock, straight
+      from its saved recipe lines — the same figures <code>GET /api/recipes</code>
+      reports. A run of <em>N</em> plates deducts each line's exact share,
+      <em>ceil(line quantity × N ÷ plates per batch)</em> — never a whole batch
+      rounded up — so the quantities of a typed run appear in the log below
+      once it is recorded; nothing on this screen is computed in the browser
+      (FR-012, FR-014).
+    </p>
+    {% for dish in dishes %}
+      {% if dish.version %}
+        <article class="preview" data-recipe-id="{{ dish.id }}">
+          <h3>{{ dish.name }} — version {{ dish.version }}, {{ dish.plates_per_batch }} plate(s) per batch</h3>
+          <table>
+            <thead>
+              <tr>
+                <th>Ingredient</th>
+                <th>Per batch</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for line in dish.lines %}
+                <tr class="preview-line" data-recipe-id="{{ dish.id }}" data-ingredient-id="{{ line.ingredient_id }}">
+                  <td class="name" data-label="Ingredient">{{ line.name }}</td>
+                  <td class="quantity" data-label="Per batch">{{ line.quantity_per_batch }} {{ line.unit_of_measure }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </article>
+      {% endif %}
+    {% endfor %}
+  {% else %}
+    {# FR-021: the empty state names the first action instead of offering an
+       empty picker. There is no page-only write route (INV-1), so the first
+       dish is added on the recipe page, which posts to the same API. #}
+    <p class="empty">No dishes yet — add the first dish on the <a href="/recipes">recipe page</a> before logging a run.</p>
+  {% endif %}
+
+  <h2>On hand now</h2>
+  {% if balances %}
+    <table>
+      <thead>
+        <tr>
+          <th>Ingredient</th>
+          <th>On hand</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in balances %}
+          <tr class="balance-row{% if row.is_low_stock %} is-low{% endif %}" data-ingredient-id="{{ row.id }}">
+            <td class="name" data-label="Ingredient">{{ row.name }}</td>
+            <td class="quantity" data-label="On hand">{{ row.quantity }} {{ row.unit_of_measure }}</td>
+            <td class="status" data-label="Status">
+              {% if row.is_low_stock %}<span class="badge low">Low stock</span>{% else %}<span class="badge ok">Enough</span>{% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p class="empty">No ingredients yet — record a receipt on the <a href="/stock">stock page</a> first.</p>
+  {% endif %}
+
+  <h2>Production log</h2>
+  {% if entries %}
+    {% for entry in entries %}
+      <article class="run" data-entry-id="{{ entry.id }}">
+        <h3>{{ entry.plates }} plate(s) of {{ entry.recipe_name }}</h3>
+        <p class="meta">
+          logged {{ entry.created_at }} by {{ entry.user.display_name }} ·
+          against version {{ entry.version }} of the recipe ·
+          total cost <strong>{{ entry.total_cost }} {{ currency }}</strong>
+        </p>
+        <table>
+          <thead>
+            <tr>
+              <th>Ingredient</th>
+              <th>Taken from stock</th>
+              <th>Unit cost</th>
+              <th>Line cost</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for line in entry.lines %}
+              <tr class="run-line" data-ingredient-id="{{ line.ingredient_id }}">
+                <td class="name" data-label="Ingredient">{{ line.name }}</td>
+                <td class="quantity" data-label="Taken from stock">{{ line.quantity_used }} {{ line.unit_of_measure }}</td>
+                <td class="money" data-label="Unit cost">{{ line.unit_cost }} {{ currency }}</td>
+                <td class="money" data-label="Line cost">{{ line.line_cost }} {{ currency }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </article>
+    {% endfor %}
+    {% if total_entries > entries | length %}
+      <p class="older">
+        …and {{ total_entries - (entries | length) }} older run(s):
+        <a href="/api/production">full log</a>
+      </p>
+    {% endif %}
+  {% else %}
+    <p class="empty">Nothing logged yet — the first run you record appears here with the exact quantity each ingredient took out of stock.</p>
+  {% endif %}
+{% endblock %}

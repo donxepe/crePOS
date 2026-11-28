@@ -23,3 +23,17 @@ cookies.txt
 
 # Agent/tooling state
 .omp/
+.ralph/
+/tmp/
+
+# Universal
+.DS_Store
+Thumbs.db
+*.tmp
+*.swp
+.vscode/
+.idea/
+
+# Local mise environment files (per-environment config; may hold secrets)
+mise.local.toml
+mise.*.local.toml

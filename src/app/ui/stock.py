@@ -1,0 +1,183 @@
+"""The stock page (T023 + T024; SC-001, FR-004, FR-005, SC-006).
+
+`GET /stock` renders balance, unit, minimum and the low-stock badge for every
+ingredient from the same rows `GET /api/ingredients?low_stock=all` returns
+(`services/stock.py::list_stock`): the page and the API cannot print different
+figures for one balance (SC-002), and the comparison with the minimum is made by
+the server — the manager reads a badge instead of doing the arithmetic (SC-001).
+
+T024 adds the entry forms and the ledger under each item. The forms post to the
+movement endpoints themselves (`/api/ingredients/{id}/receipts|waste|corrections`),
+so the page has no second write path: what the cook submits goes through
+`services/stock.py::apply_movement` exactly as an API client's request does (INV-1).
+The history printed beside each form comes from `movement_row`, the same renderer
+the POST response and `GET /api/ingredients/{id}/movements` use, so a recorded
+quantity, user and timestamp read identically on the page and in the JSON — nothing
+is re-derived, rounded or dropped (FR-003: history is never silently rewritten).
+
+Rows arrive ordered by name from the query and are re-ordered here so items below
+their minimum come first: the reorder list is at the top of the screen rather than
+scattered through it (SC-006). Only ordering happens in this module; no displayed
+number is computed here.
+
+T011 (feature 003) wires the route through `layout.render_page` — the shell's
+`currency`, `user` and `page` are injected there — and swaps `current_user` for
+`layout.require_session`, so a browser navigation without a session gets the
+`303 → /signin?next=/stock` the page contract promises (contracts/pages.md §1,
+research R2) while every API client still gets the `401` envelope untouched.
+The template now extends `base.html`: history opens only for below-minimum
+items (research R6), the page carries a client-side name filter (R11), and the
+empty state names the first action (FR-021). The context and the figures are
+unchanged.
+"""
+
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Request
+from sqlalchemy import func, select, union_all
+from sqlalchemy.orm import Session
+
+from app.auth import get_session
+from app.models import StockMovement
+from app.models.ingredient import Ingredient
+from app.models.user import User
+from app.services.stock import list_stock, movement_fields
+from app.ui.layout import render_page, require_session
+
+# The page prints the tail of each item's ledger; the remainder is linked, never
+# hidden, so a long history stays reachable through the history endpoint (FR-005).
+RECENT_MOVEMENTS = 20
+# SQLite allows 500 terms in a compound SELECT; one batch of this size covers
+# plan.md's ceiling of <200 ingredients in a single round trip, and the next
+# batch is only built if a database exceeds it.
+LEDGER_BATCH = 250
+
+# The columns the ledger prints, in result-tuple order (see `ledger`).
+LEDGER_COLUMNS = (
+    StockMovement.ingredient_id,
+    StockMovement.id,
+    StockMovement.type,
+    StockMovement.quantity_signed,
+    Ingredient.unit_of_measure,
+    StockMovement.unit_cost_cents,
+    User.id,
+    User.login_name,
+    User.display_name,
+    StockMovement.created_at,
+    StockMovement.source_ref,
+    StockMovement.price_unknown,
+)
+
+
+def _recent_movements(session: Session, ingredient_ids: list[int]) -> list[tuple]:
+    """The last `RECENT_MOVEMENTS` movements of every listed ingredient, minimal rows.
+
+    Each batch is one compound SELECT of per-ingredient ``ORDER BY id DESC LIMIT
+    n`` blocks, which the ``(ingredient_id, id)`` index answers as a seek per item
+    (T047): a year of history is never scanned just to print twenty rows per item
+    (research R8). Plain columns, not `StockMovement` entities — constructing one
+    ORM object per movement was the stock page's dominant cost once ten sessions
+    arrived at once (T053).
+    """
+    statement = None
+    for start in range(0, len(ingredient_ids), LEDGER_BATCH):
+        block = union_all(
+            *(
+                select(*LEDGER_COLUMNS)
+                .join(Ingredient, Ingredient.id == StockMovement.ingredient_id)
+                .join(User, User.id == StockMovement.user_id)
+                .where(StockMovement.ingredient_id == ingredient_id)
+                .order_by(StockMovement.id.desc())
+                .limit(RECENT_MOVEMENTS)
+                .subquery()
+                .select()
+                for ingredient_id in ingredient_ids[start : start + LEDGER_BATCH]
+            )
+        )
+        statement = block if statement is None else union_all(statement, block)
+    if statement is None:
+        return []
+    return session.execute(statement).all()
+
+
+def ledger(session: Session) -> tuple[dict[int, list[dict[str, object]]], dict[int, int]]:
+    """Newest movements per ingredient, plus how many movements each item has in total.
+
+    The rows are grouped here because a compound SELECT does not promise an order
+    across its blocks; within an ingredient the id, newest first, is the history
+    order (data-model.md). Each row goes through `movement_fields`, the same
+    formatter `movement_row` uses, so the numbers printed here are byte-identical
+    to what the API returns for the same movement (SC-002).
+    """
+    ingredient_ids = [
+        row[0] for row in session.execute(select(StockMovement.ingredient_id).distinct()).all()
+    ]
+    rows: dict[int, list[dict[str, object]]] = {}
+    for (
+        ingredient_id,
+        movement_id,
+        movement_type,
+        quantity_signed,
+        unit_of_measure,
+        unit_cost_cents,
+        user_id,
+        login_name,
+        display_name,
+        created_at,
+        source_ref,
+        price_unknown,
+    ) in sorted(
+        _recent_movements(session, ingredient_ids),
+        key=lambda row: (row[0], -row[1]),
+    ):
+        rows.setdefault(ingredient_id, []).append(
+            movement_fields(
+                id=movement_id,
+                type_name=movement_type.name,
+                quantity_signed=quantity_signed,
+                unit_of_measure=unit_of_measure,
+                unit_cost_cents=unit_cost_cents,
+                user_id=user_id,
+                login_name=login_name,
+                display_name=display_name,
+                created_at=created_at,
+                source_ref=source_ref,
+                price_unknown=price_unknown,
+            )
+        )
+
+    totals = dict(
+        session.execute(
+            select(StockMovement.ingredient_id, func.count()).group_by(StockMovement.ingredient_id)
+        ).all()
+    )
+    return rows, totals
+
+
+def create_stock_router() -> APIRouter:
+    """The one screen a manager opens to see what is on the shelf and to book a movement."""
+    router = APIRouter()
+
+    @router.get("/stock")
+    def stock_overview(
+        request: Request,
+        session: Annotated[Session, Depends(get_session)],
+        user: Annotated[object, Depends(require_session)],
+    ):
+        rows = list_stock(session, low_stock="all")
+        rows.sort(key=lambda row: (not row["is_low_stock"], row["name"]))
+        movements, totals = ledger(session)
+        # T011: the shell's shared context (currency, user, page) comes from
+        # `layout.render_page`; the page's own figures stay exactly as computed.
+        return render_page(
+            request,
+            "stock.html",
+            {
+                "rows": rows,
+                "low_count": sum(1 for row in rows if row["is_low_stock"]),
+                "movements": movements,
+                "totals": totals,
+            },
+        )
+
+    return router

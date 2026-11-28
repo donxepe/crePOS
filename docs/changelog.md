@@ -1,0 +1,1169 @@
+# Changelog
+
+User-visible changes, newest first (constitution: Definition of Done).
+
+## Browser pass fixes: tap targets, deduction wording, dead add-line button (T024)
+
+The quickstart §3 integration pass (360 px steps 1–11, then 768/1280 px in
+light and dark) found three defects and fixes them:
+
+- **Header links now meet the 44 px tap minimum.** The `crePOS` brand link
+  and the four nav links were text-height targets at phone width, so SC-006
+  failed on the shell itself. `app.css` gives `header .product` and `nav a`
+  `display: inline-flex` with `min-height: 2.75rem`; the audit of every page
+  at 360 px (light and dark) now finds zero controls under 44 px.
+- **The production page no longer promises batch rounding.** Its copy said a
+  run of *N* plates deducts `ceil(N ÷ plates per batch)` whole batches, but
+  `services/production.py` deducts each line's exact share,
+  `ceil(line quantity × N ÷ plates per batch)` (INV-6) — the UI and the API
+  disagreed about what a typed run costs. The paragraph now states the rule
+  the server actually applies.
+- **"Add ingredient line" works on the recipe editor again.** The
+  `<template id="line-row">` that `app.js` clones for new lines and for the
+  expired-session refill was rendered only inside the catalogue branch of
+  `recipes.html`, so on `/recipes/{id}` the button silently did nothing.
+  The template now renders on both branches; the editor's cloned row carries
+  the same ingredient options and unit naming as a server-printed one.
+
+Verified on the served app with demo data: sign-in redirect and landing
+(SC-002/SC-003), receipt and production flows with exact server-rendered
+figures (SC-004/SC-005), shortfall refusal listing every short ingredient
+(SC-009), negative margin reading `-0.06 EUR` with its leading minus
+(FR-019), version 2 created with recomputed cost while version 1 stays
+listed (FR-017), session-expiry keep-and-refill (FR-004), and the landing
+page's four destinations, name, currency, low-stock link and single backup
+paragraph (FR-020). No page scrolls sideways at 360/768/1280 px (SC-001);
+minimum measured contrast is 6.15:1 light and 7.91:1 dark (SC-007).
+
+## Responsive UI wave closes: shared shell, `/signin`, Accept-negotiated redirects (T022)
+
+Closing entry for specs/003-responsive-ui; per-task detail lives in the entries
+below. Five user-visible changes now hold together across the whole app:
+
+- **Shared layout.** `src/app/ui/layout.py::render_page` is the single render
+  entry point: it injects the configured `currency`, the signed-in `user`
+  (None without a session) and `page`, so `templates/base.html` marks the
+  current destination with `aria-current="page"`. Every page — `/`, `/signin`,
+  `/stock`, `/recipes`, `/recipes/{id}`, `/production`, `/reports` — extends
+  `base.html`: exactly one `/static/app.css` link, exactly one `defer`
+  `/static/app.js`, the message region, and no inline `<style>`/`<script>`
+  anywhere (contracts/pages.md §2). Both static assets answer 200 with no
+  session, so the shell renders and works with JavaScript disabled.
+- **`/signin`.** `GET /signin` renders for anyone and holds exactly two
+  fields — `login_name` and `password` (`autocomplete="current-password"`) —
+  posting to the existing `POST /auth/login`: still exactly one
+  credential-verifying path in the app (research R1). The open-redirect guard
+  runs server-side before render — `?next=` is accepted only as an absolute
+  same-origin path (single leading `/`, no `//`, no scheme or authority, not
+  `/signin` itself), anything else falls back to `/` and never reaches the
+  page (research R3).
+- **Accept-negotiated redirect.** A browser navigation without a session to
+  `/stock`, `/recipes`, `/recipes/{id}`, `/production` or `/reports` now gets
+  `303 → /signin?next=<path>`, query string percent-encoded so
+  `/reports?from&to` survives whole; the same request without `Accept:
+  text/html` keeps the `401` `UNAUTHORIZED` envelope verbatim (research R2,
+  contracts/pages.md §1). `layout.require_session` delegates the token check
+  to `app.auth.current_user` — no second session-verifying path — and
+  `layout.add_page_auth` (registered in `create_app`) renders the 303. An
+  unknown recipe id splits the same way: HTML gets a page stating the dish is
+  unknown and linking back to the catalogue; every other caller keeps the
+  `404` `NOT_FOUND` envelope.
+- **Low-stock-only open history.** The stock page's `<details>` panels carry
+  `open` exactly when the item is below its minimum (research R6); collapsed
+  panels still hold every movement `<li>` in the DOM, and low-stock items
+  sort first — a cook on a phone sees the reorder list, not forty closed
+  panels.
+- **Backup placeholder.** The dashboard's `#backup-status` replaces the four
+  empty divs with one honest server-rendered paragraph stating backups are
+  not configured yet (research R7); the `id` is kept so feature 002 can
+  replace it, and no script fills it.
+
+Every claim above is pinned by tests, not prose: `test_app_shell.py` (20),
+`test_signin_ui.py` (18), `test_stock_overview.py`, `test_recipes_ui.py`,
+`test_production_ui.py` and `test_reports_ui.py` hold the shell, sign-in,
+redirect and envelope contracts, and the four UI files' hook assertions plus
+figure-vs-JSON comparisons keep the no-regression proof (FR-022, SC-010).
+Full-suite and browser gates run in T023–T025.
+
+## Landing page rewritten on the shared shell (T019 + T020)
+
+- `src/app/ui/templates/dashboard.html` now extends `base.html`: no inline
+  `<style>`/`<script>`, the shell supplies the nav with `aria-current`, the
+  message region, `/static/app.css` and the defer `/static/app.js`; the page
+  title is `Dashboard — crePOS` (contracts/pages.md §2). The four
+  destinations render as a clear action list (FR-020), and the page still
+  works with JavaScript disabled.
+- The signed-in display name and the configured currency render (FR-020);
+  the count of items below minimum is a link to `/stock`
+  (contracts/pages.md §4) — the number comes from
+  `services/stock.py::list_stock`'s own `is_low_stock` flag, the same
+  expression the stock page and the API filter use, so the two can never
+  disagree (SC-002, FR-012). When nothing is below minimum the page says so.
+- `#backup-status` keeps its `id` for feature 002 and replaces the four
+  empty divs with one honest server-rendered paragraph stating backups are
+  not configured yet (research R7); no script fills it.
+- With no ingredients on file the page states the first action — add the
+  first ingredient — instead of showing nothing (FR-021).
+- `src/app/main.py` (T020): the dashboard route renders through
+  `layout.render_page` (injects `currency` and the optionally-signed-in
+  `user`, contracts/pages.md §1) and passes `low_stock_count` and
+  `total_items` computed from one `list_stock` call — no new query, no
+  second comparison path.
+- Verified: `tests/integration/test_app_shell.py` 20/20 (was 16/20); full
+  suite 320 passed, the 2 `test_signin_ui.py` reports-redirect reds are
+  pre-existing (reports route not yet on `require_session`). Browser check
+  at 360/768/1280 px: zero horizontal overflow, signed-in name, currency,
+  "1 item(s) below minimum" linking to `/stock`, one backup paragraph no
+  child divs, empty state on a fresh database.
+
+## Landing page and shared-shell tests (T018)
+
+- `tests/integration/test_app_shell.py` keeps its 16 existing assertions and
+  adds 5, all RED until T019 rewrites `dashboard.html` on the shared shell:
+  `#backup-status` must hold exactly one paragraph saying backups are not
+  configured yet and no child `div`s (research R7 — the four empty divs are
+  dead markup); the signed-in display name renders in the header
+  (contracts/pages.md §2); the low-stock count is a link to `/stock` (§4);
+  `GET /static/app.css` and `GET /static/app.js` answer 200 with no session
+  (§1); every page (`/`, `/signin`, `/stock`, `/recipes`, `/production`,
+  `/reports`) ships exactly one `/static/app.css` link, exactly one `defer`
+  `/static/app.js`, and no inline `<style>` (§2).
+- RED-by-design: proven satisfiable against a throwaway stub of the pinned
+  interface (route renders through `layout.render_page` with a `low_stock`
+  count; template extends `base.html`), stub deleted; the file now fails 4,
+  passes 16. The 2 pre-existing reds in `test_signin_ui.py` (Accept-negotiated
+  redirect wiring) are untouched.
+
+## Reports page rewritten on the shared shell (T017)
+
+- `src/app/ui/templates/reports.html` now extends `base.html`: no inline
+  `<style>`/`<script>` (contracts/pages.md §2); the shell supplies the nav
+  with `aria-current`, the message region, `/static/app.css` and the defer
+  `/static/app.js`. Every figure, table, link and the window picker render
+  without JavaScript.
+- Dish, production, waste and stock-value tables restack to labelled blocks
+  at phone width via `td[data-label]` (research R5, FR-007, FR-018); the same
+  rows read as table columns from 700 px up. Verified at 360 px: no
+  horizontal scrolling, every column readable; at 1280 px the tables render
+  as ordinary columns again.
+- The window picker keeps `form.window[method=get][action=/reports]` with
+  `input[name=from|to][type=date]` echoing the bounds just read, and the
+  preset links `/reports?from=…&to=…` (contracts/pages.md §4, SC-005); the
+  shared `form.window` row in `app.css` gives ≥ 44 px inputs and button at
+  phone width (FR-008, R13), and the page states the window bounds in words
+  beside it.
+- A negative margin keeps its server-printed leading `-` plus the
+  `negative` class — the minus is the load-bearing non-colour cue (R10); no
+  label is appended inside the cell, so the exact-text assertions
+  (`test_reports_ui.py`) hold.
+- Empty states name the first action (FR-021): "No dishes yet — add one
+  under Recipes", "Nothing was produced in this window. Log a batch under
+  Production", "No waste was recorded in this window. Record it under
+  Stock", "No ingredients on file — add one under Stock".
+- Unpriced rows print as unpriced, never `0.00` (data-model.md): waste
+  items, shelf rows and the movement list name the item, quantity and
+  booking time; the totals exclude them.
+- `src/app/ui/reports.py` wires the route through `layout.render_page`
+  (shell `currency`, `user`, `page` injected); route context and figures are
+  otherwise unchanged — the page still prints the same payloads
+  `GET /api/recipes` and `GET /api/summaries/period` return (SC-002,
+  FR-012).
+- RED-by-design note: none — this task restyles an implemented page; all 12
+  tests in `tests/integration/test_reports_ui.py` pass after the rewrite.
+
+## Recipe pages rewritten on the shared shell (T016)
+
+- `src/app/ui/templates/recipes.html` now extends `base.html`: no inline
+  `<style>`/`<script>` (contracts/pages.md §2); the shell supplies the nav,
+  the message region, `/static/app.css` and the defer `/static/app.js`, which
+  owns submission, refusal display, in-flight disabling (FR-024), line
+  add/remove with unit naming, and the expired-session refill (§7).
+- Catalogue rows restack to labelled blocks at phone width via
+  `td[data-label]` (research R5, FR-007); the same rows read as table columns
+  from 700 px up. Verified at 360 px: no horizontal scrolling on catalogue,
+  editor or the unknown-dish page.
+- Each editor line now prints the ingredient's unit and the price in force
+  beside the picker — "no price recorded" when nobody has bought it — so the
+  cook sees an FR-014 refusal coming before submitting. The price comes from
+  the same `price_at` the picker prints (`ui/recipes.py::editor_header`), so
+  line and option cannot disagree.
+- Every version stays rendered and visible (no collapsing): the history is
+  the audit trail (FR-007, INV-3). Verified through the UI: saving flour
+  1.000 → 1.200 appended version 2, marked it current, and version 1 stayed
+  readable with its original quantities.
+- `src/app/ui/recipes.py` wires both routes through `layout.render_page` and
+  `layout.require_session`: a browser navigation without a session gets
+  `303 → /signin?next=…` (contracts/pages.md §1, research R2) while API
+  clients keep the `401` envelope. An unknown id now splits on `Accept`:
+  HTML gets the new `recipe_unknown.html` page stating the dish is unknown
+  and linking back to the catalogue (data-model validation table); every
+  other caller keeps the `404` `NOT_FOUND` envelope verbatim.
+- All markup hooks the integration tests parse are kept identical in meaning
+  (contracts/pages.md §4): `tr.dish[data-recipe-id]` with `td.count`/`td.money`,
+  `article.version.is-current[data-version]`, `form.recipe[action][data-method]`,
+  `div.line` with `select[name=ingredient]`/`input[name=quantity]`, the picker
+  option labels, and `type="number" min="1"` plate counts (research R13).
+  `tests/integration/test_recipes_ui.py`: 11/11 green, including the T014
+  red-first unknown-dish test.
+
+## Reports window-picker tests (T015)
+
+- `tests/integration/test_reports_ui.py` pins the window picker as the markup contract
+  the T017 rewrite must keep (contracts/pages.md §4, research R5):
+  `form.window[method=get][action=/reports]` with exactly two `type=date` inputs named
+  `from`/`to` that echo the bounds the page just read, and the page names the window it
+  read in words — `"{from} to {to}"`, `"from {bound} onward"`, `"up to {bound}"`, or
+  `"the whole ledger"` (`src/app/ui/reports.py::window_label`, route-side, untouched by
+  T017).
+- The negative-margin cell keeps its exact-text comparison (research R10): a label
+  appended inside a money cell would break the API-vs-page equality, so the non-colour
+  cue stays the leading `-` plus the `negative` class.
+- Green by design: unlike T014, these are no-regression pins (FR-022/SC-010), not
+  red-first behaviour — the current template already renders the picker and states the
+  bounds, and the rewrite must not drop them. All existing hooks (dish/production/waste
+  rows, `div.figure[data-type]`, stock-value rows, `span.badge.unpriced`, presets) are
+  kept verbatim.
+
+## Unknown-dish HTML page tests (T014)
+
+- `tests/integration/test_recipes_ui.py` pins the data-model validation table row
+  "Unknown recipe id | `NOT_FOUND` 404 | For an HTML request the page still must not
+  show a raw envelope: states the dish is unknown and links back to the catalogue"
+  (specs/003-responsive-ui/data-model.md, contracts/pages.md §1): `GET /recipes/{id}`
+  with `Accept: text/html` and an unknown id must render a `200` HTML page stating the
+  dish is unknown and linking to `/recipes`.
+- The existing no-`Accept` assertion is kept verbatim — research R2 pins it as one of
+  the five envelope assertions that must stay green: the same request keeps the `404`
+  `NOT_FOUND` JSON envelope.
+- RED by design: the new test fails today (the route raises `DomainError(NOT_FOUND)`);
+  assertions were proven against a throwaway HTML branch that was then removed. Green
+  when T016 adds the HTML branch to `src/app/ui/recipes.py::recipe_editor`.
+
+## Production page rewritten on the shared shell (T013)
+
+- `src/app/ui/templates/production.html` now extends `base.html`: no inline
+  `<style>`/`<script>` (contracts/pages.md §2); the shell supplies the nav,
+  the message region, `/static/app.css` and the defer `/static/app.js`, which
+  owns submission, the shortfall list, in-flight disabling (FR-024) and the
+  expired-session refill (§7).
+- Deduction preview (FR-014, FR-012): server-rendered `tr.preview-line`
+  rows — one per line of every dish's current version, carrying the stored
+  `quantity_per_batch` and unit exactly as `GET /api/recipes` reports them —
+  printed before any submit; the page computes nothing in the browser.
+- A dish with no saved version is stated, not offered (US3 scenario 5): its
+  picker option is disabled and says to save a version first, so a run that
+  would deduct nothing silently cannot be chosen.
+- Empty state names the first action (FR-021): "No dishes yet — add the
+  first dish on the recipe page".
+- `app.css`: the run form's labels shrink below their intrinsic content so
+  the dish picker's longest option no longer forces horizontal scrolling at
+  360 px (FR-007, US3 scenario 1); chooser, plate field and submit sit
+  together on one row; the message region and `ul.shortfall` each take a
+  full row.
+- `src/app/ui/production.py`: wired through `layout.render_page` and
+  `layout.require_session` — a browser navigation without a session gets
+  `303 → /signin?next=/production` (FR-002, R2) while API-shaped requests
+  keep the `401` envelope; the ingredient→unit map the old inline script
+  needed is gone (`app.js` reads the unit a shortfall row is quoted in from
+  the on-hand strip's printed text, §4).
+- All §4 hooks kept: `form.production[action="/api/production"]
+  [data-method="POST"]`, `select[name=recipe_id][data-batch]`,
+  `input[name=plates][type=number][min=1]`, `ul.shortfall`,
+  `tr.balance-row[data-ingredient-id]`, `article.run[data-entry-id]` with
+  `tr.run-line` cells, the full-log link, Scenario B/H figures.
+- `tests/integration/test_production_ui.py`: the `const UNITS` assertion — a
+  pin on the removed inline script — replaced with the observable contract:
+  the `ul.shortfall` hook inside the form and each short ingredient's unit
+  printed on its on-hand row (the text `app.js` quotes the shortfall line in).
+- Verified: full integration suite 126 passed (3 pre-existing reds:
+  `/recipes` and `/reports` 303 wiring, owned by T016/T017), ruff clean;
+  browser pass at 360 px: no horizontal scrolling, 44 px controls, preview
+  rows server-rendered, a 30-plate run logs 3.06 EUR and drops Flour to
+  8.500 kg, a 201-plate run refused with all four shortfall lines and
+  "Nothing was recorded." leaving the log untouched; anonymous HTML request
+  redirects to `/signin?next=/production`, API request keeps the `401`
+  envelope; empty-state page points at the recipe page.
+
+## Production-page tests: plate-field minimum, server-rendered deduction preview (T012)
+
+- `tests/integration/test_production_ui.py` gains the specs/003-responsive-ui
+  contract on the production page while keeping every existing hook assertion
+  (`form.production[action="/api/production"][data-method="POST"]`,
+  `select[name=recipe_id][data-batch]`, `input[name=plates]`, `ul.shortfall`,
+  `tr.balance-row[data-ingredient-id]`, `article.run[data-entry-id]` with
+  `tr.run-line` cells, the full-log link, Scenario B/H figures):
+  - research R13 / contracts/pages.md §5: the plate field keeps
+    `type="number" min="1"` through the responsive rewrite;
+  - FR-014 / FR-012 / contracts/pages.md §4: the deduction preview must be
+    markup in the `GET /production` response itself — `tr.preview-line` rows
+    keyed `data-recipe-id`/`data-ingredient-id` with `td.name`/`td.quantity`
+    cells, one per line of every dish's current version, equal to the
+    quantities `GET /api/recipes` reports from `recipe_catalog`. `TestClient`
+    runs no JavaScript, so a browser-assembled preview cannot pass.
+- Red by design: the preview test fails on today's markup (no preview exists);
+  the plate-field check passes and guards the rewrite. Green against a
+  throwaway preview block added to `production.html`, block reverted.
+  RED until T013 lands.
+
+## Stock overview rewritten on the shared shell (T011)
+
+- `src/app/ui/templates/stock.html` now extends `base.html`: no inline
+  `<style>`/`<script>` (contracts/pages.md §2); the shell supplies the nav,
+  the message region, `/static/app.css` and the defer `/static/app.js`.
+- Every markup hook the integration tests parse keeps its meaning
+  (contracts/pages.md §4): `tr.stock-row` (+ `is-low`), `td.name|quantity|minimum|status`,
+  `article.item[data-ingredient-id]`, three `form.movement[action][data-kind]`
+  (`receipts`, `waste`, `corrections`) whose input names are exactly the
+  endpoint payload keys (`quantity/unit_cost/supplier`, `quantity/reason`,
+  `delta/reason`), `details`/`ol.history`/`li.movement` with its span/time
+  cells, the newest-20 ledger plus the link to the remainder (FR-013), and
+  the server-computed `"{n} item(s) on file, {m} item(s) below minimum"` line.
+- Research R6: `<details>` carries `open` only for items below their minimum;
+  collapsed panels still hold every movement `<li>` in the DOM.
+- Research R11: a `#stock-filter` search input; `app.js` hides non-matching
+  rows and panels client-side and never touches the counts line.
+- Research R5: row cells carry presentation-only `data-label` attributes for
+  the restacked phone layout.
+- Research R13: decimal fields keep `type="text" inputmode="decimal"`.
+- FR-021: the empty state names the first action ("add the first ingredient")
+  instead of rendering an empty table.
+- FR-012: the reconciliation statement ("the sum of these quantities is the
+  balance above") stays in each history summary.
+- `src/app/ui/stock.py` context and figures are unchanged; the route is wired
+  through `layout.render_page` (shared `currency`/`user`/`page`) and
+  `layout.require_session`, so an anonymous browser navigation gets
+  `303 → /signin?next=/stock` (contracts/pages.md §1, research R2) while API
+  clients still get the `401` envelope. `src/app/main.py` registers
+  `layout.add_page_auth` so `RedirectToSignin` renders that 303.
+- Test regexes in `test_stock_overview.py`, `test_recipes_ui.py`,
+  `test_production_ui.py` and `test_reports_ui.py` that pinned `<td class="…">`
+  attribute order are relaxed to attribute-order-agnostic patterns: the class
+  capture and cell text are the contract, the new `data-label` placement is
+  not.
+- Verified: 45 stock/recipes/production/reports UI tests + 130 unit tests
+  green, ruff clean; browser run on a seeded demo DB confirmed the 303 for
+  anonymous HTML, low-stock-first ordering with only the low item's history
+  open, the filter hiding non-matching rows while the counts line stays, a
+  receipt posting through the page (balance + history update on reload), a
+  refused negative quantity printing the contract error verbatim with the
+  balance untouched, and the empty state naming the first action.
+
+## Stock-page tests: low-stock-only open history, filter control (T010)
+
+- `tests/integration/test_stock_overview.py` gains the specs/003-responsive-ui
+  contract on the stock page while keeping every existing hook assertion
+  (`tr.stock-row`/`is-low`, `td.name|quantity|minimum|status`,
+  `article.item[data-ingredient-id]`, `form.movement[data-kind]` field sets,
+  `li.movement` rows, `"{n} item(s) on file, {m} item(s) below minimum"`,
+  low-stock-first ordering):
+  - research R6 / contracts/pages.md §4: `<details>` carries `open` exactly when
+    the item is below its minimum, collapsed otherwise, and a collapsed panel
+    still holds every movement `<li>` in the DOM;
+  - FR-010 / research R11: a `<input type="search">` filter control must exist
+    on the page (hiding is browser-side; the constitution's recorded relaxation
+    pins only the markup — quickstart §3 covers the behaviour).
+- Red by design: 2 new assertions fail on today's markup (unconditional
+  `<details open>`, no filter) and the 10 existing tests pass; green against a
+  throwaway stub of the T011 rewrite, stub removed. RED until T011 lands.
+
+## Sign-in route mounted: `GET /signin` validates `next` (T008)
+
+- `GET /signin` now exists and renders for anyone — no session required — through
+  the shared `layout.render_page` helper. The page posts to the existing
+  `POST /auth/login` (research R1): the route touches no credentials, so there is
+  still exactly one credential-verifying path in the app.
+- The open-redirect guard (research R3, contracts/pages.md §3) runs server-side
+  before rendering: `?next=` is accepted only as an absolute same-origin path —
+  a single leading `/`, no `//`, no scheme or authority, and not `/signin`
+  itself — and anything else falls back to `/`. A rejected value never reaches
+  the page, so a crafted link cannot send a cook off the kitchen's own origin.
+- The template (`signin.html`, T009) and the browser-side redirect wiring for the
+  four page routes (T011/T013/T016/T017) are still pending, so the pinned
+  `test_signin_ui.py` assertions stay red by design until those tasks land.
+
+## Sign-in page tests: the two fields, the Accept-negotiated redirect, the `next` guard (T007)
+
+- `tests/integration/test_signin_ui.py` (18 tests) pins contracts/pages.md §3 before
+  the page exists — RED by design (Principle II): `GET /signin` answers 404 until
+  T008/T009, and the four page routes answer `401` to a browser until they adopt
+  `layout.require_session` (research R2 wiring, carried by T011/T013/T016/T017).
+- Pinned rules: `GET /signin` shows exactly two fields — `login_name` (text) and
+  `password` (`type="password"`, `autocomplete="current-password"`) — plus one
+  submit control, posting to the existing `POST /auth/login` (research R1, no
+  second login path); an anonymous request with `Accept: text/html` answers `303`
+  to `/signin?next=<path>` with `/reports`' query string preserved, while the same
+  request without `Accept` keeps the `401` `UNAUTHORIZED` envelope verbatim
+  (`http-api.md §Auth`, research R2); `?next=https://evil.example`,
+  `?next=//evil.example` and `?next=/signin` fall back to `/` and the page still
+  renders 200 (research R3 open-redirect guard); a valid `next` is kept; login →
+  cookie → `/stock` renders the display name; a bad password answers exactly
+  "Login name or password is not recognised."; after `POST /auth/logout` a browser
+  page request `303`s back to `/signin`.
+- Proven, not asserted blindly: against a throwaway stub implementing exactly the
+  pinned interface (router mounted, `add_page_auth` registered, routers wired), all
+  18 tests here and the whole integration suite (125 tests) passed; the stub was
+  deleted and the file confirmed red.
+
+## Environment config moves into a per-environment mise file
+
+- The three `serve`-required settings — the base URL, the currency and the
+  session-signing key — moved out of shell exports into `mise.development.local.toml`
+  (`[env]`), a per-environment config mise loads for every command. A committed
+  `.miserc.toml` selects the `development` environment, so a bare `mise run crepos …`
+  works; a different deployment uses `mise -E <env>` and its own `mise.<env>.local.toml`.
+  `.gitignore` now excludes `mise.local.toml` and `mise.*.local.toml`, so the signing
+  key never lands in version control — `mise.toml` stays tooling-only.
+- `docs/user-guide.md` §1 documents the file and the per-environment selection; `mise
+  run crepos serve` reads the same four variables and fails fast naming the missing
+  one. Nothing is exported by the caller anymore.
+- Config-only change: no code moved, no test added. Verified with `mise config ls`
+  (the file loads), `mise exec -- sh -c` (the values reach the task's environment)
+  and a live `mise run crepos serve` startup (`crePOS listening on
+  http://127.0.0.1:8000`).
+
+## The staff-facing user guide: stock, recipes, production, reports (T051)
+
+- `docs/user-guide.md` is now the entry point for a cook or an owner: how to run the
+  app, how a session is obtained, then one section each for **Stock**, **Recipes**,
+  **Production** and **Reports**, followed by "why the numbers are exact" (integer
+  cents, integer minor units, quantities round up, money rounds half up) and the
+  refusal table (`UNAUTHORIZED`, `VALIDATION_ERROR`, `NOT_FOUND`, `MISSING_PRICE`,
+  `INSUFFICIENT_STOCK`) with what to do about each.
+- Every command and output in it was executed against a served app on a fresh
+  `seed-demo` database (`app.cli serve --port 8010`) rather than written from the
+  spec: login, `POST /api/ingredients` for Dark Chocolate, the `MISSING_PRICE` that
+  its recipe save raises before it is bought, the receipt that sets its first price,
+  the 30-plate run at `"3.06"`, the 200-plate `409` naming all four shortfalls, the
+  7-plate requirement projection, `GET /api/summaries/period` (`received 24.40`,
+  `produced 3.06`, shelf `22.19`), the duplicate-line and 0.0005 kg refusals, the
+  `from=Nov 2026` bound refusal, and the unit-of-measure PATCH refusal. `/stock`,
+  `/reports?from&to` and `/production` were also opened in a browser after login to
+  confirm the pages render as described.
+- Three behaviours the guide makes explicit because they were only implicit before:
+  **there is no login page** — the session cookie comes only from `POST /auth/login`,
+  so an unauthenticated page returns the `UNAUTHORIZED` envelope instead of HTML;
+  **prices are recorded by receipts** — the stock page has no price form, and
+  `POST /api/ingredients/{id}/prices` is the only way to move a price without stock
+  arriving; and **window bounds are whole UTC days**, inclusive, so a local-date
+  window on a non-UTC host reads an empty period.
+- The guide does not promise backup commands: `crepos` still accepts only
+  `init | seed-demo | serve` and `GET /api/backup/status` is not mounted, so
+  database protection is documented by pointing to `docs/backup.md`.
+- Docs only; `mise run test` → 292 passed, `mise run lint` → clean.
+
+## Quickstart scenarios A–H run end to end on a seeded kitchen (T049)
+
+- `specs/001-dark-kitchen-management/quickstart.md` was executed in scenario order
+  against a fresh database (`crepos init` + `crepos seed-demo`) served by
+  `crepos serve` on `http://127.0.0.1:8000`, with curl through the real HTTP
+  boundary and the seeded `chef` session cookie. Every hand-computed figure
+  matched, with no code change needed:
+  - **A**: flour `"10.000"`, no item flagged low; the ingredient's only movement
+    is one `RECEIPT` of `10.000`, and that sum is the balance (INV-1).
+  - **B**: 30 plates → 201, `total_cost "3.06"`, balances
+    `8.500 / 3.400 / 1.700 / 0.850`.
+  - **C**: 200 plates → 409 `INSUFFICIENT_STOCK` naming all four items
+    (flour `needs 10.000, has 8.500`); the balances, the movement list and the
+    entry list are identical afterwards.
+  - **D**: 0.500 kg butter wasted → balance `"1.200"`, `is_low_stock: true`,
+    booked at the then-current `5.00` = `2.50`.
+  - **E**: `POST /api/ingredients/3/prices {"unit_cost":"5.50"}` makes
+    `GET /api/recipes` read `2.14` / `0.11` / `2.89` while
+    `GET /api/production` still reports the Scenario B entry at `3.06`
+    (`GET /api/recipes/1/versions` costs version 1 at its own instant: `2.04`).
+  - **F**: same UTC day → dish `3.06`, waste `2.50`, totals
+    `20.40 / 3.06 / 2.50 / 0.00`, `ending_stock_value "15.44"`.
+  - **G**: the `PUT` appends version 2; the earlier entry still pins version 1
+    (flour line `1.500`, `total_cost "3.06"`) and the summary figures are
+    unchanged.
+  - **H**: 1 plate of a 3-plate batch books `33334` mg of flour
+    (`production_line.quantity_used = 33334`, `stock_movement.quantity_signed = -33334`,
+    line cost 2 cents) leaving `8466666` mg = `10000000 − 1500000 − 33334`; the
+    rendered `"0.033"` kg is the same integer at 3 dp, and every balance still
+    equals the sum of its movements.
+  - **FR-014**: an unpriced new ingredient makes `POST /api/recipes` answer 400
+    `MISSING_PRICE` naming "Dark Chocolate", and its balance stays `0.000`.
+- Two gaps in the guide itself, fixed in the same pass because the scenario as
+  written could not be verified as printed: Scenario H's 33334 mg residue is
+  invisible in the JSON (3 dp renders 33333 mg and 33334 mg identically), so the
+  scenario now carries the two `sqlite3` queries that read the stored integers;
+  Scenario F now says the bounds are whole UTC days, since a local-date window on
+  a UTC−06:00 host returns `[]` for the runs booked today.
+- Suite and lint unchanged: `mise run test` → 288 passed, `mise run lint` → clean.
+
+## The reads hold 500 ms at ten staff sessions (T048)
+
+- `tests/integration/test_performance.py` pins plan.md's Performance Goal as a
+  measurement: a seeded kitchen at research R8's ceiling (32 ingredients, 13 dishes, a
+  year of history, ~1 170 production entries in the last 30 days), hit by ten logged-in
+  `TestClient` sessions at once, 200 timed requests per endpoint. It asserts the 95th
+  percentile of `GET /stock`, `POST /api/production` and
+  `GET /api/summaries/period?from&to` (30 days) stays under 500 ms and that every
+  measured response carries the status the contract names (a fast 409 is not a page).
+  A fixture guard asserts the scale first — 30-day entry count, a year-deep ledger, and
+  every balance equal to the sum of its movements (INV-1) — so the latency assertions
+  cannot pass vacuously against an empty database.
+- The measurement found real costs, and they are fixed here rather than hidden by a
+  weaker test:
+  - `src/app/ui/stock.py::ledger` ranked the newest `RECENT_MOVEMENTS` rows per
+    ingredient in SQL and hydrated only those; it previously loaded the whole ledger
+    (56 000 rows in the fixture) to print twenty per item. One `/stock` request went
+    from ~0.57 s to ~0.035 s.
+  - `src/app/services/summaries.py` now aggregates the waste section and the four
+    movement totals in SQL, with the per-row half-up expression
+    `(cost × |quantity| + scale // 2) // scale` — the exact integer rule
+    `units.round_half_up` applies — instead of returning thousands of movement rows to
+    sum in Python. `stock_valuation` reads the price in force for every ingredient in
+    one windowed query rather than one query per ingredient. The 30-day summary went
+    from ~24 ms to ~6 ms single-threaded, and the 500 ms p95 gate now passes under
+    ten-way contention.
+  - `units.round_half_up` is exact integer arithmetic now, with the same
+    halves-away-from-zero result, so the summarising hot path allocates no `Decimal`.
+- `ix_stock_movement_created_at` is added to `StockMovement.__table_args__`: the period
+  report asks for "every movement between two instants" across the whole kitchen, and
+  `EXPLAIN QUERY PLAN` now reports `SEARCH stock_movement USING INDEX
+  ix_stock_movement_created_at` instead of a full scan.
+- Fixtures in the new test also correct the traps the earlier attempts hit: historical
+  price rows use an explicit past `effective_from` (otherwise past entries cannot be
+  costed), piece-unit recipe lines are whole pieces, waste is only booked against
+  stocked items, and every fixture date comes from `datetime.now(UTC).date()`, never
+  the host's local clock.
+- Verified: `pytest -q tests` → 288 passed; `ruff check src tests` → clean.
+
+## The ledger reads are indexed (T047)
+
+- `create_schema` now creates `ix_stock_movement_ingredient_id_id`,
+  `ix_ingredient_price_ingredient_id_effective_from` and `ix_production_entry_created_at`.
+  SQLite indexes nothing on a bare foreign key, so an ingredient's movement history,
+  the "price in force at this instant" lookup and a production date window each walked
+  the whole table — over a year of history that is what makes the 30-day report slow
+  (research R8, FR-012).
+- Schema init is idempotent in the way that matters here: opening a database created
+  before this change adds the three indexes on startup, so an existing `kitchen.db`
+  upgrades without a migration or a re-seed.
+- Verified with `EXPLAIN QUERY PLAN`: the history cursor, the price lookup and the
+  period window all report `SEARCH ... USING INDEX` on the new indexes.
+
+## `GET /reports`: the owner's report page (T046)
+
+- `src/app/ui/reports.py` mounts `GET /reports` over `src/app/ui/templates/reports.html`:
+  a per-dish table (plates per batch, selling price, cost per batch, cost per plate,
+  margin per plate), a period picker (`from`/`to` dates plus one-click **Last 7 days**,
+  **Last 30 days** and **Whole ledger** links), the window's production by dish, waste
+  and four movement totals, and the stock on the shelf right now, item by item. It is
+  linked from the dashboard and from every page's nav, and it needs a session like the
+  rest of the app (Principle III). SC-005's 30-day report is now one click, not a
+  spreadsheet.
+- Every figure is the ledger's, not the template's (SC-002): the dish table is
+  `services/recipes.py::recipe_catalog` — the same call `GET /api/recipes` now uses,
+  which replaces the production page's private `dishes()` — the window is
+  `services/summaries.py::period_summary`, and the shelf is
+  `services/summaries.py::stock_valuation`. No arithmetic happens in the route, the
+  template or the browser.
+- Unpriced rows are named, not zeroed (data-model.md `price_unknown`):
+  `services/summaries.py::unpriced_movements` lists every movement in the window booked
+  without a price — type, item, quantity, the moment it was entered — the waste table
+  prints those rows as `unpriced` instead of a value, and `stock_valuation` returns rows
+  with `price_unknown: True` and no `value`, so the shelf total is the sum of the priced
+  rows only and the page says which items carry no value.
+- `ending_stock_value` is now `stock_valuation(...).total_cents` rendered, one
+  computation feeding both the total and the item rows, so the printed total can be
+  checked line by line.
+- Correction while proving the page: the unpriced list prints movement types as the enum
+  names (`CORRECTION`, `WASTE`), exactly as `services/stock.py::movement_row` prints them
+  in an ingredient's history — the test expected a page-local lowercase, which would have
+  been a second spelling of the same event. The `<time>` element carries
+  `app.times.format_timestamp`'s offset-bearing ISO-8601 string, as every other timestamp
+  does.
+- An empty bound (`from=`, which the form submits for an untouched date field) leaves that
+  side open in `/reports`, `/api/production` and `/api/summaries/period`, the same as
+  omitting the parameter.
+- Verified live against the seeded fixture on a served app: the dish table is
+  `GET /api/recipes` verbatim (Crêpe Classique 2.14 / 0.11 / 2.89); a dish sold at 0.10
+  against 1.000 kg of flour prints `-0.20 EUR` margin in red; `from=today&to=today` reads
+  30 plates at `3.06 EUR`, waste `0.500 kg` butter at `2.50 EUR`, totals
+  `20.40 / 3.06 / 2.50 / 0.00` and shelf `15.44 EUR`; a sea-salt jar nobody ever priced
+  prints `unpriced` in the waste table and `no price recorded` on the shelf, with its two
+  unpriced movements listed (quantity and booking time) and adding nothing to the totals;
+  `to=banana` is a 400 `VALIDATION_ERROR` naming the field; `from=2026-11-20&to=2026-11-21`
+  prints "Nothing was produced in this window". Suite: 283 passed, 0 failed.
+
+## `GET /api/summaries/period` answers the period report (T045)
+
+- `src/app/api/summaries.py` mounts `GET /api/summaries/period?from&to` over
+  `services/summaries.py::period_summary` (T044), so a cook or an owner reads
+  production cost by dish, waste quantity and value, the four movement totals and the
+  current stock value straight from the ledger — SC-005's 30-day report needs no
+  spreadsheet. Omitting a bound leaves that side open: no parameters is the whole
+  ledger.
+- The `from`/`to` parsing moved from `api/production.py`'s private `_window_bound` into
+  `app.api.parsing.parse_window_bound` (one convention, Principle IV): bare date =
+  whole UTC day at both ends, an offset is converted to UTC, an unparseable bound is a
+  400 envelope naming the field and the two accepted spellings. `api/production.py` now
+  calls the same function, so the log and the summary cannot disagree about what a day
+  contains.
+- `waste.quantity_by_item` rows are keyed `name`, the same key `GET /api/ingredients`
+  uses for an ingredient, so a client joining the summary against the stock list needs no
+  translation.
+- Bound correction: a bound written without an offset (`from=2026-11-22`,
+  `from=2026-11-22T01:00:00`) is already a UTC wall clock and is now used unchanged.
+  Before this, `parse_window_bound` ran `astimezone(UTC)` on it, which re-zoned the naive
+  value through the machine's own timezone — on this UTC−06:00 box `from=2026-11-22`
+  became 06:00 UTC and `to=2026-11-22` became 2026-11-23 05:59:59.999999, so
+  `GET /api/production` and `GET /api/summaries/period` both dropped every run booked
+  before 06:00 UTC and swallowed the following day's. `created_at` is stored as naive UTC
+  (`app.models.utc_now`), so the comparison had to be wall-clock to wall-clock; only a
+  bound that carries an offset is converted. Pinned by `tests/unit/test_window_bounds.py`,
+  and the summary/integration fixtures now ask for the UTC day
+  (`datetime.now(UTC).date()`), not the local one, for the same reason.
+- Verified live against the seeded fixture (recovery run, with a run backdated 12 days):
+  `from=<today-30>&to=<today>` → `80 plates, "8.16"`, waste `0.500` kg butter at `"2.50"`,
+  totals `20.40 / 8.16 / 2.50 / 0.00`, ending stock `"9.74"`; appending a `5.50`/kg butter
+  price leaves every dish, waste and total figure identical (INV-5) and only moves the
+  shelf value to `"10.09"`; `from=<today>&to=<today>` reads 30 plates / `"3.06"`, the
+  backdated day alone reads 50 plates / `"5.10"`, no bounds reads the whole ledger,
+  `to=banana` is a 400 `VALIDATION_ERROR`, and an unauthenticated request is a 401.
+  Suite: 273 passed, 0 failed.
+- Verified live against the seeded fixture: `from=<today-30>&to=<today>` returns
+  `{Crêpe Classique, 50 plates, "5.10"}` (a run booked 12 days earlier plus today's),
+  waste `0.800` kg butter at `"4.00"`, totals `20.40 / 3.06 / 4.00 / 0.00` and ending
+  stock `14.84`; the same state read for `from=<today>&to=<today>` reports `2.50` wasted
+  and 30 plates only, and `from=Nov 2026` is refused with
+  `VALIDATION_ERROR`, not an empty period. Suite: 267 passed, 0 failed (the 18
+  summary failures from T044 are now green).
+
+## The period summary is computed in `services/summaries.py` (T044)
+
+- `period_summary(session, from_at=…, to_at=…)` returns exactly the four contract
+  sections — `production_cost_by_dish` (`{dish, plates, cost}` per dish, biggest cost
+  first), `waste` (`{quantity_by_item, total_value}`), `movement_totals` (`received`,
+  `produced`, `wasted`, `corrected`) and `ending_stock_value` (FR-012). Every dish,
+  waste and total figure is read from the row's stored snapshot — `ProductionEntry.total_cost_cents`
+  and `StockMovement.unit_cost_cents` — never from today's price table, so the same
+  window reads the same numbers after a price row is appended (INV-5). Only
+  `ending_stock_value` re-prices, via `costing.price_at` at `utc_now()`.
+- Boundary decisions, pinned in the module docstring rather than invented per caller:
+  movement totals are **money, unsigned** (5 kg cannot be added to 3 L, and a −0.200 kg
+  correction is 1.00 of stock that moved, not −1.00); each row is rounded with
+  `round_half_up(unit_cost_cents × |quantity| ÷ UNIT_SCALE)` before anything is summed
+  (research R3); bounds are naive-UTC instants, inclusive both sides, and a missing bound
+  leaves that side open — the bare-date → whole-day conversion is the route's job, the
+  `parse_window_bound` now shared in `api/parsing.py` (T045); `quantity_by_item` is a list
+  of `{name, unit_of_measure, quantity, value, price_unknown}` rows, one per item actually
+  wasted, so an unpriced (`price_unknown`) waste row is reported as unpriced instead of
+  as a free 0.00 (data-model §StockMovement), and it adds nothing to `total_value`.
+- Verified against the seeded fixture with the service called directly (the route is
+  T045): Scenario B + D gives one dish row `{Crêpe Classique, 30, "3.06"}`, waste
+  `0.500` butter at `2.50` plus `0.200` sugar at `0.16` = `2.66`, totals `20.40` /
+  `3.06` / `2.66` / `0.00`, and ending stock `14.68`; two corrections (`+0.500`,
+  `−0.200` at 5.00/kg) read `corrected: 3.50` and move only the stock value, to `16.18`;
+  appending a 9.00/kg butter price leaves the dishes, the waste section and all four
+  totals byte-identical while the shelf reads `22.18` (INV-5); a window with no activity
+  returns `[]`, `0.00` totals and an empty waste list; the second dish appears as its own
+  row at its own `0.02`.
+- Suite state unchanged: 249 passed / 18 failed, every failure still on the missing
+  `GET /api/summaries/period` route that T045 wires to this payload.
+
+## Recipe endpoints read their cost from `services/costing.py` (T043)
+
+- `GET /api/recipes` and `GET /api/recipes/{id}/versions` answer with `cost_per_batch`,
+  `cost_per_plate` and `margin` (FR-010, FR-011): the header at the prices in force now
+  (`utc_now()`), every history row at its own `created_at`, so version 1 still reads the
+  flour price it was saved at after a later price row (contracts §Recipes, research R4).
+- Migration, not an addition — there is no second payload builder or cost formula. Both
+  endpoints call `services/recipes.py::version_summary`, which delegates the arithmetic to
+  `services/costing.py::version_cost` (T041 cut over `api/recipes.py`'s own
+  `_version_summary`/`_recipe_header`, removed in T030, plus `stock.price_in_force` and
+  `production._line_cost_cents`); the recipe editor page and the `PUT` response use the
+  same function, so the screen and the JSON cannot disagree (Principle IV, SC-002). No
+  endpoint selects `IngredientPrice` directly anymore — only `costing.price_at` and the
+  entry-time snapshots in `stock`/`production`.
+- A recipe row with no version — unreachable through the API, since a dish is created with
+  version 1 in the same transaction — still carries the contract's cost keys as `0.00`
+  instead of omitting them, so the header's shape never varies.
+- Verified on the running demo database (`app.cli serve --port 8010`): the seeded
+  `Crêpe Classique` header reads `2.04` / `0.10` / `2.90`; after
+  `POST /api/ingredients/3/prices {"unit_cost":"5.50"}` the header reads `2.14` / `0.11` /
+  `2.89` while `GET /api/recipes/1/versions` still reports version 1 at `2.04` / `0.10` /
+  `2.90` (INV-5).
+- Suite state: `tests/contract/test_recipes_contract.py` and `tests/unit/test_costing.py`
+  green (30 passed); the whole suite is 249 passed / 18 failed, every failure on
+  `GET /api/summaries/period` — the RED state T044/T045 must close.
+
+## Costing-flow integration tests: a new price moves today, never history (T040)
+
+- `tests/integration/test_costing_flow.py` (9 tests) runs quickstart Scenarios E and F
+  in the order the quickstart runs them, at the HTTP boundary only (no service call, no
+  SQL), on the state Scenarios B and D create — the 30-plate run and the 0.500 kg butter
+  waste — because E and F read exactly those figures:
+  - Scenario E: `POST /api/ingredients/{butter}/prices` with `"5.50"` moves the current
+    cost of the dish from `2.04`/`0.10`/`2.90` to `2.14`/`0.11`/`2.89`
+    (`60 + 36 + 110 + 8 = 214` cents; `round_half_up(214 ÷ 20) = 11`), while
+    `GET /api/production` still reports the Scenario B entry at `3.06` with the same lines
+    (INV-5), the price history keeps the seeded row byte-for-byte and answers newest-first
+    (INV-2), and version 1 of the recipe is still costed `2.04` at its own `created_at`
+    (contracts §Recipes, research R4);
+  - Scenario F, same UTC day: production by dish `3.06`, waste value `2.50` (0.500 kg at
+    the 5.00 snapshot, not at today's 5.50) and `ending_stock_value` `15.44`
+    (8.500×0.60 + 3.400×0.90 + 1.200×5.50 + 0.850×0.80), cross-checked row by row against
+    the movement ledger the client can already read — the shelf is priced now, the loss
+    then, and the only difference between the two readings is `1.200 kg × 0.50 = 0.60`.
+- Boundary decisions pinned instead of guessed: the price row is posted with only
+  `unit_cost`, so `effective_from` defaults to now (which is what makes the INV-5 and
+  version-history assertions meaningful); `movement_totals` are unsigned money at
+  entry-time snapshots; the window is the whole inclusive UTC day;
+  `waste.quantity_by_item`'s shape is not enumerated by the contract, so a mapping, a
+  mapping to rows, or a list of rows are all accepted and only the figures are pinned.
+- Fixture correction found while proving the file: `_stock_value_cents` returns integer
+  cents, so the INV-5 cross-check had to compare `Decimal(format_cents(...))` against the
+  payload's money string — a raw `str()` of the cent total asserted `15.44 == 1544`.
+- RED by design (Principle II): 8 of the 9 fail today, all on the two endpoints that do
+  not exist yet — `POST/GET /api/ingredients/{id}/prices` (T042) and
+  `GET /api/summaries/period` (T044, T045) — inside the contract's 404 envelope; the one
+  green test is the seeded recipe header, already costed by T029. All 9 pass against a
+  throwaway stub of those endpoints, which was then removed; the stub is not part of the
+  source tree.
+
+## Period summary contract tests: the four figures of a period (T039)
+
+- `tests/contract/test_summaries_contract.py` (12 tests) pins
+  `GET /api/summaries/period?from&to` at the HTTP boundary before `src/app/api/summaries.py`
+  exists (T044, T045), using only endpoints the contract already guarantees
+  (`GET /api/ingredients`, `GET /api/ingredients/{id}/movements`, `GET /api/production`)
+  plus the integer primitives in `app.units`:
+  - the payload is exactly `{production_cost_by_dish, waste, movement_totals,
+    ending_stock_value}` — dish rows exactly `{dish, plates, cost}`, `waste` exactly
+    `{quantity_by_item, total_value}`, `movement_totals` exactly
+    `{received, produced, wasted, corrected}` (conformance #1), every money figure a 2 dp
+    string and every quantity a 3 dp one;
+  - FR-012, hand-checked against the seeded demo: the opening receipts total `20.40`,
+    30 plates of Crêpe Classique cost `3.06`, two losses are `2.66` (0.500 kg butter @
+    5.00 + 0.200 kg sugar @ 0.80), two corrections total `3.50` (0.500 kg and 0.200 kg at
+    the price in force), and the stock left on the shelf is `14.68`
+    (8.500×0.60 + 3.400×0.90 + 1.200×5.00 + 0.650×0.80);
+  - waste quantity and value are their own buckets: the butter a run consumed (0.200 kg)
+    never appears in `waste.quantity_by_item` (0.500 kg), the dish row keeps its recipe
+    cost of `3.06`, and no reported figure is `3.06 + 2.66 = 5.72` (spec edge case
+    "Waste vs usage");
+  - INV-5: appending a 9.00/kg butter price after the window opens leaves the dish rows,
+    the waste section and `received`/`produced`/`wasted`/`corrected` byte-identical, while
+    `ending_stock_value` re-prices to `28.48`;
+  - boundary decisions the contract leaves open, pinned explicitly rather than guessed:
+    `movement_totals` are entry-time values in money (quantities cannot be summed across
+    kg and L), unsigned; a bare date is a whole UTC day, inclusive at both ends; only
+    items actually wasted appear in `waste.quantity_by_item`; a window with no activity
+    reports empty sections and `0.00` totals; a mistyped bound is a 400 `VALIDATION_ERROR`
+    envelope naming the bound, and an anonymous request is a 401.
+- RED by design (Principle II): all 12 currently fail with the contract's 404 envelope.
+  They were proved internally sound against a throwaway stub of the endpoint, which was
+  then removed; the stub is not part of the source tree.
+- Unpriced movements (`price_unknown`) are not pinned here: the contract's summary shape
+  names no unpriced field, so surfacing them is T046's job on the reports page.
+
+## Costing unit tests: the batch total, the plate share, the margin (T038)
+
+- `tests/unit/test_costing.py` (16 tests, 22 cases) pins the arithmetic research R3/R4
+  and data-model.md state, before any costing module exists:
+  - `cost_per_batch = Σ round_half_up(unit_cost_cents × quantity_per_batch ÷ UNIT_SCALE)`
+    — the quickstart batch (1.000 kg flour @ 0.60, 0.400 L milk @ 0.90, 0.200 kg butter
+    @ 5.00, 0.100 kg sugar @ 0.80) comes to 204 cents, and each line is rounded to whole
+    cents *before* it is summed: two half-cent lines are 2 cents, not `round_half_up(1.0)`
+    = 1. Half a cent rounds up, 0.499999 rounds down, and each line is divided by its own
+    scale (kg 1 000 000, L 1 000, pieces 1): 0.400 L @ 0.90 + 3 pieces @ 0.25 = 111.
+    Costing prices the stored `quantity_per_batch` — it never applies the round-up rule
+    that production deduction uses (INV-6 keeps the two rules separate).
+  - `cost_per_plate = round_half_up(cost_per_batch ÷ plates_per_batch)`, parametrized:
+    204/20 → 10, 210/20 → 11 (the half goes up), 199/20 → 10, 1/20 → 0, 7/7 → 1.
+  - `margin = selling_price_cents − cost_per_plate`, and a loss is shown as a loss:
+    3.00 selling against a 10-cent plate is 290; 0.05 selling against a 25-cent plate is
+    −20, not 0 (FR-011).
+  - Which price is read: the current one is the greatest `effective_from`, the historical
+    one the greatest `effective_from` at or before the instant named, that boundary being
+    inclusive; two rows sharing an instant resolve to the one appended later (INV-2,
+    rows are never updated or deleted); no rows at all is `None`, and a line whose
+    ingredient has no price in force raises `MISSING_PRICE` naming that ingredient
+    (FR-014, INV-7).
+  - Costing is a read: `price_at` and `version_cost` leave the price table identical,
+    write no movement and no version, and appending a new price leaves an earlier
+    instant's answer unchanged — 204 at the version's own date, 214 after butter moves
+    from 5.00 to 5.50 (quickstart Scenario E, INV-5).
+- Interface pinned for T041: `price_at(session, ingredient_id, at) -> int | None` and
+  `version_cost(session, recipe_version, at) -> VersionCost(batch_cents, plate_cents,
+  margin_cents)`, with `at` a naive UTC datetime as `effective_from` is stored.
+  `services/recipes.py::version_cost` already computes the batch and plate halves of
+  this; T041 must move that math into `services/costing.py` and have the recipe service
+  call it rather than keep a second formula (Principle IV).
+- RED by design: `src/app/services/costing.py` (T041) does not exist, so the file fails
+  at collection with `ModuleNotFoundError`. All 22 cases were run against a throwaway
+  stub of that interface and passed, then the stub was deleted — the gap is the missing
+  module, not the fixtures.
+- Fixture detail: every test builds its own dish (`Recipe.name` is unique) and attaches
+  its lines through the `RecipeVersion.lines` relationship, so the version's id exists
+  before the lines flush.
+
+## Production entry page `GET /production` (T037)
+
+- `src/app/ui/production.py` mounts `GET /production` on `create_app`; the dashboard,
+  stock and recipe nav now link to it. There is no page-only write route: the form's
+  submit handler posts JSON to `POST /api/production` (T036), the same endpoint an API
+  client hits, so a run is checked and booked by
+  `services/production.py::log_production` and its V-1 check inside one `BEGIN
+  IMMEDIATE` transaction like any other client's (FR-008, FR-003, INV-1).
+- Nothing is computed in the browser or in the template. The picker rows are
+  `services/recipes.py::recipe_header` (the objects `GET /api/recipes` prints, costed at
+  the prices in force now), the log cards are `services/production.py::production_row`
+  (the rows `GET /api/production` returns), and the on-hand strip is
+  `services/stock.py::list_stock` — so the quantity a cook reads is the quantity the
+  `StockMovement` booked, at 3 dp, never a display rounding (INV-5, INV-6). After a
+  successful run the page reloads and re-reads from the database instead of echoing the
+  posted payload.
+- A 409 is listed, not swallowed: the contract's `details` rows (`ingredient_id`,
+  `name`, `available`, `required`) are printed as "Flour: needs 10.050 kg, only 8.500 kg
+  on hand", the unit coming from `ingredient_units` in the page module; the log is
+  untouched because nothing was written.
+- The page prints the 20 most recent runs (`RECENT_ENTRIES`) and names the rest with a
+  link to `/api/production` rather than dropping them (FR-008).
+- Fixture corrections found while proving the file: `SCENARIO_B_LINES` had milk at
+  `"0.300"` — 30 plates of the 20-plate batch is 1.5 batches of 0.400 L, so the booked
+  line is `0.600 L`; the constant now carries the unit the page prints. The shortfall
+  assertion indexes `const UNITS` with `str(ingredient_id)` because `tojson` emits JSON
+  keys as strings (JS coerces the numeric lookup on the page), and the line-cost cents
+  sum parses the number out of `"0.90 EUR"` rather than the whole cell.
+- Verified: 13 green in `tests/integration/test_production_ui.py`. Driven in a real
+  browser against a seeded demo database (`app.cli serve` on 127.0.0.1:8010, logged in
+  through `POST /auth/login`): 30 plates → the log shows `30 plate(s) of Crêpe Classique`
+  `3.06 EUR` with lines `1.500 kg / 0.600 L / 0.300 kg / 0.150 kg` and balances `8.500 kg`,
+  `3.400 L`, `1.700 kg`, `0.850 kg`; 201 plates → "Cannot log production: stock
+  insufficient for 4 ingredients" with the four shortfall rows and the 30-plate entry
+  still the only card.
+
+## Production API: `POST /api/production` and `GET /api/production?from&to` (T036)
+
+- `src/app/api/production.py` mounts on `create_app` (T036, FR-008, FR-003). It is a
+  thin adapter, not a second implementation: `POST` parses `{recipe_id, plates}` and
+  hands them to `services/production.py::log_production` (T035), which validates V-1
+  inside its own `BEGIN IMMEDIATE` transaction before the first row is written. The
+  route repeats no stock check, so a refused run cannot leave a half-written entry
+  (conformance #3); every refusal — `NOT_FOUND` for an unknown dish, `VALIDATION_ERROR`
+  for a `plates` value that is not a whole number ≥ 1, `MISSING_PRICE` for an unpriced
+  line, `INSUFFICIENT_STOCK` with one shortfall row per ingredient — reaches the client
+  through the shared envelope handler in `app/main.py`. Unknown keys in the body are
+  named back (`logging production accepts only recipe_id, plates; batch is not a field
+  of this request`) instead of surfacing Pydantic's 422.
+- `GET /api/production` answers newest-first (`created_at desc, id desc`), and both
+  bounds are inclusive and read in UTC, the zone `created_at` is stored in. A bare date
+  names a whole calendar day, so a run logged at 20:48 UTC on 2026-11-22 is inside
+  `from=2026-11-22&to=2026-11-22` rather than cut off at midnight;
+  `from=2026-11-22T14:00:00+02:00` is read as the same instant as `12:00:00Z`, and a
+  `+` that a client left unencoded (arriving as a space) is accepted as an offset. An
+  unparseable bound is refused with the two shapes a cook can copy.
+- No arithmetic happens in the route. Entries are rendered by
+  `services/production.py::production_row`, which prints the quantities, unit costs and
+  line costs the entry was written with — never a recomputation — so the log a client
+  reads and the production page (T037) a cook sees cannot disagree (INV-5), and the
+  version shown is the one the entry pinned (INV-3). `list_production` carries the dish
+  name in its query and eager-loads lines and user, so the log renders without a query
+  per row.
+- Fixture correction found while proving the file: `tests/contract/test_conformance.py`
+  logged **200** plates to force a shortage. Twenty plates of the demo batch is exactly
+  the seeded stock (10.000 kg flour, 4.000 L milk, 2.000 kg butter, 1.000 kg sugar), so
+  once the route existed that run succeeded instead of being refused. Both conformance
+  cases now ask for **201** plates, which needs 10.050 kg of flour against the 10.000 in
+  stock.
+- Verified: 57 green across `tests/unit/test_production.py`,
+  `tests/contract/test_production_contract.py`, `tests/contract/test_conformance.py`
+  and `tests/integration/test_production_flow.py`; whole suite 209 passed with only the
+  two `/api/summaries/period` failures that T040 must close. Against a live demo
+  database (`app.cli serve`, session cookie, same-origin `Origin`): `POST` 30 plates →
+  201, `total_cost "3.06"`, lines `"1.500"` kg flour at `"0.90"`, `"0.300"` kg butter at
+  `"1.50"`; a second `POST` of 1 plate → 201 `"0.10"`; the log lists `[2, 1]`;
+  `?from=<today>&to=<today>` returns both, `?to=<yesterday>` returns `[]`,
+  `?from=yesterday` → 400 `VALIDATION_ERROR`; a 409 leaves the balances untouched; an
+  unauthenticated `GET` → 401.
+
+## Production logging service (`app.services.production.log_production`) (T035)
+
+- `src/app/services/production.py` writes a production run in one `BEGIN IMMEDIATE`
+  transaction (`app.db.begin_immediate`, research R5), in the order the guarantees
+  require (FR-008, INV-1, INV-5, INV-6):
+  1. resolve the recipe and the version in force at log time — the entry pins
+     `recipe_version_id` and is never repointed (INV-3);
+  2. plan every line before any row is written: `ceil(quantity_per_batch × plates ÷
+     plates_per_batch)` through `units.ceil_quantity`, the same rule
+     `services/recipes.py::requirements` projects with (INV-6, conformance #4), plus
+     the `price_in_force` snapshot at one instant `now` shared by the quantities, the
+     line costs and the entry's `created_at` (INV-5);
+  3. check **V-1** — `IngredientStock.quantity >= quantity_used` for every line —
+     *before* the first write. Any shortfall raises `DomainError(INSUFFICIENT_STOCK)`
+     with one `{ingredient_id, name, available, required}` detail per short
+     ingredient, in recipe-line order ("Cannot log production: stock insufficient for
+     4 ingredients."), so the cook sees every missing item at once, not one;
+  4. insert the entry, flush it (its `id` is the `source_ref` on every movement), then
+     its lines and one `PRODUCTION_USAGE` movement per line through
+     `services/stock.py::apply_movement` (T019), the single stock mutation path.
+     `begin_immediate` detects the transaction this function already opened and lets
+     `apply_movement` join it rather than commit its own, so entry, lines and
+     movements commit together or not at all.
+- Refusals write nothing: unknown recipe → 404, `plates` not a whole number ≥ 1 → 400,
+  unknown user → 400 (FR-003 attribution), a line with no price row → 400 `MISSING_PRICE`
+  (FR-014 — `save_version` already blocks that, the logger refuses to invent a 0 cost
+  for an ingredient nobody has bought), insufficient stock → 409. Unit cost is booked
+  per line as `round_half_up(unit_cost_cents × quantity_used ÷ UNIT_SCALE)` and the
+  entry's `total_cost_cents` sums those already-rounded values, never the raw products
+  (research R3).
+- Verified: the 25 tests in `tests/unit/test_production.py` are green (30 plates of the
+  demo crepe deducts 1 500 000 mg flour / 600 mL milk / 300 000 mg butter / 150 000 mg
+  sugar for 306 cents; 200 plates is refused with all four shortfalls and no row written;
+  1 plate of a 3-plate batch deducts 33 334 mg). Against a demo-seeded database every
+  balance still equals the sum of its movements after a run, and the movements carry
+  `source_ref = "1"` (the entry id). `POST /api/production` still answers 404 — the HTTP
+  route is T036, which is what the 26 production contract/integration tests are waiting
+  for.
+
+## Production entry and line tables (`production_entry`, `production_line`) (T034)
+
+- `src/app/models/production.py` adds the two entities data-model.md §ProductionEntry
+  and §ProductionLine describes, so the production log has a home before the logger
+  that writes it (T035):
+  - `ProductionEntry`: `id`, `recipe_version_id` fk → `recipe_version` — the version
+    in force at log time, never repointed (INV-3, FR-007), `plates` (≥ 1; a run may
+    span several batches, the batch fraction is computed per line, not rounded here),
+    `user_id` fk → `user` (FR-003), `created_at`, and `total_cost_cents` = the sum of
+    the already-rounded line values from the price snapshots taken at log time (INV-5).
+  - `ProductionLine`: primary key is the `(production_entry_id, ingredient_id)` pair —
+    an ingredient appears at most once per entry, since duplicate lines are rejected
+    when the recipe version is saved (FR-014) — with `quantity_used` in the ingredient's
+    minor units, `unit_cost_cents` and `line_cost_cents`, all snapshots at log time.
+  - `CHECK` constraints as the second line of defence, like every other entity:
+    `plates >= 1`, `total_cost_cents >= 0`, `quantity_used > 0` (a rounded-up share of a
+    positive line quantity is never zero, INV-6), `unit_cost_cents >= 0`,
+    `line_cost_cents >= 0`. Foreign keys are enforced by the `PRAGMA foreign_keys=ON`
+    every connection carries (`app.db`).
+- Verified against the schema: the two tables create with the composite primary key and
+  the five checks; `plates = 0`, a negative total, `quantity_used = 0`, a repeated
+  (entry, ingredient) pair and unknown entry/version/user ids are all rejected by SQLite;
+  an entry logged against version 1 still points at version 1 after a save appends
+  version 2 (INV-3), and its lines round up (`ceil(100 000 ÷ 3) = 33 334 mg`) with the
+  total equal to the summed line costs.
+- `ProductionEntry.lines` and `ProductionLine.entry` are declared with
+  `back_populates`: the composite key made the two relationships look like they wrote
+  the same column twice, which SQLAlchemy warned about; ordering the lines by
+  `ingredient_id` is the stable order the unit tests key on (there is no surrogate `id`).
+- RED by design: `POST /api/production` still answers 404 — `app.services.production`
+  (T035) and `app.api.production` (T036) are the tasks that put rows into these tables.
+  The 25 unit tests in `tests/unit/test_production.py` pass against these models when a
+  throwaway stub of the pinned service interface is supplied.
+
+## Production flow integration tests: the run, the refusal, the residue (T033)
+
+- `tests/integration/test_production_flow.py` (10 tests) runs quickstart Scenarios B, C
+  and H end to end through the HTTP boundary only — no service call, no SQL — in the order
+  the quickstart runs them, so Scenario C sees exactly the state Scenario B left:
+  - **Scenario B**: 30 plates of Crêpe Classique → 201 with `total_cost` `"3.06"`, the
+    entry's own line costs summing to it, and balances flour 8.500 / milk 3.400 /
+    butter 1.700 / sugar 0.850. Every booked line is the movement that actually left
+    stock, at the price in force at log time, credited to the cook who logged it, and each
+    balance still equals its opening receipts plus the sum of its movements (INV-1, INV-5,
+    FR-003, FR-005, FR-008).
+  - **The version pin (FR-007, INV-3)**: after a `PUT` appends version 2, the next run
+    deducts version 2's quantities (3.000 kg of flour for 30 plates, not the 1.500 kg of
+    version 1) and pins its own version; the earlier entry keeps its reference, and the
+    save itself moves no stock and rewrites no ledger.
+  - **Scenario C**: 200 plates → 409 `INSUFFICIENT_STOCK` naming all four short
+    ingredients, the flour row exactly `required "10.000" / available "8.500"`, and the
+    balances, movement list and entry list identical before and after — twice over —
+    while the stock that is available is still loggable afterwards (V-1, conformance #3).
+    A recipe where only butter is short names butter alone and leaves milk untouched.
+  - **Scenario H (INV-6, conformance #4)**: 1 plate of a 3-plate batch books
+    `ceil(100 000 ÷ 3) = 33 334 mg` of flour and `ceil(100 ÷ 3) = 34 mL` of milk. The
+    litre line shows the residue exactly at 3 dp (`"-0.034"`, never `"-0.033"`); the kg
+    line is pinned by opening a dedicated ingredient at exactly 0.100 kg: two 1-plate logs
+    leave `0.033` and the third plate is refused. A truncated 33 333 mg deduction would
+    have left 33 334 mg and that third plate would have logged.
+  - The log needs a session, refuses `plates` 0, −5 and an unknown dish inside the
+    contract envelope and creates no entry for any of them (FR-013); `GET /api/production`
+    answers newest-first and a `from`/`to` window brackets the run (FR-008).
+- Deliberate non-assertions, so the file does not pre-decide what T034–T036 own: the
+  contract names neither the key carrying a line's cost nor the key carrying the quantity
+  it booked, so costs are read from `line_cost`/`cost`/`line_cost_cents` and quantities
+  from `quantity_used`/`quantity` when present; an entry's own id is required, since
+  `StockMovement.source_ref` references it.
+- Corrections found while proving the file: the residue test summed the rendered
+  movement strings (`0.033 + 0.033 = 0.066`) and expected `0.067` — the 3 dp rendering
+  cannot show a milligram, so it now asserts the refusal instead, where both `available`
+  and `required` read `"0.033"` yet the run is still a 409; the movement count in the
+  partial-shortfall test is compared against the logged entry's booked lines, not 1.
+- RED by design: `ProductionEntry`/`ProductionLine` (T034), `services/production.py`
+  (T035) and `api/production.py` (T036) do not exist, so all 10 tests currently answer
+  404 inside the contract envelope. They were run against a throwaway stub of that
+  interface — all 10 pass — so the failure is the missing endpoint, not a broken fixture.
+  Closing the gap is T034/T035/T036.
+
+## Production logging contract tests: the 409, the round-up, the pinned version (T032)
+
+- `tests/contract/test_production_contract.py` (11 tests) pins `POST /api/production`
+  and `GET /api/production` at the HTTP boundary against contracts/http-api.md
+  §Production & reports — every assertion goes through the client, never a service
+  call (Principle III):
+  - Scenario B: 30 plates of Crêpe Classique → 201 with `total_cost` `"3.06"`
+    (90 + 54 + 150 + 12 cents, the already-rounded lines summed) and balances
+    flour 8.500 / milk 3.400 / butter 1.700 / sugar 0.850; each booked line is the
+    movement that actually left stock (INV-1).
+  - **Conformance #4 / INV-6**: 1 plate of a 3-plate batch deducts milk as
+    `ceil(0.700 L × 1 ÷ 3) = 234 mL`, rendered `"-0.234"` — never the truncated
+    `"-0.233"` — and the stored movement decodes to exactly −234 mL. The kg line's
+    1 mg residue is invisible at 3 dp (33 334 mg and 33 333 mg both render
+    `"0.033"`), so there the test asserts the rendered deduction equals
+    `format_quantity(ceil_quantity(...))` and that the balance still reconciles
+    with it. Cost follows the rounded-up quantity: 21 + 2 cents → `"0.23"`.
+  - **The shortage**: 200 plates → 409 `INSUFFICIENT_STOCK`, one `details` row per
+    short ingredient shaped exactly `{ingredient_id, name, available, required}`,
+    all four lines short, including the quickstart's flour row
+    `"needs 10.000, has 8.500"`. A recipe where only flour is short reports one
+    row and leaves every other balance untouched; stock exactly equal to the
+    requirement passes (`quantity >= quantity_used`, V-1), and the next plate is
+    refused against the empty balance.
+  - **Conformance #3**: across three refused requests (200, 400, 100 000 000
+    plates) the balances, the movement list and the entry list are byte-for-byte
+    identical before and after — the refusal happens before any row is written.
+  - **The pinned version (INV-3)**: the entry exposes the version it was logged
+    against; saving a new version afterwards does not repoint the older entry.
+    Because no endpoint exposes a version row id, the reference is accepted as a
+    version number (checked against `GET /api/recipes/{id}/versions`) or as an id
+    (checked by identity: two entries against two versions differ, and entry 1
+    keeps its reference after the recipe moves on). Which version's quantities
+    were actually taken is proven from the movement rows themselves — version 2
+    has no flour line, so repointing would have deducted flour.
+  - **INV-5**: an entry keeps the price it was logged at after the ingredient is
+    re-priced (via a receipt, the only route that moves a price); a new entry
+    costs the new price.
+  - Refusals that touch nothing: `plates` 0, −3, `"thirty"`, 1.5, `null` →
+    `VALIDATION_ERROR`; an unknown dish → 404; an extra field → `VALIDATION_ERROR`;
+    a missing or foreign `Origin` → 401; all of them leave the whole observable
+    state identical. Entries come back newest-first.
+- Fixture corrections found while proving the file: `/api/ingredients/{id}/movements`
+  does not repeat the ingredient id in a row, so `_movement_rows` attaches it from
+  the balance row it fetched; "stock exactly enough" now logs 1000 plates of a
+  100-plate batch (10.000 kg, the whole shelf) instead of 100 plates (which is one
+  batch, 1.000 kg); the re-price goes through `/receipts`, since no `/prices` route
+  exists (FR-014).
+- RED by design: `src/app/api/production.py` and the production models (T034–T036)
+  do not exist yet, so all 11 tests currently answer 404 inside the contract
+  envelope. They were checked against a throwaway stub of that interface — all 11
+  pass — so the failure is the missing endpoint, not a broken fixture. Closing the
+  gap is T034/T035/T036.
+
+## Production logging unit tests: the round-up rule and the stock block (T031)
+
+- `tests/unit/test_production.py` (25 tests) pins the arithmetic the production
+  logger (T035) must perform before it is written (Principle II), against
+  data-model.md's rules for `ProductionEntry`/`ProductionLine`:
+  - one plate of a 3-plate batch that takes 100 g of flour deducts **33 334 mg**,
+    asserted against 33 333 explicitly — "the third of a gram is never silently
+    dropped" (INV-6, Scenario H). Plate counts 1–7 of a 3-plate batch are
+    parametrized, whole batches leave no residue, and for a 7-plate batch every
+    plate count is checked to be the smallest whole minor unit ≥ the exact share,
+    so the deduction can never be short; `pieces` round to whole pieces (7 eggs
+    for 3 plates → 3 for one plate).
+  - line cost is the price in force at log time times the rounded-up quantity,
+    halves up: 5 c/L × 100 mL = 0.5 cent → 1 cent; 60 c/kg × 99 999 mg = 5.99994 → 6,
+    never truncated (research R3).
+  - `total_cost_cents` sums the already-rounded line values: two half-cent lines
+    book 2 cents, not the 1 cent the unrounded sum would give.
+  - Scenario B (30 plates of the crepe) is fixed as 90 + 54 + 150 + 12 = 306 cents
+    and each balance drops by exactly the quantity the entry books (INV-1, INV-4).
+  - Every line writes one `PRODUCTION_USAGE` movement of that same quantity with
+    the snapshot price, attributed to the logging user, `source_ref` = entry id
+    (INV-5, FR-003).
+  - **V-1**: any shortfall blocks the whole entry and names every short ingredient
+    in the contract's shape `{ingredient_id, name, available, required}`
+    (`"8.500"` / `"10.000"`), not just the first; the refused entry leaves no
+    entry row, no movement row and no balance change (conformance #3). Stock
+    exactly equal to the requirement passes (`>=`), and `plates` must be ≥ 1
+    (`VALIDATION_ERROR`).
+  - The requirement projection and the logged deduction are the same integers:
+    `requirements(version, 7)` renders the exact quantity each line deducted
+    (conformance #4).
+- RED by design: `app.models.production` and `app.services.production` (T034/T035)
+  do not exist yet, so collection fails with `ModuleNotFoundError`. Checked
+  against a throwaway stub of that interface — all 25 pass once it exists — so the
+  failure is the missing implementation, not a broken fixture.
+- `errors.DomainError.details` (and `envelope`) now accept `list[object]`: the
+  shortfall rows are objects, validation refusals stay plain strings, and both
+  share one envelope shape (contracts/http-api.md §Error format).
+
+## Recipe editor and version history (`GET /recipes`, `GET /recipes/{id}`) (T030)
+
+- `/recipes` lists every dish with its current version's batch size, selling price,
+  cost per batch, cost per plate and margin, and carries the "New dish" form: name,
+  plates per batch, price per plate and ingredient lines. Filling it in and saving
+  creates version 1 — a dish reaches production from an empty catalog with no
+  developer contact and no restart (SC-004).
+- `/recipes/{id}` is the editor for one dish. Every save posts JSON to
+  `PUT /api/recipes/{id}` — the same endpoint an API client uses — so the screen has
+  no second write path (INV-1), and it appends version N+1 instead of editing the
+  version in force (FR-007, INV-3). The page then re-reads the dish from the
+  database, so the `current` badge is the server's `Recipe.current_version_id`, not
+  what the browser just sent, and the history below lists every version newest first
+  with the in-force one marked and the older ones still showing their own quantities.
+- Each history row is costed at the prices in force on the date that version was
+  saved, while the catalog row is costed at today's: butter going from 5.00 to 10.00
+  /kg moves the catalog's cost per batch but not version 1's (research R4). Both
+  figures come from `services/recipes.py::version_summary`, the renderer the recipe
+  API uses, so the page and the JSON cannot disagree about the same dish (SC-002).
+- The ingredient picker in each line prints the unit cost in force and says `no
+  price recorded (FR-014)` for an ingredient nobody has bought yet, so the cook sees
+  the missing price before the save is refused rather than after; a refused save
+  names the ingredient and changes nothing.
+
+## Recipe API: versions, costs and plate projections (`/api/recipes`) (T029)
+
+- `GET /api/recipes` now lists every dish with its current version's
+  `cost_per_batch`, `cost_per_plate` and `margin` computed from the prices in force
+  right now, so raising butter's unit cost changes the per-plate figure in the same
+  session (Scenario E: 2.04 / 0.11 / 2.89 after 5.00 → 5.50).
+- `POST /api/recipes` creates a dish at version 1 and `PUT /api/recipes/{id}`
+  appends version N+1 — a save never edits a version, so an entry logged against
+  version 1 keeps version 1's quantities (FR-007, INV-3). A save refused with
+  `MISSING_PRICE` leaves nothing behind: no recipe row, no version, no movement.
+- `GET /api/recipes/{id}/versions` costs each version at its own `created_at`, not
+  at today's price, and `POST /api/recipes/{id}/requirements {plates}` projects
+  per-plate quantities with the same `ceil_quantity` round-up the production logger
+  uses, so a projection is exactly what logging the batch will deduct (INV-6).
+- All quantity and money fields in the request bodies are validated in one place
+  (`api/parsing.py`, shared with the ingredient routes): a quantity finer than 3 dp
+  or a money amount finer than 2 dp is refused by name, never silently rounded.
+
+## Stock entry forms and ledger on `GET /stock` (T024)
+
+- Each ingredient on the stock page now has three forms — receipt (quantity, unit
+  cost, optional supplier), waste (quantity, reason) and correction (signed
+  adjustment, optional reason) — that post JSON straight to
+  `/api/ingredients/{id}/receipts|waste|corrections`. There is no page-only write
+  route: every entry goes through `services/stock.py::apply_movement` exactly as
+  an API client's request does, so the page inherits the same validation and the
+  same rejection messages (INV-1, FR-002, FR-003).
+- Under each form the page prints the item's movement ledger, newest first: the
+  stored signed quantity, the price in force at entry (or `no price recorded`),
+  the staff member who entered it and the stored ISO-8601 timestamp. Rows are
+  built by the one `movement_row` renderer the POST response and
+  `GET /api/ingredients/{id}/movements` use, so the ledger on screen and the ledger
+  in the JSON are the same rows — nothing is re-derived or rounded for display
+  (FR-003, FR-005).
+- The newest 20 movements are shown and the rest are linked, never dropped: the
+  summary line states the total movement count, and the sum of the printed
+  quantities equals the balance above it (SC-002).
+
+## Stock overview page (`GET /stock`)
+
+- One screen now shows every ingredient's balance, unit of measure, minimum level
+  and a `Low stock` / `Enough` badge — the comparison with the minimum is made by
+  the server, so nobody has to do the arithmetic (SC-001, FR-004).
+- Items below their minimum are listed first and tinted, so the reordering list is
+  readable at a glance; the header line counts them (`4 item(s) on file, 1 item(s)
+  below minimum`).
+- The page renders the same rows the API returns: `api/ingredients.py` and
+  `ui/stock.py` both build them from `services/stock.py::list_stock`, so a balance
+  cannot read differently on the two (SC-002).
+- `/stock` requires a staff session; anonymous requests get the `UNAUTHORIZED`
+  envelope. `crePOS` dashboard links to it.

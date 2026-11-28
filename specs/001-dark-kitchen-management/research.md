@@ -8,9 +8,15 @@ boring, proven technology; no abstractions without a testability or reuse need.
 
 ## R1: Language, framework, and project shape
 
-- **Decision**: Python 3.12, FastAPI, single web application combining a JSON
+- **Decision**: Python 3.13.18 (pinned in `mise.toml`, venv created by mise; the
+  original 3.12 choice is superseded by constitution v1.1.0 *Tooling &
+  Environment (mise)* — same interpreter family, deliberate pin), FastAPI, single web application combining a JSON
   API and server-rendered pages in one process. Project type: `web-service`
   with embedded UI.
+- **Server process**: `uvicorn` (pinned in `requirements.txt`). FastAPI is a library,
+  not a server, and the standard library has no ASGI server, so `mise run crepos serve`
+  has no dependency-free way to listen. One worker process, per `002-db-backup` R1:
+  more workers multiply SQLite write contention for no gain at this scale.
 - **Rationale**: One language and one test suite (Principle V — one CI gate).
   FastAPI gives typed request/response validation (Pydantic v2) which is where
   most stock/costing input errors would surface; Jinja2 templates avoid a
@@ -146,7 +152,26 @@ boring, proven technology; no abstractions without a testability or reuse need.
 - **Alternatives considered**: any external cache/queue — rejected as dead weight
   at this scale.
 
+## R9: Test and lint tooling (dev-only dependencies)
+
+- **Decision**: `pytest` for the unit / integration / contract suites, `httpx`
+  as the HTTP client behind the FastAPI test client, `ruff` as the lint gate.
+  All three are dev-only and pinned with exact `==` versions in
+  `requirements.txt` (T002).
+- **Rationale**: pytest is the runner the CI gate invokes (Principle V). FastAPI's
+  `TestClient` is built on httpx, so integration tests drive the real ASGI
+  request/response path against a throwaway SQLite file — no mock transport,
+  which is what makes Principle III's "meaningful integration coverage" real
+  rather than a call-shape assertion. ruff is one fast, zero-config binary that
+  `mise run lint` (`ruff check src tests`) can gate a PR on.
+- **Alternatives considered**: `unittest` — rejected, no fixture/parametrize
+  ergonomics for the per-story red→green pairs required by Principle II;
+  `requests` — rejected, httpx already ships with the FastAPI test client, two
+  HTTP clients would be redundant; `mypy` / `black` — rejected for v1, ruff's
+  checks satisfy the lint gate without a second tooling dependency (adding them
+  later is a separate, justified change per the dependency rule).
+
 ## Unresolved items
 
-None. Every Technical Context field in plan.md has a concrete value; R1–R8
+None. Every Technical Context field in plan.md has a concrete value; R1–R9
 cover all of them.

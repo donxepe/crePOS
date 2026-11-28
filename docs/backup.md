@@ -82,7 +82,7 @@ to the destination box. Nothing else runs on the host.
 4. Start the container; startup config/schema checks must pass against the
    restored file (fail fast, not at request time).
 5. **Built-in sanity check**: the app's own reconciliation invariant (data-model
-   INV-1) is the post-restore test. Run `pytest -q tests/contract`, or without CI
+   INV-1) is the post-restore test. Run `mise run crepos backup-verify <restored-file>` (or `pytest -q tests/contract`), or without CI
    access spot-check that a few ingredients' displayed balances equal their
    movement-history sums. Mismatch → the copy was corrupt; restore the previous
    one, do not serve from it.

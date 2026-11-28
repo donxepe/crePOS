@@ -1,0 +1,620 @@
+/*
+ * crePOS — single stylesheet for every staff page (feature 003, research R4/R5/R10/R13).
+ * Mobile-first: base styles are the phone layout; one breakpoint (43.75rem = 700px)
+ * restores the table columns. Colours are custom properties so the light and dark
+ * palettes come from one set of values; every text/background pair below is ≥ 4.5:1.
+ */
+
+/* ---------------------------------------------------------------- palette */
+:root {
+  color-scheme: light dark;
+
+  --bg: #ffffff;
+  --surface: #ffffff;
+  --surface-alt: #f4f7fa;
+  --text: #1f2329;          /* on --bg: 15.3:1 */
+  --strong: #38424d;        /* on --bg: 10.2:1 */
+  --muted: #5a6270;         /* on --bg: 6.1:1 */
+  --link: #3b5569;          /* on --bg: 7.8:1 */
+  --focus: #15619f;         /* on --bg: 6.5:1 */
+  --border: #d8dde3;
+  --border-soft: #e6eaef;
+  --field-border: #c3ccd4;
+
+  --danger: #b3261e;        /* on --bg: 6.5:1 */
+  --success: #245c3a;       /* on --bg: 7.9:1 */
+  --note: #6a4c14;          /* on --bg: 7.9:1 */
+
+  --danger-bg: #fdf0ef;     /* is-low rows, shortfall items; --text on it: 14.0:1 */
+  --danger-edge: #e2c3c0;
+
+  --badge-danger-bg: #b3261e;   /* --badge-danger-text on it: 6.5:1 */
+  --badge-danger-text: #ffffff;
+  --badge-ok-bg: #e9eef2;       /* --badge-ok-text on it: 8.7:1 */
+  --badge-ok-text: #38424d;
+  --badge-current-bg: #245c3a;  /* --badge-current-text on it: 7.9:1 */
+  --badge-current-text: #ffffff;
+  --badge-warn-bg: #f3e8c8;     /* --badge-warn-text on it: 6.5:1 */
+  --badge-warn-text: #6a4c14;
+
+  --button-bg: #3b5569;         /* --button-text on it: 7.8:1 */
+  --button-text: #ffffff;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #12161b;
+    --surface: #171d24;
+    --surface-alt: #1a2129;
+    --text: #e8ecf1;          /* on --bg: 14.9:1 */
+    --strong: #c8d2dd;        /* on --bg: 11.1:1 */
+    --muted: #a8b2c0;         /* on --bg: 8.5:1 */
+    --link: #a9c9e8;          /* on --bg: 11.9:1 */
+    --focus: #8fc1ea;         /* on --bg: 9.6:1 */
+    --border: #333f4b;
+    --border-soft: #2a333d;
+    --field-border: #4b5866;
+
+    --danger: #ff8a80;        /* on --bg: 7.9:1 */
+    --success: #9ed7b4;       /* on --bg: 11.1:1 */
+    --note: #e6c98a;          /* on --bg: 11.3:1 */
+
+    --danger-bg: #2b1a17;     /* --text on it: 11.3:1 */
+    --danger-edge: #5c3530;
+
+    --badge-danger-bg: #5c1d17;   /* --badge-danger-text on it: 10.5:1 */
+    --badge-danger-text: #ffe2df;
+    --badge-ok-bg: #263139;       /* --badge-ok-text on it: 9.7:1 */
+    --badge-ok-text: #d5dde6;
+    --badge-current-bg: #1d4a30;  /* --badge-current-text on it: 10.1:1 */
+    --badge-current-text: #ffffff;
+    --badge-warn-bg: #4a3a14;     /* --badge-warn-text on it: 8.0:1 */
+    --badge-warn-text: #f0d9a3;
+
+    --button-bg: #15364f;         /* --button-text on it: 10.4:1 */
+    --button-text: #e8ecf1;
+  }
+}
+
+/* ---------------------------------------------------------------- base */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+/* Pages and the stock filter toggle this attribute; display rules below must
+   never resurrect a hidden element (contracts/pages.md §5, research R11). */
+[hidden] {
+  display: none !important;
+}
+
+html {
+  font-size: 100%; /* rem tap sizes scale with browser text zoom (200 % contract) */
+}
+
+body {
+  margin: 1rem 0.75rem 2rem;
+  background: var(--bg);
+  color: var(--text);
+  font-family: system-ui, sans-serif;
+  line-height: 1.45;
+  overflow-wrap: break-word; /* long names and messages never force scroll (R5) */
+}
+
+h1 {
+  font-size: 1.35rem;
+  margin: 0.5rem 0 0.75rem;
+}
+
+h2 {
+  font-size: 1.05rem;
+  margin: 0.9rem 0 0.4rem;
+}
+
+h3 {
+  font-size: 0.95rem;
+  margin: 0 0 0.35rem;
+}
+
+p {
+  margin: 0.4rem 0;
+}
+
+main {
+  max-width: 56rem;
+}
+
+/* ------------------------------------------------------------- header/nav */
+header {
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 1rem;
+  padding-bottom: 0.6rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1rem;
+  align-items: baseline;
+}
+
+header .product {
+  font-weight: 700;
+  /* SC-006: the brand link is a control too — ≥ 44 px tap height */
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+}
+
+nav {
+  font-size: 0.9rem;
+  color: var(--muted);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.9rem;
+}
+
+nav a {
+  color: var(--link);
+  text-decoration: none;
+  /* SC-006: every interactive control ≥ 44 px on a side at phone width */
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  padding: 0 0.35rem;
+}
+
+nav a[aria-current="page"] {
+  color: var(--text);
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.signed-in {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+a {
+  color: var(--link);
+}
+
+/* ---------------------------------------------------------------- tables */
+table {
+  border-collapse: collapse;
+  width: 100%;
+  max-width: 56rem;
+  margin-top: 0.75rem;
+}
+
+/* Phone layout (base): every row restacks to a labelled block, no wrapper
+   horizontal scroll — the column label is the td's own ::before (research R5). */
+thead {
+  display: none;
+}
+
+tbody {
+  display: block;
+}
+
+tr {
+  display: block;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  margin-bottom: 0.6rem;
+  padding: 0.2rem 0;
+}
+
+td,
+th {
+  text-align: left;
+}
+
+td {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.75rem;
+  padding: 0.45rem 0.75rem;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+tr td:last-child {
+  border-bottom: 0;
+}
+
+td::before {
+  content: attr(data-label, "");
+  flex: 0 0 auto;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* Desktop (≥ 700 px): the same rows read as ordinary table columns again. */
+@media (min-width: 43.75rem) {
+  thead {
+    display: table-header-group;
+  }
+
+  tbody {
+    display: table-row-group;
+  }
+
+  tr {
+    display: table-row;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    margin-bottom: 0;
+    padding: 0;
+  }
+
+  td,
+  th {
+    display: table-cell;
+    padding: 0.5rem 0.6rem;
+  }
+
+  tr td {
+    border-bottom: 1px solid var(--border);
+  }
+
+  tr:last-child td {
+    border-bottom: 0;
+  }
+
+  td::before {
+    content: none;
+  }
+
+  th {
+    font-size: 0.8rem;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+}
+
+/* Long names wrap inside the column instead of pushing the table wide. */
+td.name,
+td .name,
+.item h3,
+article.run h3 {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+/* Figures: tabular digits so columns of amounts line up. */
+td.money,
+td.count,
+td.quantity,
+td.minimum,
+.balance,
+figure strong,
+.movement-quantity {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Negative margins stay red AND keep the server-printed leading "-" text —
+   the minus is the load-bearing cue (research R10); never replace it. */
+td.negative {
+  color: var(--danger);
+  font-variant-numeric: tabular-nums;
+}
+
+tr.is-low {
+  background: var(--danger-bg);
+}
+
+/* --------------------------------------------------------------- controls */
+input:not([type="hidden"]),
+select,
+button {
+  font: inherit;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--field-border);
+  border-radius: 8px;
+  min-height: 2.75rem; /* 44 px tap dimension at every width (research R13) */
+  padding: 0.45rem 0.7rem;
+}
+
+button {
+  background: var(--button-bg);
+  border-color: var(--button-bg);
+  color: var(--button-text);
+  font-weight: 600;
+  cursor: pointer;
+  min-width: 2.75rem;
+}
+
+button.ghost,
+.add-line,
+.remove-line {
+  background: var(--surface-alt);
+  border-color: var(--field-border);
+  color: var(--strong);
+}
+
+button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+:focus-visible {
+  outline: 3px solid var(--focus); /* ≥ 2 px focus ring (research R13) */
+  outline-offset: 2px;
+}
+
+label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+input,
+select {
+  max-width: 100%;
+}
+
+/* ------------------------------------------------------------------ cards */
+.item,
+.entry,
+.editor,
+article.run,
+article.version,
+.totals .figure {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  padding: 0.9rem 1rem;
+  margin-top: 1rem;
+  max-width: 56rem;
+}
+
+article.version.is-current {
+  border-color: var(--success);
+}
+
+.item h3 .balance {
+  color: var(--strong);
+  font-weight: 600;
+}
+
+article.run p.meta,
+.version p {
+  margin: 0.2rem 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+article.run p.meta strong {
+  color: var(--text);
+}
+
+/* ----------------------------------------------------------------- badges */
+.badge {
+  display: inline-block;
+  padding: 0.25rem 0.6rem;
+  border-radius: 6px;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.badge.low {
+  background: var(--badge-danger-bg);
+  color: var(--badge-danger-text);
+}
+
+.badge.ok,
+.badge.older {
+  background: var(--badge-ok-bg);
+  color: var(--badge-ok-text);
+}
+
+.badge.current {
+  background: var(--badge-current-bg);
+  color: var(--badge-current-text);
+}
+
+.badge.unpriced {
+  background: var(--badge-warn-bg);
+  color: var(--badge-warn-text);
+}
+
+/* ------------------------------------------------------------------ forms */
+form.movement,
+form.production,
+form.recipe,
+form.window {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: flex-end;
+  margin: 0.5rem 0;
+}
+
+/* The dish picker's longest option must not widen the form past the viewport
+   (FR-007, US3 scenario 1): flex items shrink below their intrinsic content
+   size, and the picker's own width follows the row, not the option text. The
+   picker gets the larger share so the chosen dish stays readable. */
+form.production label {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+form.production label:has(select) {
+  flex: 2 1 0;
+}
+
+form.production select,
+form.production input {
+  width: 100%;
+}
+
+/* The message region and the shortfall list get a row of their own. */
+form.production .production-status,
+form.production ul.shortfall {
+  flex-basis: 100%;
+}
+
+.lines {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: flex-end;
+  width: 100%;
+}
+
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: flex-end;
+}
+
+/* ------------------------------------------------------- message regions */
+[role="status"],
+.status,
+.movement-status,
+.production-status,
+.recipe-status {
+  margin: 0.4rem 0 0;
+  font-size: 0.9rem;
+  min-height: 1.3em; /* refusal text has a home at 360 px (contracts §6) */
+}
+
+.status.error,
+.movement-status.error,
+.production-status.error,
+.recipe-status.error {
+  color: var(--danger);
+}
+
+.status.ok,
+.movement-status.ok,
+.production-status.ok,
+.recipe-status.ok {
+  color: var(--success);
+}
+
+ul.shortfall {
+  list-style: none;
+  margin: 0.5rem 0 0;
+  padding: 0;
+}
+
+ul.shortfall li {
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--danger-edge);
+  background: var(--danger-bg);
+  border-radius: 6px;
+  font-size: 0.85rem;
+  margin-bottom: 0.4rem;
+}
+
+/* ---------------------------------------------------------------- history */
+details {
+  margin-top: 0.6rem;
+}
+
+summary {
+  font-size: 0.85rem;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+ol.history,
+ol.unpriced-list,
+.version ul.lines-list {
+  list-style: none;
+  margin: 0.6rem 0 0;
+  padding: 0;
+}
+
+ol.history li,
+ol.unpriced-list li,
+.version li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.5rem;
+  padding: 0.4rem 0;
+  border-bottom: 1px solid var(--border-soft);
+  font-size: 0.85rem;
+}
+
+.movement-type {
+  font-weight: 600;
+}
+
+.movement-cost,
+.movement-user,
+.movement-ref,
+.movement-time,
+.movement-item {
+  color: var(--muted);
+}
+
+/* ---------------------------------------------------------------- reports */
+.totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-top: 0.75rem;
+}
+
+.totals .figure {
+  margin-top: 0;
+  padding: 0.5rem 0.8rem;
+}
+
+.totals .figure span {
+  display: block;
+  font-size: 0.75rem;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.totals .figure strong {
+  font-size: 1.05rem;
+}
+
+.presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin-top: 0.5rem;
+  font-size: 0.85rem;
+}
+
+.stock-total {
+  margin-top: 0.75rem;
+}
+
+.note {
+  font-size: 0.85rem;
+  color: var(--note);
+  margin-top: 0.6rem;
+}
+
+/* -------------------------------------------------------------- utilities */
+.empty,
+.older {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.older {
+  margin-top: 0.5rem;
+}
+
+.unit {
+  color: var(--muted);
+  font-size: 0.85rem;
+}

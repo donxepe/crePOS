@@ -1,0 +1,20 @@
+# crePOS dependencies — every entry is pinned with an exact `==` version and
+# justified in specs/001-dark-kitchen-management/research.md (R1, R2 runtime;
+# R9 dev tooling) and plan.md. Install ONLY via `mise run install` into the
+# mise-created .venv
+# (constitution §Tooling & Environment); transitive versions resolve from these
+# pins and can be snapshotted with `mise run freeze`.
+
+# Runtime
+fastapi==0.163.2       # R1: single process for JSON API + server-rendered UI
+uvicorn==0.54.0        # R1: the ASGI server `crepos serve` runs the app on; FastAPI ships
+                       # no server and the standard library has no ASGI one (002 research R1
+                       # already fixes the deployment shape as one uvicorn worker process)
+sqlalchemy==2.1.9      # R2: ORM over the single SQLite file (WAL)
+jinja2==3.1.6          # R1: staff UI templates, no second client codebase
+pydantic==2.14.3       # R1: FastAPI request/response validation
+
+# Dev / test
+httpx==0.28.1          # integration test client (TestClient transport)
+pytest==9.2.0          # unit + integration + contract suites
+ruff==0.17.5           # lint gate invoked by `mise run lint` / CI

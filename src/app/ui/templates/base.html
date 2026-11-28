@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  {#
+    Inheritance root for every staff page (contracts/pages.md §2, research R4).
+    Owns <head>, the header/nav, the page-level message region and the <main>
+    wrapper; each page template supplies its own title and content blocks.
+    Exactly one stylesheet and one defer script are linked here — no page may
+    inline a <style> or a <script> (contracts/pages.md §2).
+  #}
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#12161b" media="(prefers-color-scheme: dark)">
+    <link rel="stylesheet" href="/static/app.css">
+    <script src="/static/app.js" defer></script>
+    <title>{% block title %}{% endblock %} — crePOS</title>
+  </head>
+  <body>
+    <header>
+      <a class="product" href="/">crePOS</a>
+      <nav>
+        <a href="/stock"{% if page == "/stock" %} aria-current="page"{% endif %}>Stock</a>
+        <a href="/recipes"{% if page == "/recipes" %} aria-current="page"{% endif %}>Recipes</a>
+        <a href="/production"{% if page == "/production" %} aria-current="page"{% endif %}>Production</a>
+        <a href="/reports"{% if page == "/reports" %} aria-current="page"{% endif %}>Reports</a>
+      </nav>
+      {% if user %}
+        <span class="signed-in">{{ user.display_name }}</span>
+        {# FR-005: posts /auth/logout (204) then navigates to /signin; app.js owns the post. #}
+        <form class="sign-out" action="/auth/logout" data-method="POST">
+          <button type="submit" class="ghost">Sign out</button>
+        </form>
+      {% endif %}
+    </header>
+
+    {# One message region per page (contracts/pages.md §2, §6): success and
+       failure text lands here; app.js falls back to it when a form has no
+       region of its own. #}
+    <div id="page-status" role="status"></div>
+
+    <main>
+      {% block content %}{% endblock %}
+    </main>
+  </body>
+</html>

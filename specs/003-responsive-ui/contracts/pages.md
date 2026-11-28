@@ -1,0 +1,120 @@
+# Phase 1 Contract: Staff Pages
+
+The interface this feature changes is the browser surface, so the contract it must hold is
+a page contract, not an endpoint contract. The JSON API contract is
+[`specs/001-dark-kitchen-management/contracts/http-api.md`](../../001-dark-kitchen-management/contracts/http-api.md)
+and is **not modified by this feature**: same routes, same payloads, same envelope, same
+Origin rule, same cookie attributes. Everything below is additive to it.
+
+## 1. Page routes
+
+| Route | Session required | Anonymous request | Response |
+|---|---|---|---|
+| `GET /` | optional | renders normally | landing page: links, currency, signed-in name when a session exists, count of items below minimum, backup placeholder |
+| `GET /signin` | no | renders normally | sign-in page; accepts `?next=<absolute path>` (§3) |
+| `GET /stock` | yes | `Accept` includes `text/html` → `303` to `/signin?next=/stock`; otherwise `401` `UNAUTHORIZED` envelope | stock page |
+| `GET /recipes` | yes | as above, `next=/recipes` | recipe catalogue |
+| `GET /recipes/{id}` | yes | as above, `next=/recipes/{id}`; unknown id → page states the dish is unknown | recipe editor |
+| `GET /production` | yes | as above, `next=/production` | production page |
+| `GET /reports` | yes | as above, `next=/reports` (query string preserved) | reports page |
+
+`GET /static/app.css` and `GET /static/app.js` need no session and are cacheable.
+
+The `Accept` negotiation is the whole change to auth behaviour (research R2): a request
+that does not ask for HTML — including every API client and every existing test request,
+which send no `Accept` header — keeps receiving the `401` envelope exactly as
+`http-api.md §Auth` documents it. The Origin guard is untouched and still applies to every
+`POST`/`PUT`/`PATCH`/`DELETE`, including the sign-in post.
+
+## 2. Every page's shared shell
+
+| Element | Contract |
+|---|---|
+| `meta name="viewport"` | `width=device-width, initial-scale=1` (already present; required on all five pages) |
+| `meta name="theme-color"` + `color-scheme` | declares support for a light and a dark device theme |
+| Stylesheet | exactly one link: `/static/app.css`; no page may inline a `<style>` block |
+| Script | exactly one script: `/static/app.js`, `defer` |
+| Header | product name, the four destinations, the current page marked with `aria-current="page"`, the signed-in display name, and a sign-out control |
+| Message region | one element per page with `role="status"` that carries success and failure text |
+| Heading order | one `<h1>` per page, no skipped level |
+| Page title | `<page> — crePOS`, matching the today's titles |
+
+## 3. Sign-in page contract
+
+| Item | Contract |
+|---|---|
+| Fields | exactly two: `login_name` (text) and `password` (`type="password"`, `autocomplete="current-password"`), plus one submit control |
+| Request | `POST /auth/login` with `content-type: application/json` and the browser-supplied `Origin`; body `{"login_name": …, "password": …}` |
+| Success | `200` with `{"user": {id, login_name, display_name}}` and the session cookie → navigate to `next`, default `/` |
+| Failure | `401` → the page states "Login name or password is not recognised." (the endpoint's message, unaltered), keeps the typed `login_name`, focus returns to the password field, and the page remains at `GET /signin` |
+| `next` | absolute path only (§ below); an absolute or protocol-relative URL is ignored and `/` is used |
+| Sign-out | `POST /auth/logout` (`204`), then navigate to `/signin` |
+
+`next` acceptance rule — the value must begin with a single `/`, must not begin with `//`,
+must contain no scheme or authority, and must not be `/signin`. This is the redirect's
+guard against an open-redirect (research R3).
+
+## 4. Markup hooks the pages expose
+
+The rewrite keeps these hooks identical in meaning — the existing integration tests parse
+them, and the stylesheet styles them. `data-label` is the only new attribute, and it is
+presentation-only.
+
+| Page | Hook | Meaning |
+|---|---|---|
+| stock | `tr.stock-row` (+ `is-low` on the row), `td.name`, `td.quantity`, `td.minimum`, `td.status`, `.badge.low` / `.badge.ok` | one balance row per ingredient, low items first |
+| stock | `article.item[data-ingredient-id]`, `form.movement[action][data-kind]` with `data-kind` ∈ `receipts`, `waste`, `corrections`, input names exactly the endpoint's fields | one entry panel per ingredient, three forms |
+| stock | `details` (+ `open` only when the item is below minimum), `ol.history`, `li.movement[data-movement-id][data-type]` with `span.movement-type`, `span.movement-quantity`, `span.movement-cost`, `span.movement-user`, `time.movement-time`, `span.movement-ref` | the ledger behind the balance, newest 20, rest linked |
+| stock | text `"{n} item(s) on file, {m} item(s) below minimum"` | server-computed counts, never recomputed client-side |
+| recipes | `tr.dish[data-recipe-id]`, `td.count`, `td.money`; `article.version.is-current[data-version]`; `form.recipe[action][data-method]`; `div.line` with `select[name=ingredient]` and `input[name=quantity]` | catalogue, current version, editor, one row per line |
+| production | `form.production[action="/api/production"][data-method="POST"]`, `select[name=recipe_id][data-batch]`, `input[name=plates]`, `ul.shortfall`; `tr.balance-row[data-ingredient-id]`; `article.run[data-entry-id]` with `tr.run-line` cells and `a[href="/api/production"]` | run form, deduction preview, shortfall list, balances, recent runs |
+| reports | `tr.dish-row[data-recipe-id]` with `td.money` and `td.negative`; `form.window[method=get][action=/reports]` with `input[name=from|to][type=date]`; preset links `/reports?from=…&to=…`; `tr.production-row[data-dish]`, `tr.waste-row[data-item]`, `div.figure[data-type]`, `tr.stock-value-row[data-item]`, `span.badge.unpriced`, `time.movement-time` | dish costs, window, period figures, stock value |
+| landing | `#backup-status` containing a paragraph (no empty child divs), the four destination links, the signed-in name, the low-stock count as a link to `/stock` | entry point |
+
+Form actions and field names stay exactly the JSON endpoint's payload keys
+(`test_stock_overview.py:206-220`, `test_recipes_ui.py`, `test_production_ui.py:163-169`).
+A page never displays a figure it computed itself (FR-012).
+
+## 5. Responsive and accessibility contract
+
+| Item | Contract | Source |
+|---|---|---|
+| Smallest viewport | 360 px wide: no horizontal scrolling on any page, table or message; nothing clipped | FR-007, SC-001 |
+| Breakpoint | one layout, restacked tables below ~700 px via `td::before` labels driven by `td[data-label]`; ≥ 700 px the same rows read as table columns | research R5 |
+| Touch targets | inputs, selects and buttons ≥ 44 px in the tap dimension at phone width, with visible focus | FR-008, SC-006 |
+| Numeric input | decimal fields keep `inputmode="decimal"`; plate counts stay `type="number" min="1"` | FR-008, research R13 |
+| Contrast | ≥ 4.5:1 for body and label text in both a light and a dark theme | FR-019, SC-007 |
+| Non-colour cues | `Low stock` / `Enough` text, the `is-low` class, the leading `-` on a negative margin | FR-019 |
+| Text scaling | legible and non-overlapping at a 200 % browser text zoom | spec edge case |
+| Without JavaScript | every figure, table, link and the sign-in page still render; only form submission and the stock filter need JS | plan Constraints |
+
+## 6. Refusal display contract
+
+Any non-2xx answer from a page's own request is shown in the page's `role="status"`
+region: the endpoint's message verbatim plus every `details` line, including a
+multi-ingredient `INSUFFICIENT_STOCK` list and a `MISSING_PRICE` ingredient name. The
+message must be fully readable at 360 px and must state that nothing was recorded
+(FR-015). A `401` on a submission is additionally answered with a link to
+`/signin?next=<current path>` and the pending values preserved (§7) (FR-004).
+
+While a submission is in flight the form's submit control is disabled and the message
+region states the entry is being recorded; a refused answer re-enables the control with
+the typed values kept and the message replaced by the refusal (FR-024).
+
+## 7. Pending-entry contract
+
+On a `401` from a form submission the page stores `{kind, ingredient_id, fields}` for that
+page, shows the expired-session message, and links to sign-in. Reloading that page after a
+successful sign-in refills the matching form from the stored values and clears the entry.
+A successful submission clears any stored entry for that page.
+
+## 8. Unchanged guarantees
+
+- Figures are the stored values: balances, movement quantities, costs, margins, totals are
+  printed exactly as the services produce them, in the configured currency (spec 001
+  exactness, FR-022, SC-010).
+- Attribution: every movement and run names the staff member who entered it.
+- The `HttpOnly` cookie stays unreadable by the page's own script; the script never
+  handles credentials beyond posting the sign-in form.
+- `GET /stock` stays under 500 ms p95 at 10 concurrent staff sessions
+  (`tests/integration/test_performance.py:600-603`).

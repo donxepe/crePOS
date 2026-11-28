@@ -1,0 +1,238 @@
+<!doctype html>
+{#
+  The reports page (T046; FR-012, SC-005, SC-004, SC-002; INV-5; FR-021;
+  data-model `price_unknown`; rewritten for feature 003 by T017).
+
+  Extends `base.html` — the shell owns `<head>`, the header/nav with
+  `aria-current`, the message region and the one stylesheet / one defer
+  script (contracts/pages.md §2), so this page carries no inline
+  `<style>`/`<script>`: every figure, table, link and the window picker
+  render without JavaScript (plan Constraints).
+
+  Every markup hook the integration tests parse is kept identical in
+  meaning (contracts/pages.md §4, research R5):
+  `tr.dish-row[data-recipe-id]` with `td.money` / `td.negative`,
+  `form.window[method=get][action=/reports]` with `input[name=from|to][type=date]`
+  echoing the bounds just read, preset links `/reports?from=…&to=…`,
+  `tr.production-row[data-dish]`, `tr.waste-row[data-item]`,
+  `div.figure[data-type]`, `tr.stock-value-row[data-item]`,
+  `span.badge.unpriced`, and the unpriced list's
+  `span.movement-type` / `span.movement-quantity` / `span.movement-item`
+  plus `time.movement-time`. `data-label` on the cells is presentation-only
+  metadata for the restacked phone layout (R5); tests never assert on it.
+
+  What T017 changes:
+  - every table restacks to labelled blocks below ~700 px via
+    `td::before` driven by `td[data-label]` (R5) — no wrapper horizontal
+    scroll, every column readable at 360 px (FR-007, FR-018);
+  - the window picker is the shared wrapping `form.window` row from
+    `app.css` with ≥ 44 px inputs and button at phone width (FR-008, R13),
+    and the page states the window bounds in words beside it (SC-005);
+  - a negative margin keeps its server-printed leading `-` plus the
+    `negative` class — the minus is the load-bearing non-colour cue (R10),
+    so no label is ever appended inside that cell;
+  - empty states name the first action (FR-021): add a dish under Recipes,
+    record a price under Stock;
+  - unpriced rows print as unpriced, never as `0.00` (data-model.md):
+    waste items, shelf rows and the movement list each name the item, its
+    quantity and the moment it was booked, and the totals exclude them.
+
+  Figures come from the services the API answers with —
+  `services/recipes.py::recipe_catalog`, `services/summaries.py::period_summary`
+  and `stock_valuation` — through `src/app/ui/reports.py`; the page computes
+  nothing itself (FR-012, SC-002).
+#}
+{% extends "base.html" %}
+
+{% block title %}Reports{% endblock %}
+
+{% block content %}
+  <h1>Reports</h1>
+  <p>
+    Every figure here comes from the ledger: dish costs at the prices in force now, the
+    period's production, waste and movements at the price each row was booked with, and
+    the shelf value at today's prices. Every price in this kitchen is recorded in
+    {{ currency }}.
+  </p>
+
+  <h2>Dish costs</h2>
+  {% if dishes %}
+    <table>
+      <thead>
+        <tr>
+          <th>Dish</th>
+          <th>Plates / batch</th>
+          <th>Selling price</th>
+          <th>Cost / batch</th>
+          <th>Cost / plate</th>
+          <th>Margin / plate</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for dish in dishes %}
+          <tr class="dish-row" data-recipe-id="{{ dish.id }}">
+            <td data-label="Dish" class="name"><a href="/recipes/{{ dish.id }}">{{ dish.name }}</a></td>
+            <td data-label="Plates / batch" class="count">{{ dish.plates_per_batch }}</td>
+            <td data-label="Selling price" class="money">{{ dish.selling_price }} {{ currency }}</td>
+            <td data-label="Cost / batch" class="money">{{ dish.cost_per_batch }} {{ currency }}</td>
+            <td data-label="Cost / plate" class="money">{{ dish.cost_per_plate }} {{ currency }}</td>
+            {# R10: the leading "-" printed by the service is the non-colour cue;
+               the `negative` class is colour-only reinforcement. Never append a
+               label inside this cell — the tests compare its exact text. #}
+            <td data-label="Margin / plate" class="{% if dish.margin.startswith("-") %}negative{% else %}money{% endif %}">
+              {{ dish.margin }} {{ currency }}
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <p class="empty">Costs are the version in force, priced at the prices recorded today; a negative margin is a dish that loses money per plate.</p>
+  {% else %}
+    {# FR-021: state what is missing and the first action. #}
+    <p class="empty">No dishes yet — add one under <a href="/recipes">Recipes</a> to see its cost here.</p>
+  {% endif %}
+
+  <h2>Period summary</h2>
+  {# SC-005: a plain GET form; the bounds typed are the bounds sent. Restyled by
+     the shared `form.window` row in app.css (wrapping, ≥ 44 px at phone width). #}
+  <form class="window" method="get" action="/reports">
+    <label>From (date)
+      <input name="from" type="date" value="{{ from_date }}">
+    </label>
+    <label>To (date)
+      <input name="to" type="date" value="{{ to_date }}">
+    </label>
+    <button type="submit">Read the period</button>
+  </form>
+  <p class="presets">
+    {% for preset in presets %}
+      <a href="/reports?from={{ preset.from }}&amp;to={{ preset.to }}">{{ preset.label }}</a>
+    {% endfor %}
+  </p>
+  <p>Window: <strong>{{ window_label }}</strong> — bounds are whole UTC days, inclusive at both ends.</p>
+
+  <section class="period-summary" data-from="{{ from_date }}" data-to="{{ to_date }}">
+    <h3>Production by dish</h3>
+    {% if summary.production_cost_by_dish %}
+      <table>
+        <thead>
+          <tr><th>Dish</th><th>Plates</th><th>Cost</th></tr>
+        </thead>
+        <tbody>
+          {% for row in summary.production_cost_by_dish %}
+            <tr class="production-row" data-dish="{{ row.dish }}">
+              <td data-label="Dish" class="name">{{ row.dish }}</td>
+              <td data-label="Plates" class="count">{{ row.plates }}</td>
+              <td data-label="Cost" class="money">{{ row.cost }} {{ currency }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      {# FR-021: name what is missing; the first action is to log a run. #}
+      <p class="empty">Nothing was produced in this window. Log a batch under <a href="/production">Production</a> and it will appear here.</p>
+    {% endif %}
+
+    <h3>Waste</h3>
+    {% if summary.waste.quantity_by_item %}
+      <table>
+        <thead>
+          <tr><th>Item</th><th>Quantity wasted</th><th>Value</th></tr>
+        </thead>
+        <tbody>
+          {% for item in summary.waste.quantity_by_item %}
+            <tr class="waste-row" data-item="{{ item.name }}">
+              <td data-label="Item" class="name">{{ item.name }}</td>
+              <td data-label="Quantity wasted" class="count">{{ item.quantity }} {{ item.unit_of_measure }}</td>
+              <td data-label="Value" class="money">
+                {% if item.price_unknown %}
+                  <span class="badge unpriced">unpriced</span>
+                {% else %}
+                  {{ item.value }} {{ currency }}
+                {% endif %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      <p>Total waste value in this window: <strong>{{ summary.waste.total_value }} {{ currency }}</strong>
+        — items with no price recorded are listed as unpriced and add nothing to that total.</p>
+    {% else %}
+      {# FR-021: name what is missing; the first action is to record waste. #}
+      <p class="empty">No waste was recorded in this window. Record it under <a href="/stock">Stock</a> and it will appear here.</p>
+    {% endif %}
+
+    <h3>Movement totals</h3>
+    <div class="totals">
+      {% for key in ["received", "produced", "wasted", "corrected"] %}
+        <div class="figure" data-type="{{ key }}">
+          <span>{{ key }}</span>
+          <strong>{{ summary.movement_totals[key] }} {{ currency }}</strong>
+        </div>
+      {% endfor %}
+    </div>
+
+    {% if unpriced %}
+      <p class="note">
+        {{ unpriced | length }} movement(s) in this window were booked with no price recorded.
+        They are not counted as 0 in the totals above — their value is simply unknown:
+      </p>
+      <ol class="unpriced-list">
+        {% for move in unpriced %}
+          <li class="unpriced-movement" data-type="{{ move.type }}" data-item="{{ move.name }}">
+            <span class="movement-type">{{ move.type }}</span>
+            <span class="movement-quantity">{{ move.quantity }} {{ move.unit_of_measure }}</span>
+            <span class="movement-item">{{ move.name }}</span>
+            <span class="badge unpriced">unpriced</span>
+            <time class="movement-time">{{ move.created_at }}</time>
+          </li>
+        {% endfor %}
+      </ol>
+    {% endif %}
+  </section>
+
+  <h2>Current stock value</h2>
+  <p>
+    On the shelf right now: <strong class="stock-total">{{ stock_value }} {{ currency }}</strong>,
+    priced at the price in force today.
+  </p>
+  {% if stock_rows %}
+    <table>
+      <thead>
+        <tr><th>Item</th><th>On hand</th><th>Unit cost</th><th>Value</th></tr>
+      </thead>
+      <tbody>
+        {% for item in stock_rows %}
+          <tr class="stock-value-row" data-item="{{ item.name }}">
+            <td data-label="Item" class="name">{{ item.name }}</td>
+            <td data-label="On hand" class="count">{{ item.quantity }} {{ item.unit_of_measure }}</td>
+            <td data-label="Unit cost" class="money">
+              {% if item.price_unknown %}
+                <span class="badge unpriced">no price recorded</span>
+              {% else %}
+                {{ item.unit_cost }} {{ currency }}
+              {% endif %}
+            </td>
+            <td data-label="Value" class="money">
+              {% if item.price_unknown %}
+                <span class="badge unpriced">unpriced</span>
+              {% else %}
+                {{ item.value }} {{ currency }}
+              {% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% if unpriced_stock %}
+      {# FR-021: the missing figure and the action that fixes it. #}
+      <p class="note">
+        {{ unpriced_stock | length }} item(s) on the shelf have no price recorded, so they carry
+        no value in this total; record a price for them under <a href="/stock">Stock</a>.
+      </p>
+    {% endif %}
+  {% else %}
+    {# FR-021: state what is missing and the first action. #}
+    <p class="empty">No ingredients on file — add one under <a href="/stock">Stock</a> to see what the shelf is worth.</p>
+  {% endif %}
+{% endblock %}

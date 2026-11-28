@@ -1,0 +1,155 @@
+<!doctype html>
+{#
+  The stock overview (T023 + T024; rewritten for feature 003 by T011).
+
+  Extends `base.html` — the shell owns `<head>`, nav, the message region and the
+  one stylesheet/one defer script (contracts/pages.md §2), so this page carries
+  no inline `<style>`/`<script>`: form submission, refusal display, the
+  expired-session refill and the name filter all live in `/static/app.js`.
+
+  Every markup hook the integration tests parse is kept identical in meaning
+  (contracts/pages.md §4): `tr.stock-row` (+ `is-low`), `td.name|quantity|minimum|status`,
+  `article.item[data-ingredient-id]`, `form.movement[action][data-kind]` with input
+  names exactly the endpoint payload keys, `details`/`ol.history`/`li.movement` with
+  its span/time cells, and the server-computed counts line. `data-label` on the
+  cells is presentation-only metadata for the restacked phone layout (research R5);
+  tests never assert on it.
+
+  Changes pinned by T010 (research R6, R11):
+  - `<details open>` only when the item is below its minimum; collapsed items keep
+    every movement `<li>` in the DOM — collapsed is a visibility state (R6).
+  - a `#stock-filter` search input; `app.js` toggles `hidden` on non-matching rows
+    and panels and never touches the server-computed counts line (R11).
+  - decimal fields keep `type="text" inputmode="decimal"` (research R13): the
+    numeric keypad without `type="number"` rejecting the stored decimal strings.
+  - the empty state names the first action (FR-021) instead of an empty table.
+  - the reconciliation statement ("the sum of these quantities is the balance
+    above") stays: the page prints stored figures, never a computed one (FR-012).
+#}
+{% extends "base.html" %}
+
+{% block title %}Stock overview{% endblock %}
+
+{% block content %}
+  <h1>Stock overview</h1>
+  <p>
+    {{ rows | length }} item(s) on file, {{ low_count }} item(s) below minimum.
+    Every price in this kitchen is recorded in {{ currency }}.
+  </p>
+
+  {% if rows %}
+    {# Client-side name filter (FR-010, R11). No `name` attribute: it is not part
+       of any write path — app.js only toggles `hidden` on rows and panels. #}
+    <label>
+      Filter ingredients
+      <input id="stock-filter" type="search" placeholder="Filter by name" autocomplete="off">
+    </label>
+
+    <table>
+      <thead>
+        <tr>
+          <th>Ingredient</th>
+          <th>On hand</th>
+          <th>Minimum</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in rows %}
+          <tr class="stock-row{% if row.is_low_stock %} is-low{% endif %}" data-ingredient-id="{{ row.id }}">
+            {# `data-label` is presentation-only metadata for the restacked
+               phone layout (research R5); the tests parse the class and the
+               cell text, not the attribute order. #}
+            <td data-label="Ingredient" class="name">{{ row.name }}</td>
+            <td data-label="On hand" class="quantity">{{ row.quantity }} {{ row.unit_of_measure }}</td>
+            <td data-label="Minimum" class="minimum">{{ row.min_stock_quantity }} {{ row.unit_of_measure }}</td>
+            <td data-label="Status" class="status">
+              {% if row.is_low_stock %}
+                <span class="badge low" title="{{ row.quantity }} {{ row.unit_of_measure }} on hand, {{ row.min_stock_quantity }} {{ row.unit_of_measure }} minimum">Low stock</span>
+              {% else %}
+                <span class="badge ok">Enough</span>
+              {% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+
+    <h2>Record a movement</h2>
+    {% for row in rows %}
+      <article class="item" data-ingredient-id="{{ row.id }}">
+        <h3>{{ row.name }} <span class="balance">{{ row.quantity }} {{ row.unit_of_measure }} on hand</span></h3>
+
+        <form class="movement" action="/api/ingredients/{{ row.id }}/receipts" data-kind="receipts">
+          <label>Quantity ({{ row.unit_of_measure }})
+            <input name="quantity" type="text" inputmode="decimal" placeholder="10.000" required>
+          </label>
+          <label>Unit cost ({{ currency }})
+            <input name="unit_cost" type="text" inputmode="decimal" placeholder="0.60" required>
+          </label>
+          <label>Supplier (optional)
+            <input name="supplier" type="text" placeholder="Mill">
+          </label>
+          <button type="submit">Record receipt</button>
+          <p class="movement-status" role="status" hidden></p>
+        </form>
+
+        <form class="movement" action="/api/ingredients/{{ row.id }}/waste" data-kind="waste">
+          <label>Quantity wasted ({{ row.unit_of_measure }})
+            <input name="quantity" type="text" inputmode="decimal" placeholder="0.500" required>
+          </label>
+          <label>Reason
+            <input name="reason" type="text" placeholder="expired" required>
+          </label>
+          <button type="submit">Record waste</button>
+          <p class="movement-status" role="status" hidden></p>
+        </form>
+
+        <form class="movement" action="/api/ingredients/{{ row.id }}/corrections" data-kind="corrections">
+          <label>Adjustment ({{ row.unit_of_measure }}), signed
+            <input name="delta" type="text" inputmode="decimal" placeholder="-0.250" required>
+          </label>
+          <label>Reason (optional)
+            <input name="reason" type="text" placeholder="counted wrong">
+          </label>
+          <button type="submit">Record correction</button>
+          <p class="movement-status" role="status" hidden></p>
+        </form>
+
+        {% set history = movements.get(row.id, []) %}
+        {% set total = totals.get(row.id, 0) %}
+        {# R6: open only for items below their minimum, so a cook on a phone does
+           not scroll through 20 history rows to reach the next item's forms.
+           The <li> rows stay in the DOM either way (FR-003: history is never
+           silently rewritten). #}
+        <details{% if row.is_low_stock %} open{% endif %}>
+          <summary>History — {{ total }} movement(s); the sum of these quantities is the balance above</summary>
+          {% if history %}
+            <ol class="history">
+              {% for move in history %}
+                <li class="movement" data-movement-id="{{ move.id }}" data-type="{{ move.type }}">
+                  <span class="movement-type">{{ move.type }}</span>
+                  <span class="movement-quantity">{{ move.quantity_signed }} {{ row.unit_of_measure }}</span>
+                  <span class="movement-cost">{% if move.price_unknown %}no price recorded{% else %}{{ move.unit_cost }} {{ currency }} at entry{% endif %}</span>
+                  <span class="movement-user">{{ move.user.display_name }}</span>
+                  <time class="movement-time">{{ move.created_at }}</time>
+                  {% if move.source_ref %}<span class="movement-ref">{{ move.source_ref }}</span>{% endif %}
+                </li>
+              {% endfor %}
+            </ol>
+            {% if total > history | length %}
+              <p class="older">…and {{ total - (history | length) }} older movement(s): <a href="/api/ingredients/{{ row.id }}/movements">full ledger</a></p>
+            {% endif %}
+          {% else %}
+            <p class="empty">No movements recorded yet — every receipt, waste or correction will appear here with who entered it and when.</p>
+          {% endif %}
+        </details>
+      </article>
+    {% endfor %}
+  {% else %}
+    {# FR-021: the empty state names the first action rather than showing a
+       blank table. There is no page-only write route (INV-1), so the first
+       ingredient is created through the API, as the user guide documents. #}
+    <p class="empty">No ingredients yet — add the first ingredient to start tracking stock: <code>POST /api/ingredients</code> with a name, unit and minimum.</p>
+  {% endif %}
+{% endblock %}

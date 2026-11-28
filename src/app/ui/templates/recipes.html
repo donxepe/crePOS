@@ -1,0 +1,225 @@
+<!doctype html>
+{#
+  The recipe catalogue and editor (T030; rewritten for feature 003 by T016).
+
+  Extends `base.html` — the shell owns `<head>`, nav, the message region and
+  the one stylesheet/one defer script (contracts/pages.md §2), so this page
+  carries no inline `<style>`/`<script>`: form submission, refusal display,
+  in-flight submit disabling (FR-024), line add/remove, unit naming and the
+  expired-session refill (§7) all live in `/static/app.js`, which expects
+  exactly the hooks this template renders (`form.recipe[action][data-method]`,
+  `div.line` with `select[name=ingredient][data-unit on options]` and
+  `input[name=quantity]`, `.add-line`, `.remove-line`, `.unit`, `#line-row`).
+
+  Every markup hook the integration tests parse is kept identical in meaning
+  (contracts/pages.md §4): `tr.dish[data-recipe-id]` with `td.count`/`td.money`,
+  `article.version.is-current[data-version]` with its figures line and
+  `li.line-qty` rows, `form.recipe[action][data-method]`, and the picker's
+  option labels naming the unit cost in force or "no price recorded (FR-014)".
+  `data-label` on the cells is presentation-only metadata for the restacked
+  phone layout (research R5); tests never assert on it.
+
+  What T016 changes:
+  - catalogue rows restack to labelled blocks at phone width (FR-007, R5) —
+    the same rows read as table columns from 700 px up;
+  - each editor line prints the ingredient's unit and the price in force
+    beside the picker ("no price recorded" when nobody has bought it), so the
+    cook sees the FR-014 refusal coming before submitting;
+  - plates and selling-price fields sit in the shared wrapping row, usable at
+    360 px with no horizontal scrolling;
+  - every version stays in the DOM and visible — no collapsing: the history
+    is the audit trail (FR-007, INV-3), and an older version must stay
+    readable on a phone, not hide behind a toggle;
+  - decimal fields keep `inputmode="decimal"` and plate counts stay
+    `type="number" min="1"` (research R13).
+
+  Figures come from `services/recipes.py` (`recipe_header`, `version_summary`)
+  and `services/stock.py`/`services/costing.py` through `ingredient_options`;
+  the page computes nothing itself (FR-012).
+#}
+{% extends "base.html" %}
+
+{% block title %}{% if recipe %}{{ recipe.name }} — Recipes{% else %}Recipes{% endif %}{% endblock %}
+
+{% block content %}
+  {% macro line_row(line) %}
+    <div class="line">
+      <label>Ingredient
+        <select name="ingredient">
+          <option value="">Choose an ingredient</option>
+          {% for item in ingredients %}
+            {# Attribute order is pinned: the integration test matches
+               `<option value="N" data-unit="...">` verbatim. #}
+            <option value="{{ item.id }}" data-unit="{{ item.unit_of_measure }}"{% if line and item.id == line.ingredient_id %} selected{% endif %}>
+              {{ item.name }} — {{ item.unit_of_measure }}{% if item.unit_cost %}, {{ item.unit_cost }} {{ currency }}/unit{% else %}, no price recorded (FR-014){% endif %}
+            </option>
+          {% endfor %}
+        </select>
+      </label>
+      {% if line %}
+        {# The chosen ingredient's unit and the price in force, printed as text
+           so the line is readable without opening the picker (FR-014). #}
+        <span class="line-current">{{ line.unit_of_measure }}{% if line.unit_cost %}, {{ line.unit_cost }} {{ currency }}/unit{% else %}, no price recorded{% endif %}</span>
+      {% endif %}
+      <label>Quantity per batch (<span class="unit">{{ line.unit_of_measure if line else "unit" }}</span>)
+        <input name="quantity" type="text" inputmode="decimal" value="{{ line.quantity_per_batch if line else "" }}" placeholder="0.100">
+      </label>
+      <button type="button" class="ghost remove-line">Remove</button>
+    </div>
+  {% endmacro %}
+
+  {% if recipe %}
+    <h1>{{ recipe.name }}</h1>
+    {% if recipe.version %}
+      <p>
+        Version {{ recipe.version }} is current — {{ recipe.plates_per_batch }} plate(s) per batch,
+        selling at {{ recipe.selling_price }} {{ currency }} per plate, costing
+        {{ recipe.cost_per_batch }} {{ currency }} per batch ({{ recipe.cost_per_plate }} {{ currency }} per plate),
+        margin {{ recipe.margin }} {{ currency }} per plate at today's prices.
+      </p>
+    {% else %}
+      <p class="empty">This dish has no saved version yet.</p>
+    {% endif %}
+
+    <section class="editor">
+      <h2>Edit the recipe</h2>
+      <p class="empty">
+        Changing any quantity, price or line saves a new version; the older versions stay
+        exactly as they were (FR-007).
+      </p>
+      {# One wrapping row (app.css `form.recipe`): name, plates, price, submit —
+         all usable at once at 360 px, no horizontal scrolling (FR-007). The
+         form posts JSON to PUT /api/recipes/{id} via /static/app.js, the same
+         endpoint an API client uses, so the page has no second write path
+         (INV-1); after a save the page reloads and re-reads the dish from the
+         database, so "current" is whatever the server has (FR-012). #}
+      <form class="recipe" action="/api/recipes/{{ recipe.id }}" data-method="PUT">
+        <label>Dish name
+          <input name="name" type="text" value="{{ recipe.name }}" required>
+        </label>
+        <label>Plates per batch
+          {# Research R13: whole plates, never zero — stays `type="number" min="1"`. #}
+          <input name="plates_per_batch" type="number" min="1" step="1" value="{{ recipe.plates_per_batch or 1 }}" required>
+        </label>
+        <label>Selling price per plate ({{ currency }})
+          <input name="selling_price" type="text" inputmode="decimal" value="{{ recipe.selling_price }}" required>
+        </label>
+        <div class="lines">
+          {% for line in recipe.lines %}
+            {{ line_row(line) }}
+          {% endfor %}
+        </div>
+        <button type="button" class="ghost add-line">Add ingredient line</button>
+        <button type="submit">
+          Save as version {% if recipe.version %}{{ recipe.version + 1 }}{% else %}1{% endif %}
+        </button>
+        <p class="recipe-status" role="status" hidden></p>
+      </form>
+    </section>
+
+    <h2>Version history</h2>
+    {% if history %}
+      {# Every version stays rendered and visible (no <details>): an older
+         version is the audit trail of what the dish cost when it was saved,
+         and it must stay readable on a phone without a toggle (FR-007). #}
+      {% for version in history %}
+        <article class="version{% if version.is_current %} is-current{% endif %}" data-version="{{ version.version }}">
+          <h3>
+            Version {{ version.version }}
+            <span class="badge {% if version.is_current %}current{% else %}older{% endif %}">
+              {% if version.is_current %}current{% else %}older{% endif %}
+            </span>
+          </h3>
+          <p>
+            {{ version.plates_per_batch }} plate(s) per batch · {{ version.selling_price }} {{ currency }} per plate ·
+            cost {{ version.cost_per_batch }} {{ currency }} per batch, {{ version.cost_per_plate }} {{ currency }} per plate ·
+            margin {{ version.margin }} {{ currency }}
+          </p>
+          <p class="empty">saved {{ version.created_at }} · costed at the prices in force then</p>
+          <ul class="lines-list">
+            {% for line in version.lines %}
+              <li class="line-qty">{{ line.name }} — {{ line.quantity_per_batch }} {{ line.unit_of_measure }} per batch</li>
+            {% endfor %}
+          </ul>
+        </article>
+      {% endfor %}
+    {% else %}
+      <p class="empty">No versions saved yet.</p>
+    {% endif %}
+  {% else %}
+    <h1>Recipes</h1>
+    <p>
+      {{ recipes | length }} dish(es) on file. Every price in this kitchen is recorded in {{ currency }}.
+      {% if recipes %}Costs and margins below are the current version's, at the prices in force now.{% endif %}
+    </p>
+
+    {% if recipes %}
+      <table>
+        <thead>
+          <tr>
+            <th>Dish</th>
+            <th>Version</th>
+            <th>Plates per batch</th>
+            <th>Selling price</th>
+            <th>Cost per batch</th>
+            <th>Cost per plate</th>
+            <th>Margin per plate</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for dish in recipes %}
+            <tr class="dish" data-recipe-id="{{ dish.id }}">
+              {# `data-label` is presentation-only metadata for the restacked
+                 phone layout (research R5); the tests read the class and the
+                 cell text, not the attribute order. #}
+              <td class="name" data-label="Dish"><a href="/recipes/{{ dish.id }}">{{ dish.name }}</a></td>
+              <td class="count" data-label="Version">{{ dish.version or "—" }}</td>
+              <td class="count" data-label="Plates per batch">{{ dish.plates_per_batch or "—" }}</td>
+              <td class="money" data-label="Selling price">{{ dish.selling_price }} {{ currency }}</td>
+              <td class="money" data-label="Cost per batch">{{ dish.cost_per_batch }} {{ currency }}</td>
+              <td class="money" data-label="Cost per plate">{{ dish.cost_per_plate }} {{ currency }}</td>
+              <td class="money" data-label="Margin per plate">{{ dish.margin }} {{ currency }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <p class="empty">No dishes yet — add one below.</p>
+    {% endif %}
+
+    <section class="editor">
+      <h2>New dish</h2>
+      <p class="empty">
+        Name, batch size, price and ingredient quantities: saving creates version 1.
+        An ingredient with no recorded price cannot be added to a recipe until it is bought (FR-014).
+      </p>
+      {# SC-004: the whole dish is entered by data entry alone — the form posts
+         to POST /api/recipes (app.js), the same endpoint an API client uses,
+         so there is no page-only write path (INV-1). #}
+      <form class="recipe" action="/api/recipes" data-method="POST">
+        <label>Dish name
+          <input name="name" type="text" placeholder="Lemon galette" required>
+        </label>
+        <label>Plates per batch
+          <input name="plates_per_batch" type="number" min="1" step="1" value="1" required>
+        </label>
+        <label>Selling price per plate ({{ currency }})
+          <input name="selling_price" type="text" inputmode="decimal" placeholder="3.00" required>
+        </label>
+        <div class="lines">
+          {{ line_row(none) }}
+        </div>
+        <button type="button" class="ghost add-line">Add ingredient line</button>
+        <button type="submit">Create dish at version 1</button>
+        <p class="recipe-status" role="status" hidden></p>
+      </form>
+    </section>
+  {% endif %}
+  {# app.js clones this row for "Add ingredient line" and for the §7
+     expired-session refill, so an added line is identical to one the
+     server printed — same options, same unit naming. Rendered on both
+     branches: the editor page needs it too (found in the T024 browser
+     pass — the template lived only in the catalogue branch, so the
+     editor's add-line button did nothing). #}
+  <template id="line-row">{{ line_row(none) }}</template>
+{% endblock %}

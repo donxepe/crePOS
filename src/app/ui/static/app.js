@@ -1,0 +1,562 @@
+/*
+ * crePOS shared page script (feature 003-responsive-ui, T002).
+ *
+ * Loaded with `defer` from `base.html` — one script for all pages, replacing the
+ * three near-identical inline blocks the old templates carried (research R4).
+ *
+ * What it does, and the contract each behaviour is pinned to:
+ *
+ * 1. Form submission (contracts/pages.md §4, §6). Every `<form>` whose action is an
+ *    endpoint (`/api/...`, `/auth/...`) posts JSON to the URL in its own `action`.
+ *    `fetch` supplies the `Origin` header itself, so the Origin guard in
+ *    `specs/001-dark-kitchen-management/contracts/http-api.md §Auth` sees the same
+ *    header an API client sends. Field names are the endpoint's payload keys, so the
+ *    page has no second write path (INV-1); every number it later prints is re-read
+ *    from the database after the reload (FR-012).
+ * 2. Refusal display (contracts/pages.md §6). Any non-2xx answer is shown in the page's
+ *    `role="status"` region: the endpoint's `error.message` verbatim plus every
+ *    `details` entry — the multi-ingredient `INSUFFICIENT_STOCK` rows, a `MISSING_PRICE`
+ *    ingredient name, `VALIDATION_ERROR` locations — followed by a line saying nothing
+ *    was recorded. Nothing is hidden behind a status code.
+ * 3. Expired session (contracts/pages.md §7, FR-004). A `401` from a submission stores
+ *    `{kind, ingredient_id, fields}` in `sessionStorage` under the page path, shows the
+ *    expired-session message with a `/signin?next=<path>` link, and refills the matching
+ *    form when the page loads after a successful sign-in, then clears the entry. A
+ *    successful submission clears the entry too.
+ * 4. No duplicate submit (FR-024). While a request is in flight the form's submit
+ *    controls are disabled, the `role="status"` region states the entry is being
+ *    recorded, and a second submit is refused.
+ * 5. Stock filter (research R11). `#stock-filter` toggles the `hidden` attribute on the
+ *    item panels and balance rows whose ingredient name does not match. It reports match
+ *    counts only and never touches the server-computed "N item(s) on file, M item(s)
+ *    below minimum" line.
+ *
+ * Markup hooks this script looks for (all of them existing contract hooks, §4;
+ * `#stock-filter` and `#page-status` are the names `base.html` and `stock.html` use):
+ *   - `form.movement[data-kind]`, `form.recipe[action][data-method]`,
+ *     `form.production[action][data-method][data-ingredient-id?]`
+ *   - `div.line` rows with `select[name=ingredient][data-unit on options]` and
+ *     `input[name=quantity]`, plus `.add-line`, `.remove-line`, `.unit`, `#line-row`
+ *   - a `[role="status"]` element inside the form, else the page's `#page-status`
+ *   - `ul.shortfall` inside the production form
+ *   - `tr.balance-row[data-ingredient-id] .quantity` / `article.item[data-ingredient-id] .balance`
+ *     for the unit a shortfall row is quoted in (text only — never a recomputed figure)
+ *   - `#stock-filter` (or `input[data-stock-filter]`) on the stock page
+ *
+ * The `HttpOnly` session cookie is never read here (§8); the only credential this
+ * script touches is the password field of the sign-in form it posts (§3).
+ */
+(() => {
+  "use strict";
+
+  const PENDING_PREFIX = "crepos-pending:";
+  const NOTHING_RECORDED = "Nothing was recorded.";
+  // The production payload is the one endpoint whose keys are JSON numbers.
+  const NUMERIC_FIELDS = new Set(["recipe_id", "plates"]);
+  // Fields the sign-in page owns; they are posted as-is and never stored pending.
+  const AUTH_FORMS = { login: "/auth/login", logout: "/auth/logout" };
+
+  /* -------------------------------------------------------------- status region */
+
+  function statusRegion(form) {
+    if (form) {
+      const inside = form.querySelector('[role="status"]');
+      if (inside) return inside;
+    }
+    return document.querySelector("#page-status") || document.querySelector('[role="status"]');
+  }
+
+  /** Replace the region's content with `lines`, then an optional link. */
+  function show(region, lines, link, kind) {
+    if (!region) return;
+    region.replaceChildren();
+    const text = document.createElement("span");
+    text.className = "status-lines";
+    // The refusal can be several lines (message + one per detail); a `<p>` would
+    // collapse them into one paragraph without this.
+    text.style.whiteSpace = "pre-line";
+    text.textContent = lines.filter((line) => line !== "").join("\n");
+    region.append(text);
+    if (link) {
+      region.append(document.createTextNode(" "));
+      region.append(link);
+    }
+    region.classList.remove("ok", "error");
+    region.classList.add(kind === "ok" ? "ok" : "error");
+    region.hidden = false;
+  }
+
+  /* ----------------------------------------------------------- pending entries */
+
+  function storage() {
+    try {
+      return window.sessionStorage;
+    } catch {
+      return null; // private mode / storage disabled: the retry flow is simply off
+    }
+  }
+
+  function pendingKey() {
+    return PENDING_PREFIX + window.location.pathname;
+  }
+
+  function kindOf(form) {
+    if (form.dataset.kind) return form.dataset.kind;
+    if (form.classList.contains("production")) return "production";
+    if (form.classList.contains("recipe")) return "recipe";
+    return "form";
+  }
+
+  function ingredientIdOf(form) {
+    if (form.dataset.ingredientId) return form.dataset.ingredientId;
+    const path = new URL(form.action, window.location.origin).pathname;
+    const match = /^\/api\/ingredients\/(\d+)/.exec(path);
+    return match ? match[1] : null;
+  }
+
+  function savePending(form, fields) {
+    const store = storage();
+    if (!store) return;
+    try {
+      store.setItem(
+        pendingKey(),
+        JSON.stringify({ kind: kindOf(form), ingredient_id: ingredientIdOf(form), fields: fields }),
+      );
+    } catch {
+      /* nothing to do: the values are still on the screen */
+    }
+  }
+
+  function clearPending() {
+    const store = storage();
+    if (!store) return;
+    try {
+      store.removeItem(pendingKey());
+    } catch {
+      /* ignored */
+    }
+  }
+
+  function readPending() {
+    const store = storage();
+    if (!store) return null;
+    try {
+      const raw = store.getItem(pendingKey());
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /* ------------------------------------------------------------- refusal lines */
+
+  /** The unit an ingredient is counted in, read from the text the page printed. */
+  function unitOf(ingredientId) {
+    // The production page's balance table, or the stock page's item heading. The
+    // balance-row class matters: recent-run lines carry the same data-ingredient-id
+    // and quote a consumed quantity, not the on-hand figure.
+    const row = document.querySelector(
+      `tr.balance-row[data-ingredient-id="${ingredientId}"] td.quantity,` +
+        ` article.item[data-ingredient-id="${ingredientId}"] .balance`,
+    );
+    if (!row) return "";
+    const match = /\d\s+(\S.*)$/.exec(row.textContent.trim());
+    return match ? match[1].trim() : "";
+  }
+
+  /**
+   * One readable line per `details` entry: plain strings (VALIDATION_ERROR,
+   * MISSING_PRICE) verbatim, shortfall rows as "needs X, only Y on hand" with the
+   * unit the page already printed — the values themselves are never reformatted.
+   */
+  function detailLine(detail) {
+    if (detail === null || detail === undefined) return "";
+    if (typeof detail === "string" || typeof detail === "number" || typeof detail === "boolean") {
+      return String(detail);
+    }
+    const unit = detail.ingredient_id === undefined ? "" : unitOf(detail.ingredient_id);
+    const withUnit = (value) => (unit ? `${value} ${unit}` : String(value));
+    if ("required" in detail && "available" in detail) {
+      return `${detail.name ?? "Ingredient"}: needs ${withUnit(detail.required)}, ` +
+        `only ${withUnit(detail.available)} on hand`;
+    }
+    const parts = Object.entries(detail)
+      .filter(([, value]) => value !== null && typeof value !== "object")
+      .map(([key, value]) => (key === "name" ? String(value) : `${key} ${value}`));
+    return parts.join(", ") || JSON.stringify(detail);
+  }
+
+  function refusalLines(error, status) {
+    const message = error && error.message ? error.message : `The kitchen refused the request (${status}).`;
+    const details = error && Array.isArray(error.details) ? error.details.map(detailLine) : [];
+    return [message, ...details, NOTHING_RECORDED];
+  }
+
+  /** Fill the production shortfall list with the same rows (§4 keeps that hook). */
+  function fillShortfall(form, lines) {
+    const list = form.querySelector("ul.shortfall");
+    if (!list) return;
+    list.replaceChildren();
+    for (const line of lines) {
+      const item = document.createElement("li");
+      item.textContent = line;
+      list.append(item);
+    }
+    list.hidden = list.children.length === 0;
+  }
+
+  /** Drop the shortfall list before a new attempt, so stale rows cannot linger. */
+  function clearShortfall(form) {
+    const list = form.querySelector("ul.shortfall");
+    if (!list) return;
+    list.replaceChildren();
+    list.hidden = true;
+  }
+
+  /* ------------------------------------------------------------ payload building */
+
+  /** Scalars by field name — the field names are the endpoint's payload keys (§4). */
+  function scalarPayload(form) {
+    const payload = {};
+    for (const element of form.elements) {
+      // Hidden inputs and buttons carry page state, not payload (§4: the payload keys
+      // are the visible field names the contract lists).
+      if (!element.name || element.disabled || element.type === "hidden") continue;
+      if (element.tagName === "BUTTON" || element.tagName === "FIELDSET") {
+        continue;
+      }
+      // The recipe editor's line rows are a plain `<div>`, so their select and
+      // quantity input ARE in `form.elements`; they belong to `lines`, never to the
+      // top-level payload. The endpoints refuse unknown keys by name, so leaking
+      // `ingredient`/`quantity` here would refuse every save.
+      if (element.closest(".line")) continue;
+      const value = element.value.trim();
+      if (!value) continue;
+      payload[element.name] = NUMERIC_FIELDS.has(element.name) ? Number(value) : value;
+    }
+    return payload;
+  }
+
+  /** Names of the required fields left empty, so an empty form never posts. */
+  function missingRequired(form) {
+    const missing = [];
+    for (const element of form.elements) {
+      if (!element.name || element.disabled || !element.required) continue;
+      if (element.tagName === "BUTTON" || element.tagName === "FIELDSET") continue;
+      if (element.closest(".line")) continue;
+      if (!element.value.trim()) missing.push(element.name);
+    }
+    return missing;
+  }
+
+  function lineValues(row) {
+    const select = row.querySelector("select[name=ingredient]");
+    const quantity = row.querySelector('input[name="quantity"]');
+    return {
+      ingredient_id: select ? select.value : "",
+      quantity: quantity ? quantity.value.trim() : "",
+    };
+  }
+
+  /** The endpoint's body: `{name, plates_per_batch, selling_price, lines}` (§4). */
+  function recipePayload(form) {
+    const payload = scalarPayload(form);
+    payload.lines = [...form.querySelectorAll(".line")].map((row) => {
+      const line = lineValues(row);
+      return { ingredient_id: Number(line.ingredient_id), quantity_per_batch: line.quantity };
+    });
+    return payload;
+  }
+
+  /** Local checks that mirror the endpoint's rules, so an empty form never posts. */
+  function localProblem(form) {
+    if (form.classList.contains("recipe")) {
+      const blank = [...form.querySelectorAll(".line")].some((row) => {
+        const line = lineValues(row);
+        return !line.ingredient_id || !line.quantity;
+      });
+      if (blank) return "Each line needs an ingredient and a quantity per batch.";
+    }
+    const missing = missingRequired(form);
+    if (missing.length) return `Fill in ${missing.join(" and ")}.`;
+    return null;
+  }
+
+  /* --------------------------------------------------------- in-flight (FR-024) */
+
+  function submitControls(form) {
+    return [...form.querySelectorAll('button[type="submit"], button:not([type]), input[type="submit"]')];
+  }
+
+  function setBusy(form, busy) {
+    for (const control of submitControls(form)) control.disabled = busy;
+    form.setAttribute("aria-busy", busy ? "true" : "false");
+  }
+
+  /* ------------------------------------------------------------- sign-in guard */
+
+  /** Absolute path only, no protocol-relative URL, never `/signin` itself (research R3). */
+  function safeNext(value) {
+    if (!value || !value.startsWith("/") || value.startsWith("//") || value === "/signin") return "/";
+    return value;
+  }
+
+  function endpointOf(form) {
+    return new URL(form.action, window.location.origin).pathname;
+  }
+
+  function isAuthForm(form) {
+    const path = endpointOf(form);
+    return path === AUTH_FORMS.login || path === AUTH_FORMS.logout;
+  }
+
+  /* --------------------------------------------------------------- submitting */
+
+  async function submit(form) {
+    const region = statusRegion(form);
+    const problem = localProblem(form);
+    if (problem) {
+      show(region, [problem], null, "error");
+      return;
+    }
+
+    const path = endpointOf(form);
+    clearShortfall(form);
+    // The contract's hook is `data-method`; a page that sets no method posts JSON, so
+    // the HTML form default (`get`) never reaches fetch — a GET cannot carry a body.
+    const method = (form.dataset.method || (form.getAttribute("method") ?? "post")).toUpperCase();
+    const payload = form.classList.contains("recipe") ? recipePayload(form) : scalarPayload(form);
+    const auth = isAuthForm(form);
+
+    setBusy(form, true);
+    // FR-024: the region says the entry is going in while the request is outstanding,
+    // so a cook who taps twice sees the first tap is already working.
+    show(region, ["Recording the entry…"], null, "ok");
+    let response;
+    try {
+      response = await fetch(form.action, {
+        method: method,
+        // `Origin` and the session cookie come from the browser, exactly as an API
+        // client sends them (contracts/http-api.md §Auth).
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+    } catch (error) {
+      setBusy(form, false);
+      show(region, [`Could not reach the kitchen: ${error.message}`], null, "error");
+      return;
+    }
+
+    if (!response.ok) {
+      setBusy(form, false);
+      const body = await response.json().catch(() => null);
+      const error = body && body.error ? body.error : null;
+
+      if (response.status === 401 && !auth) {
+        // §7: keep what was typed, point at sign-in, refill after it succeeds.
+        savePending(form, payload);
+        const link = document.createElement("a");
+        link.href = `/signin?next=${encodeURIComponent(window.location.pathname + window.location.search)}`;
+        link.textContent = "Sign in again";
+        show(
+          region,
+          ["Your session has expired, so nothing was sent.",
+            error && error.message ? error.message : "The kitchen refused the request (401).",
+            "What you entered is kept — it goes back into this form once you are signed in."],
+          link,
+          "error",
+        );
+        return;
+      }
+
+      const lines = refusalLines(error, response.status);
+      if (path === AUTH_FORMS.login) {
+        // §3: state the refusal, keep the typed login name, focus the password.
+        show(region, [error && error.message ? error.message : lines[0]], null, "error");
+        const password = form.elements.password;
+        if (password) password.focus();
+        return;
+      }
+
+      show(region, lines, null, "error");
+      fillShortfall(form, lines.slice(1, lines.length - 1));
+      return;
+    }
+
+    // A recorded entry supersedes anything pending for this page (§7).
+    clearPending();
+    if (response.status === 204 || path === AUTH_FORMS.logout) {
+      window.location.href = "/signin";
+      return;
+    }
+    if (path === AUTH_FORMS.login) {
+      const next = safeNext(form.elements.next ? form.elements.next.value : "");
+      window.location.href = next;
+      return;
+    }
+
+    if (form.classList.contains("recipe") && method === "POST") {
+      // Creating a dish opens the editor the new version belongs to.
+      const saved = await response.json().catch(() => null);
+      if (saved && saved.id !== undefined) {
+        window.location.href = `/recipes/${saved.id}`;
+        return;
+      }
+    }
+    window.location.reload();
+  }
+
+  /* ------------------------------------------------------------- line editing */
+
+  function addLine(form) {
+    const template = document.getElementById("line-row");
+    const container = form.querySelector(".lines");
+    if (!template || !container) return;
+    container.append(template.content.firstElementChild.cloneNode(true));
+  }
+
+  function refillLines(form, lines) {
+    const container = form.querySelector(".lines");
+    const template = document.getElementById("line-row");
+    if (!container || !template || !Array.isArray(lines)) return;
+    container.replaceChildren();
+    for (const line of lines) {
+      const row = template.content.firstElementChild.cloneNode(true);
+      const select = row.querySelector("select[name=ingredient]");
+      const quantity = row.querySelector('input[name="quantity"]');
+      if (select) select.value = String(line.ingredient_id);
+      if (quantity) quantity.value = line.quantity_per_batch ?? "";
+      nameUnit(row);
+      container.append(row);
+    }
+  }
+
+  /** Name the unit the line's quantity is entered in, from the chosen option. */
+  function nameUnit(row) {
+    const select = row.querySelector("select[name=ingredient]");
+    const unit = row.querySelector(".unit");
+    if (!select || !unit) return;
+    const option = select.selectedOptions[0];
+    if (option && option.dataset.unit) unit.textContent = option.dataset.unit;
+  }
+
+  /* --------------------------------------------------------- refill after 401 */
+
+  function refill(entry) {
+    // The entry is keyed by page path, and that page holds at most one form of a
+    // given kind/ingredient (the editor lives on /recipes/{id}, the create form on
+    // /recipes), so kind + ingredient_id identifies the form exactly (§7).
+    const form = [...document.querySelectorAll("form")].find(
+      (candidate) =>
+        kindOf(candidate) === entry.kind && String(ingredientIdOf(candidate) ?? "") === String(entry.ingredient_id ?? ""),
+    );
+    if (!form) return false;
+    const fields = entry.fields || {};
+    for (const [name, value] of Object.entries(fields)) {
+      if (name === "lines" || Array.isArray(value)) continue;
+      const element = form.elements[name];
+      if (element) element.value = String(value);
+    }
+    if (fields.lines) refillLines(form, fields.lines);
+    show(statusRegion(form), [
+      "The values you entered before your session expired are back in this form. Submit it again.",
+    ], null, "ok");
+    return true;
+  }
+
+  /* ----------------------------------------------------------- stock filter */
+
+  function nameOf(element) {
+    const cell = element.querySelector("td.name");
+    if (cell) return cell.textContent.trim();
+    const heading = element.querySelector("h3");
+    if (!heading) return element.textContent.trim();
+    const clone = heading.cloneNode(true);
+    const balance = clone.querySelector(".balance");
+    if (balance) balance.remove();
+    return clone.textContent.trim();
+  }
+
+  // Regions carrying the filter's own note, so clearing the filter hides only that.
+  const filterNotes = new WeakSet();
+
+  function filterStock(filter) {
+    const query = filter.value.trim().toLowerCase();
+    const items = document.querySelectorAll("article.item[data-ingredient-id], tr.stock-row[data-ingredient-id]");
+    const shown = new Set();
+    for (const item of items) {
+      const hidden = query !== "" && !nameOf(item).toLowerCase().includes(query);
+      item.hidden = hidden; // research R11: only the `hidden` attribute changes
+      if (!hidden) shown.add(item.dataset.ingredientId);
+    }
+    const region = statusRegion(null);
+    if (!region) return;
+    if (query === "") {
+      if (filterNotes.has(region)) {
+        filterNotes.delete(region);
+        region.hidden = true;
+        region.replaceChildren();
+      }
+      return;
+    }
+    // The "N item(s) on file, M item(s) below minimum" line is server-computed and is
+    // left alone; this only says what the filter did to the visible list (research R11).
+    filterNotes.add(region);
+    const total = new Set([...items].map((item) => item.dataset.ingredientId)).size;
+    show(
+      region,
+      shown.size
+        ? [`${shown.size} of ${total} item(s) match "${filter.value.trim()}".`]
+        : [`No ingredient matches "${filter.value.trim()}" — clear the filter to see all items.`],
+      null,
+      "ok",
+    );
+  }
+
+  /* -------------------------------------------------------------------- wiring */
+
+  for (const form of document.querySelectorAll("form")) {
+    const path = endpointOf(form);
+    const handled = path.startsWith("/api/") || path.startsWith("/auth/");
+    if (handled) {
+      form.addEventListener("submit", (event) => {
+        // FR-024: one request at a time per form.
+        if (form.getAttribute("aria-busy") === "true") {
+          event.preventDefault();
+          return;
+        }
+        event.preventDefault();
+        void submit(form);
+      });
+    }
+
+    const add = form.querySelector(".add-line");
+    if (add) add.addEventListener("click", () => addLine(form));
+
+    form.addEventListener("click", (event) => {
+      if (event.target.closest(".remove-line")) {
+        const row = event.target.closest(".line");
+        if (row) row.remove();
+      }
+    });
+
+    form.addEventListener("change", (event) => {
+      if (event.target.name !== "ingredient") return;
+      const row = event.target.closest(".line");
+      if (row) nameUnit(row);
+    });
+  }
+
+  const filter = document.querySelector("#stock-filter, input[data-stock-filter]");
+  if (filter) {
+    filter.addEventListener("input", () => filterStock(filter));
+    filter.addEventListener("search", () => filterStock(filter));
+  }
+
+  // §7: the page a staff member returns to after signing in gets their values back.
+  const entry = readPending();
+  if (entry) {
+    if (refill(entry)) clearPending();
+    else clearPending(); // the page no longer offers that form: nothing left to restore
+  }
+})();

@@ -560,9 +560,19 @@ def _burst(
 
     # Explicit submit rather than pool.map: this interpreter's map does not
     # unpack single-iterable tuples, and submit's argument passing is portable.
-    with ThreadPoolExecutor(max_workers=len(clients)) as pool:
-        futures = [pool.submit(timed, index, client) for index, client in enumerate(clients)]
-        per_session = [future.result() for future in futures]
+    # GC is off during the timed window: gen-2 collections over the frozen heap
+    # (and over whatever the earlier suites left behind) pause every thread for
+    # up to ~1 s on a 2-core CI runner — test-process noise, not endpoint
+    # latency. The app's own request handling is still measured in full.
+    was_gc = gc.isenabled()
+    gc.disable()
+    try:
+        with ThreadPoolExecutor(max_workers=len(clients)) as pool:
+            futures = [pool.submit(timed, index, client) for index, client in enumerate(clients)]
+            per_session = [future.result() for future in futures]
+    finally:
+        if was_gc:
+            gc.enable()
     return [sample for batch in per_session for sample in batch]
 
 

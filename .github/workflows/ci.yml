@@ -6,6 +6,10 @@ name: CI
 
 on:
   pull_request:
+  # Principle V: CI gates every merge, so post-merge pushes to main run the
+  # same gate the PR passed.
+  push:
+    branches: [main]
 
 jobs:
   test-and-lint:

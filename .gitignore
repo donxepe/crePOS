@@ -1,5 +1,6 @@
 # Python
 .venv/
+.marshall/
 venv/
 __pycache__/
 *.py[cod]
@@ -15,11 +16,13 @@ build/
 *.db-shm
 *.sqlite3
 /backups/
+/data/
 cookies.txt
 
 # Local secrets/config
 .env
 .env.*
+!.env.example
 
 # Agent/tooling state
 .omp/

@@ -1,0 +1,18 @@
+# crePOS deployment — the volume layout is fixed by docs/backup.md:
+#   /data            the one SQLite file (kitchen.db, WAL) — local block storage only
+#   /backups/crepos  the app's own online snapshots + state.json + run log
+# Never place /data on NFS: SQLite WAL requires real fsync semantics.
+
+services:
+  crepos:
+    build: .
+    image: crepos:local
+    env_file: .env
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/data
+      - ./backups:/backups/crepos
+    restart: unless-stopped
+    # Podman is the primary path: `podman-compose up -d` reads this file as-is,
+    # or skip compose entirely with `podman run` + `podman generate systemd`.

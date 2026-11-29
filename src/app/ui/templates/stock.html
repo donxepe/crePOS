@@ -10,7 +10,8 @@
   Every markup hook the integration tests parse is kept identical in meaning
   (contracts/pages.md §4): `tr.stock-row` (+ `is-low`), `td.name|quantity|minimum|status`,
   `article.item[data-ingredient-id]`, `form.movement[action][data-kind]` with input
-  names exactly the endpoint payload keys, `details`/`ol.history`/`li.movement` with
+  names exactly the endpoint payload keys, `form.edit[action][data-method="PATCH"]`
+  carrying only `min_stock_quantity`, `details`/`ol.history`/`li.movement` with
   its span/time cells, and the server-computed counts line. `data-label` on the
   cells is presentation-only metadata for the restacked phone layout (research R5);
   tests never assert on it.
@@ -152,6 +153,23 @@
           <p class="movement-status" role="status" hidden></p>
         </form>
 
+        </div>
+
+        {# The minimum is a property of the ingredient, not a movement, so it is not
+           filed under "Record a movement": it is its own collapsed disclosure and
+           posts `PATCH /api/ingredients/{id}` — the same call a script uses (INV-1,
+           no page-only write route). The field starts with the stored value, so the
+           cook sees what they are changing, and the page never recomputes a minimum:
+           the row is re-read from the database after the reload (FR-012). #}
+        <button type="button" class="edit-toggle" aria-expanded="false">Edit minimum</button>
+        <div class="edit-forms" hidden>
+          <form class="edit" action="/api/ingredients/{{ row.id }}" data-method="PATCH" data-kind="edit">
+            <label>New minimum ({{ row.unit_of_measure }})
+              <input name="min_stock_quantity" type="text" inputmode="decimal" value="{{ row.min_stock_quantity }}" required>
+            </label>
+            <button type="submit">Save minimum</button>
+            <p class="edit-status" role="status" hidden></p>
+          </form>
         </div>
 
         {% set history = movements.get(row.id, []) %}

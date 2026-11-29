@@ -36,6 +36,12 @@ RED until the stock.html rewrite (T011) provides: exactly one `<details>` per
 item panel carrying the `open` attribute if and only if the item is below its
 minimum, and a `<input type="search">` filter control on the page.
 
+A minimum is a property of the ingredient, not a movement, so it is edited with
+`PATCH /api/ingredients/{id}` rather than through a receipt: the page offers one
+`form.edit` per item carrying only `min_stock_quantity`, and the badge it changes
+is still decided by the server (FR-004). The edit writes no movement and moves no
+stock (INV-1).
+
 Isolation (Principle III): every test gets its own database in `tmp_path`.
 """
 
@@ -435,3 +441,110 @@ def test_an_ingredient_added_from_the_form_appears_on_the_shelf(session: TestCli
     after = session.get("/api/ingredients?low_stock=all").json()
     assert "Sea salt" not in before and "Sea salt" in {item["name"] for item in after}
     assert "Sea salt" in session.get("/stock").text, "the new ingredient shows on the shelf"
+
+
+# --- Staff can change a minimum once the ingredient exists (US2, INV-1) -------
+#
+# `PATCH /api/ingredients/{id}` has always accepted `min_stock_quantity`; what was
+# missing was a way to reach it from the shelf. The form below is a thin view over
+# that endpoint (INV-1: no page-only write route), and the badge it changes is
+# decided by the server, not by the browser (FR-004).
+
+EDIT_FORM_RE = re.compile(
+    r'<form class="edit" action="(/api/ingredients/(\d+))" data-method="PATCH" data-kind="edit">(.*?)</form>',
+    re.DOTALL,
+)
+EDIT_TOGGLE_RE = re.compile(r'<button type="button" class="edit-toggle" aria-expanded="false">Edit minimum</button>')
+EDIT_VALUE_RE = re.compile(r'<input name="min_stock_quantity"[^>]*value="([^"]*)"')
+
+
+def _edit_forms(page: str) -> dict[int, tuple[str, str]]:
+    """The per-ingredient minimum-edit form, as `{id: (action, body)}`."""
+    return {int(ingredient_id): (action, body) for action, ingredient_id, body in EDIT_FORM_RE.findall(page)}
+
+
+def _balance(session: TestClient, name: str) -> Decimal:
+    """The stored balance of one ingredient, straight from the API's row."""
+    return Decimal(next(i["quantity"] for i in session.get("/api/ingredients?low_stock=all").json() if i["name"] == name))
+
+
+def test_every_ingredient_carries_a_minimum_edit_form(session: TestClient):
+    """The shelf offers a way to change the minimum, not only a way to add stock.
+
+    The form posts `PATCH /api/ingredients/{id}` — the same call a script uses —
+    carries exactly the one payload key that edit accepts, and starts with the
+    stored value so the cook sees what they are changing (FR-012: the figure on
+    the screen is the stored one, not a recomputed one).
+    """
+    api_items = session.get("/api/ingredients?low_stock=all").json()
+    page = session.get("/stock").text
+    forms = _edit_forms(page)
+
+    assert set(forms) == {item["id"] for item in api_items}, "one minimum-edit form per ingredient on file"
+    assert len(EDIT_TOGGLE_RE.findall(page)) == len(api_items), "each edit form sits behind its own toggle"
+    for item in api_items:
+        action, body = forms[item["id"]]
+        assert action == f"/api/ingredients/{item['id']}", f"{item['name']}: action {action}"
+        assert set(INPUT_RE.findall(body)) == {"min_stock_quantity"}, (
+            f"{item['name']}: the edit form must send only the minimum, not a movement"
+        )
+        assert re.search(r'\brequired\b', body), "an empty minimum must never be posted"
+        assert EDIT_VALUE_RE.search(body).group(1) == item["min_stock_quantity"], (
+            f"{item['name']}: the field must start at the stored minimum"
+        )
+
+
+def test_editing_a_minimum_from_the_page_moves_the_badge(session: TestClient):
+    """Raising or lowering a minimum changes who is flagged — decided by the server.
+
+    quickstart Scenario D's butter: 1.200 kg on hand. Against a 1.500 minimum it is
+    short; against a 0.500 minimum it is not. The page prints the new minimum and
+    the new counts line, and the short item is still first (SC-006).
+    """
+    butter_id = next(i["id"] for i in session.get("/api/ingredients?low_stock=all").json() if i["name"] == "Butter")
+    session.post(
+        f"/api/ingredients/{butter_id}/waste", json={"quantity": "0.800", "reason": "expired"}, headers=ORIGIN
+    )
+    assert "1 item(s) below minimum" in session.get("/stock").text
+
+    updated = session.patch(
+        f"/api/ingredients/{butter_id}", json={"min_stock_quantity": "0.500"}, headers=ORIGIN
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["min_stock_quantity"] == "0.500"
+
+    page = session.get("/stock").text
+    row = next(r for r in _rows(page) if r["name"] == "Butter")
+    assert row["minimum"] == "0.500 kg", f"the page prints the new minimum, got {row['minimum']!r}"
+    assert "Enough" in row["status"], "1.200 kg against a 0.500 minimum is not short"
+    assert "0 item(s) below minimum" in page
+
+    # Lowering it again flags butter, and the reorder list is at the top again.
+    session.patch(f"/api/ingredients/{butter_id}", json={"min_stock_quantity": "1.500"}, headers=ORIGIN)
+    rows = _rows(session.get("/stock").text)
+    assert rows[0]["name"] == "Butter" and "is-low" in rows[0]["classes"]
+    assert "1 item(s) below minimum" in session.get("/stock").text
+
+
+def test_a_minimum_edit_moves_no_stock_and_records_no_movement(session: TestClient):
+    """A minimum is not a movement: the balance and the ledger are untouched (INV-1)."""
+    butter_id = next(i["id"] for i in session.get("/api/ingredients?low_stock=all").json() if i["name"] == "Butter")
+    before = session.get(f"/api/ingredients/{butter_id}/movements").json()
+
+    session.patch(f"/api/ingredients/{butter_id}", json={"min_stock_quantity": "2.500"}, headers=ORIGIN)
+
+    assert session.get(f"/api/ingredients/{butter_id}/movements").json() == before, (
+        "editing a minimum must not write a movement"
+    )
+    assert _balance(session, "Butter") == Decimal("2.000"), "editing a minimum must not move stock"
+
+
+def test_a_refused_minimum_edit_changes_nothing(session: TestClient):
+    """A negative minimum is refused in the contract envelope and leaves the row alone."""
+    butter_id = next(i["id"] for i in session.get("/api/ingredients?low_stock=all").json() if i["name"] == "Butter")
+    response = session.patch(f"/api/ingredients/{butter_id}", json={"min_stock_quantity": "-1.000"}, headers=ORIGIN)
+
+    assert response.status_code == 400, response.text
+    assert response.json()["error"]["code"] == "VALIDATION_ERROR", response.text
+    assert next(i["min_stock_quantity"] for i in session.get("/api/ingredients?low_stock=all").json() if i["name"] == "Butter") == "1.500"
+    assert "1.500 kg" in session.get("/stock").text, "the refused edit left the printed minimum alone"

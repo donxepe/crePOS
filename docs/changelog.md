@@ -2,6 +2,34 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Editing an ingredient's minimum from the shelf
+
+A minimum could always be set when an ingredient was created, and `PATCH
+/api/ingredients/{id}` has always accepted `min_stock_quantity` — but the only way
+to reach it was curl. `/stock` now carries an **Edit minimum** toggle on every
+item, so a manager can change the reorder level without leaving the screen.
+
+- **The form posts `PATCH /api/ingredients/{id}` itself**, the same call a script
+  uses (INV-1 — no page-only write route). It carries exactly one field,
+  `min_stock_quantity`, and starts with the stored value so the cook sees what they
+  are changing.
+- **A minimum is not a movement.** Editing it writes no stock movement and changes
+  no balance; the balance still moves only through a receipt, waste or correction.
+  The unit of measure stays fixed for the ingredient's lifetime.
+- **The badge follows the new minimum, decided by the server.** Raising a minimum
+  flags items that were fine; lowering it clears items that were flagged. The
+  "N item(s) on file, M item(s) below minimum" line and the reorder order are
+  re-read from the database after the edit — nothing is recomputed in the browser
+  (FR-004, FR-012).
+- **A refused edit changes nothing.** A negative or malformed minimum comes back in
+  the contract envelope with the message shown on the page, and the printed minimum
+  stays as it was.
+
+Coverage: `tests/integration/test_stock_overview.py` (one PATCH form per item,
+the badge moving with the minimum, no movement written, a refused edit leaving the
+row alone). The endpoint itself was already pinned by
+`tests/contract/test_stock_contract.py`.
+
 ## Sales recording and kitchen tickets (feature 005)
 The counter can now record orders and hand the kitchen a printable ticket.
 

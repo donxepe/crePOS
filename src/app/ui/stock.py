@@ -10,6 +10,9 @@ T024 adds the entry forms and the ledger under each item. The forms post to the
 movement endpoints themselves (`/api/ingredients/{id}/receipts|waste|corrections`),
 so the page has no second write path: what the cook submits goes through
 `services/stock.py::apply_movement` exactly as an API client's request does (INV-1).
+The minimum a balance is compared against is edited by `form.edit`, which posts
+`PATCH /api/ingredients/{id}` — the same edit a script makes — so changing a reorder
+level needs no page-only route and writes no movement.
 The history printed beside each form comes from `movement_row`, the same renderer
 the POST response and `GET /api/ingredients/{id}/movements` use, so a recorded
 quantity, user and timestamp read identically on the page and in the JSON — nothing

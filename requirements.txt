@@ -18,3 +18,26 @@ pydantic==2.14.3       # R1: FastAPI request/response validation
 httpx==0.28.1          # integration test client (TestClient transport)
 pytest==9.2.0          # unit + integration + contract suites
 ruff==0.17.5           # lint gate invoked by `mise run lint` / CI
+
+# Transitive pins — exact versions snapshotted from `mise run freeze`.
+# The Dockerfile installs with `pip install --no-deps -r requirements.txt`, so
+# every transitive dependency must be listed here or the image cannot import
+# its own runtime (sqlalchemy -> typing_extensions, fastapi -> starlette, ...).
+annotated-doc==0.0.7
+annotated-types==0.8.0
+anyio==4.16.0
+certifi==2026.11.20
+click==8.5.1
+h11==0.16.0
+httpcore==1.0.9
+idna==3.20
+iniconfig==2.3.1
+MarkupSafe==3.0.4
+opentelemetry-api==1.45.2
+packaging==26.4
+pluggy==1.7.0
+pydantic_core==2.50.4
+Pygments==2.21.0
+starlette==1.10.0
+typing_extensions==4.16.0
+typing-inspection==0.4.5

@@ -100,6 +100,42 @@ def test_a_failed_block_rolls_back_the_whole_transaction(engine):
         )
 
 
+def test_a_nested_begin_immediate_reuses_the_callers_transaction(engine):
+    """The production logger writes its entry rows and its movements through
+    `apply_movement` in one transaction (T035); the inner `begin_immediate` must
+    join the caller's transaction rather than commit or roll back its own.
+
+    The nesting is detected on the *driver's* transaction, not on
+    `session.in_transaction()`: a read-only autobegin must still be upgraded to
+    `BEGIN IMMEDIATE`, but a `BEGIN` the caller really issued must be reused.
+    If the inner block committed independently, an outer failure after a
+    successful inner write would leave a half-applied mutation (breaks INV-1).
+    """
+    factory = session_factory(engine)
+    _make_table(factory)
+
+    # An inner failure must roll back the outer's pending work too: they are one transaction.
+    with pytest.raises(RuntimeError), begin_immediate(factory()) as session:
+        session.execute(text("INSERT INTO widget (x) VALUES (1)"))
+        with begin_immediate(session):
+            session.execute(text("INSERT INTO widget (x) VALUES (2)"))
+            raise RuntimeError("inner mutation rejected")
+
+    with factory() as session:
+        assert session.execute(text("SELECT COUNT(*) FROM widget")).scalar() == 0, (
+            "the inner block must not commit the outer's rows on its own"
+        )
+
+    # And a successful nested pair commits together, once.
+    with begin_immediate(factory()) as session:
+        session.execute(text("INSERT INTO widget (x) VALUES (3)"))
+        with begin_immediate(session):
+            session.execute(text("INSERT INTO widget (x) VALUES (4)"))
+
+    with factory() as session:
+        assert session.execute(text("SELECT COUNT(*) FROM widget")).scalar() == 2
+
+
 def test_a_second_writer_waits_for_the_open_transaction_instead_of_interleaving(engine):
     """`BEGIN IMMEDIATE` takes the write lock at BEGIN, before any row is written.
 

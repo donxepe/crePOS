@@ -49,7 +49,8 @@ class RecipeVersion(Base):
 
     `plates_per_batch` and `selling_price_cents` are the batch definition and the
     per-plate price; cost per plate is computed from ingredient prices at read time,
-    never written here.
+    never written here. Its lines may name other recipes (`RecipeLine`), whose own
+    versions are snapshotted here, so a saved version is costable on its own.
     """
 
     __tablename__ = "recipe_version"
@@ -67,24 +68,64 @@ class RecipeVersion(Base):
     selling_price_cents: Mapped[int] = mapped_column()
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
 
-    lines: Mapped[list["RecipeLine"]] = relationship(order_by="RecipeLine.id")
+    # Two foreign keys link these tables (a version's own lines, and the lines that
+    # nest another version as a sub-recipe), so each relationship names its own.
+    lines: Mapped[list["RecipeLine"]] = relationship(
+        order_by="RecipeLine.id", foreign_keys="RecipeLine.recipe_version_id"
+    )
+    # `Recipe` links twice (this version's dish, and the dish a line nests), so the
+    # relationship names the column that points at the dish this version belongs to.
+    # Read-only: the dish is chosen by setting `recipe_id`, never by assigning here.
+    recipe: Mapped["Recipe"] = relationship(foreign_keys="RecipeVersion.recipe_id", viewonly=True)
 
 
 class RecipeLine(Base):
-    """One ingredient of one recipe version (data-model.md §RecipeLine).
+    """One component of one recipe version (data-model.md §RecipeLine).
 
-    `quantity_per_batch` is in the ingredient's minor unit and MUST be > 0: an empty
-    version would book a zero-cost dish (spec edge case), and a line whose ingredient
-    has no `IngredientPrice` row is rejected at save time (FR-014, INV-7) — that check
-    lives in the recipe service, since it needs a price lookup.
+    A line names either a purchased ingredient or another recipe — the "crepa base" a
+    "morra basica" is built on. Exactly one of `ingredient_id` and `recipe_version_id`
+    is set (the CHECK below is the second line of defence; `services/recipes.py::save_version`
+    refuses the other shapes before a row is written).
+
+    `quantity_per_batch` is a quantity, never a unit-free count: for an ingredient line
+    it is in that ingredient's minor unit, and for a sub-recipe line it is a whole
+    number of *plates* of the dish it names (`app.units.PLATES`). It MUST be > 0: an
+    empty version would book a zero-cost dish (spec edge case).
+
+    A sub-recipe line points at a specific `RecipeVersion`, not at the dish. That is
+    the snapshot that makes INV-3 hold for nesting: saving a parent records the
+    sub-recipe's version in force then, so editing the sub-recipe afterwards cannot
+    silently reprice a version that was already saved, exactly as a price row cannot
+    (FR-010). It also makes the nesting graph acyclic by construction — a version can
+    only reference versions that were created before it.
+
+    A line whose ingredient has no `IngredientPrice` row is rejected at save time
+    (FR-014, INV-7); for a sub-recipe line the same check runs over every leaf
+    ingredient it expands to, so a dish can never be costed from a price nobody
+    recorded, however deep the nesting. That check lives in the recipe service, since
+    it needs a price lookup.
     """
 
     __tablename__ = "recipe_line"
-    __table_args__ = (CheckConstraint("quantity_per_batch > 0"),)
+    __table_args__ = (
+        CheckConstraint("quantity_per_batch > 0"),
+        # Exactly one source: a line is either an ingredient or a sub-recipe, never
+        # both (which quantity would be deducted?) and never neither (an empty line).
+        # `recipe_version_id` is the line's own version and is always set.
+        CheckConstraint(
+            "(ingredient_id IS NOT NULL AND sub_recipe_version_id IS NULL) "
+            "OR (ingredient_id IS NULL AND sub_recipe_version_id IS NOT NULL)"
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     recipe_version_id: Mapped[int] = mapped_column(ForeignKey("recipe_version.id"))
-    ingredient_id: Mapped[int] = mapped_column(ForeignKey("ingredient.id"))
-    quantity_per_batch: Mapped[int] = mapped_column()  # minor units
+    ingredient_id: Mapped[int | None] = mapped_column(ForeignKey("ingredient.id"))
+    # The sub-recipe version in force when this line was saved; null for an ingredient line.
+    sub_recipe_version_id: Mapped[int | None] = mapped_column(ForeignKey("recipe_version.id"))
+    quantity_per_batch: Mapped[int] = mapped_column()  # minor units, or plates of a sub-recipe
 
-    ingredient: Mapped[Ingredient] = relationship()
+    ingredient: Mapped[Ingredient | None] = relationship()
+    sub_recipe_version: Mapped["RecipeVersion | None"] = relationship(
+        uselist=False, foreign_keys="RecipeLine.sub_recipe_version_id"
+    )

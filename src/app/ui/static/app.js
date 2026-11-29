@@ -36,7 +36,9 @@
  *   - `form.movement[data-kind]`, `form.recipe[action][data-method]`,
  *     `form.production[action][data-method][data-ingredient-id?]`
  *   - `div.line` rows with `select[name=ingredient][data-unit on options]` and
- *     `input[name=quantity]`, plus `.add-line`, `.remove-line`, `.unit`, `#line-row`
+ *     `input[name=quantity]`, plus `.add-line`, `.remove-line`, `.unit`, `#line-row`;
+ *     a line may name a nested dish, whose `<optgroup data-kind="recipe">` this script
+ *     reads to send `recipe_id` instead of `ingredient_id` (feature 004)
  *   - a `[role="status"]` element inside the form, else the page's `#page-status`
  *   - `ul.shortfall` inside the production form
  *   - `tr.balance-row[data-ingredient-id] .quantity` / `article.item[data-ingredient-id] .balance`
@@ -252,10 +254,43 @@
   function lineValues(row) {
     const select = row.querySelector("select[name=ingredient]");
     const quantity = row.querySelector('input[name="quantity"]');
+    const option = select ? select.selectedOptions[0] : null;
     return {
-      ingredient_id: select ? select.value : "",
+      kind: kindOfOption(option),
+      id: select ? select.value : "",
       quantity: quantity ? quantity.value.trim() : "",
     };
+  }
+
+  /**
+   * Whether a picker option names a stock ingredient or a nested dish.
+   *
+   * The kind lives on the `<optgroup>` (feature 004), not on the option, so the
+   * option markup the recipe page has always printed — `option[value][data-unit]` —
+   * is unchanged. An ingredient id and a recipe id can be the same number, so the
+   * kind is what decides which payload key the line's quantity belongs to.
+   */
+  function kindOfOption(option) {
+    if (!option) return "ingredient";
+    return option.dataset.kind || option.closest("optgroup")?.dataset.kind || "ingredient";
+  }
+
+  /**
+   * Select the option of the given kind carrying `id`.
+   *
+   * `select.value = id` alone would pick whichever option comes first, which is the
+   * wrong dish when an ingredient and a recipe share an id.
+   */
+  function selectSource(select, kind, id) {
+    if (!select) return;
+    const wanted = String(id ?? "");
+    for (const option of select.options) {
+      if (option.value === wanted && kindOfOption(option) === kind) {
+        select.value = wanted;
+        return;
+      }
+    }
+    select.value = "";
   }
 
   /** The endpoint's body: `{name, plates_per_batch, selling_price, lines}` (§4). */
@@ -263,7 +298,10 @@
     const payload = scalarPayload(form);
     payload.lines = [...form.querySelectorAll(".line")].map((row) => {
       const line = lineValues(row);
-      return { ingredient_id: Number(line.ingredient_id), quantity_per_batch: line.quantity };
+      // A line names one source: a stock quantity in the ingredient's unit, or a
+      // whole number of plates of the dish it nests (app.units.PLATES).
+      const source = line.kind === "recipe" ? { recipe_id: Number(line.id) } : { ingredient_id: Number(line.id) };
+      return { ...source, quantity_per_batch: line.quantity };
     });
     return payload;
   }
@@ -273,7 +311,7 @@
     if (form.classList.contains("recipe")) {
       const blank = [...form.querySelectorAll(".line")].some((row) => {
         const line = lineValues(row);
-        return !line.ingredient_id || !line.quantity;
+        return !line.id || !line.quantity;
       });
       if (blank) return "Each line needs an ingredient and a quantity per batch.";
     }
@@ -395,14 +433,16 @@
       return;
     }
 
+    const saved = await response.json().catch(() => null);
     if (form.classList.contains("recipe") && method === "POST") {
       // Creating a dish opens the editor the new version belongs to.
-      const saved = await response.json().catch(() => null);
       if (saved && saved.id !== undefined) {
         window.location.href = `/recipes/${saved.id}`;
         return;
       }
     }
+    const highlight = highlightSelector(form, saved);
+    if (highlight) saveHighlight(highlight);
     window.location.reload();
   }
 
@@ -424,7 +464,10 @@
       const row = template.content.firstElementChild.cloneNode(true);
       const select = row.querySelector("select[name=ingredient]");
       const quantity = row.querySelector('input[name="quantity"]');
-      if (select) select.value = String(line.ingredient_id);
+      // The pending payload carries whichever key the line used; the kind is what
+      // picks the right option when an ingredient and a recipe share an id.
+      const kind = line.recipe_id !== undefined ? "recipe" : "ingredient";
+      selectSource(select, kind, kind === "recipe" ? line.recipe_id : line.ingredient_id);
       if (quantity) quantity.value = line.quantity_per_batch ?? "";
       nameUnit(row);
       container.append(row);
@@ -464,6 +507,67 @@
     return true;
   }
 
+  /* --------------------------------------------------------- micro-feedback */
+
+  const HIGHLIGHT_PREFIX = "crepos-highlight:";
+
+  /** The CSS selector of the row/item a successful write just changed, or null. */
+  function highlightSelector(form, saved) {
+    const path = endpointOf(form);
+    if (path === "/api/ingredients" && saved && saved.id !== undefined) {
+      return `article.item[data-ingredient-id="${saved.id}"], tr.stock-row[data-ingredient-id="${saved.id}"]`;
+    }
+    if (/^\/api\/ingredients\/\d+\/(receipts|waste|corrections)$/.test(path)) {
+      const id = ingredientIdOf(form);
+      return id ? `article.item[data-ingredient-id="${id}"]` : null;
+    }
+    if (path === "/api/production" && saved && saved.id !== undefined) {
+      return `article.run[data-entry-id="${saved.id}"]`;
+    }
+    return null;
+  }
+
+  function saveHighlight(selector) {
+    const store = storage();
+    if (!store) return;
+    try {
+      store.setItem(HIGHLIGHT_PREFIX + window.location.pathname, selector);
+    } catch {
+      /* ignored */
+    }
+  }
+
+  /**
+   * Briefly flash the row/item a successful write just changed (micro-feedback).
+   * The page has already reloaded and re-read every figure from the database, so
+   * this only marks the row the write touched — it computes nothing. The flash
+   * animation is gated behind `@media (prefers-reduced-motion: reduce)` in app.css,
+   * so users who ask for less motion see no animation.
+   */
+  function applyHighlight() {
+    const store = storage();
+    if (!store) return;
+    const key = HIGHLIGHT_PREFIX + window.location.pathname;
+    let selector = null;
+    try {
+      selector = store.getItem(key);
+    } catch {
+      return;
+    }
+    if (!selector) return;
+    try {
+      store.removeItem(key);
+    } catch {
+      /* ignored */
+    }
+    const element = document.querySelector(selector);
+    if (!element) return;
+    element.classList.add("flash");
+    element.addEventListener("animationend", () => element.classList.remove("flash"));
+    // Fallback for when the animation is suppressed (reduced motion): drop the class anyway.
+    setTimeout(() => element.classList.remove("flash"), 2500);
+  }
+
   /* ----------------------------------------------------------- stock filter */
 
   function nameOf(element) {
@@ -480,18 +584,32 @@
   // Regions carrying the filter's own note, so clearing the filter hides only that.
   const filterNotes = new WeakSet();
 
-  function filterStock(filter) {
-    const query = filter.value.trim().toLowerCase();
+  /**
+   * Apply the name filter and the "show only low stock" tick together (research R11).
+   * Both are presentation only: they toggle `hidden` on the item panels and balance
+   * rows and never touch a write path or the server-computed "N item(s) on file,
+   * M item(s) below minimum" line. An item is visible when its name matches AND it
+   * is low stock (if the tick is on). Low status is read from the server-printed
+   * `is-low` class on the balance row, never recomputed here.
+   */
+  function applyStockVisibility(filter, lowOnly) {
+    const query = filter ? filter.value.trim().toLowerCase() : "";
+    const onlyLow = lowOnly ? lowOnly.checked : false;
+    const lowIds = new Set(
+      [...document.querySelectorAll("tr.stock-row.is-low[data-ingredient-id]")].map((row) => row.dataset.ingredientId),
+    );
     const items = document.querySelectorAll("article.item[data-ingredient-id], tr.stock-row[data-ingredient-id]");
     const shown = new Set();
     for (const item of items) {
-      const hidden = query !== "" && !nameOf(item).toLowerCase().includes(query);
+      const matchesName = query === "" || nameOf(item).toLowerCase().includes(query);
+      const matchesLow = !onlyLow || lowIds.has(item.dataset.ingredientId);
+      const hidden = !(matchesName && matchesLow);
       item.hidden = hidden; // research R11: only the `hidden` attribute changes
       if (!hidden) shown.add(item.dataset.ingredientId);
     }
     const region = statusRegion(null);
     if (!region) return;
-    if (query === "") {
+    if (query === "" && !onlyLow) {
       if (filterNotes.has(region)) {
         filterNotes.delete(region);
         region.hidden = true;
@@ -500,14 +618,15 @@
       return;
     }
     // The "N item(s) on file, M item(s) below minimum" line is server-computed and is
-    // left alone; this only says what the filter did to the visible list (research R11).
+    // left alone; this only says what the filters did to the visible list (research R11).
     filterNotes.add(region);
     const total = new Set([...items].map((item) => item.dataset.ingredientId)).size;
+    const reason = onlyLow ? " (low stock only)" : "";
     show(
       region,
       shown.size
-        ? [`${shown.size} of ${total} item(s) match "${filter.value.trim()}".`]
-        : [`No ingredient matches "${filter.value.trim()}" — clear the filter to see all items.`],
+        ? [`${shown.size} of ${total} item(s) shown${reason}.`]
+        : ["Nothing matches the current filters — untick \"Show only low stock\" or clear the filter to see all items."],
       null,
       "ok",
     );
@@ -548,9 +667,13 @@
   }
 
   const filter = document.querySelector("#stock-filter, input[data-stock-filter]");
+  const lowOnly = document.querySelector("#low-stock-only");
   if (filter) {
-    filter.addEventListener("input", () => filterStock(filter));
-    filter.addEventListener("search", () => filterStock(filter));
+    filter.addEventListener("input", () => applyStockVisibility(filter, lowOnly));
+    filter.addEventListener("search", () => applyStockVisibility(filter, lowOnly));
+  }
+  if (lowOnly) {
+    lowOnly.addEventListener("change", () => applyStockVisibility(filter, lowOnly));
   }
 
   // §7: the page a staff member returns to after signing in gets their values back.
@@ -559,4 +682,37 @@
     if (refill(entry)) clearPending();
     else clearPending(); // the page no longer offers that form: nothing left to restore
   }
+
+  // Stock shelf disclosure: expand/collapse each item's movement forms. The
+  // server already sets the initial state (low-stock items start open); this only
+  // flips `hidden` and `aria-expanded`. No figure is computed or re-read here.
+  for (const button of document.querySelectorAll(".record-toggle")) {
+    const forms = button.nextElementSibling;
+    if (!forms || !forms.classList.contains("movement-forms")) continue;
+    button.addEventListener("click", () => {
+      const expanded = button.getAttribute("aria-expanded") === "true";
+      button.setAttribute("aria-expanded", expanded ? "false" : "true");
+      forms.hidden = expanded;
+    });
+  }
+
+  // Deduction preview: show only the selected dish's lines (FR-014, FR-012).
+  // Presentation only — every figure is server-rendered; this only toggles `hidden`
+  // on the `article.preview[data-recipe-id]` blocks when the dish picker changes.
+  const dishPicker = document.querySelector('form.production select[name="recipe_id"]');
+  if (dishPicker) {
+    const previews = [...document.querySelectorAll("article.preview[data-recipe-id]")];
+    const syncPreview = () => {
+      const chosen = dishPicker.value;
+      for (const preview of previews) {
+        preview.hidden = preview.dataset.recipeId !== chosen;
+      }
+    };
+    dishPicker.addEventListener("change", syncPreview);
+    syncPreview();
+  }
+
+  // Micro-feedback: flash the row/item a successful write just changed, after the
+  // reload that re-read the figures from the database.
+  applyHighlight();
 })();

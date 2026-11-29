@@ -96,15 +96,33 @@ historical summary — never a mutation of stored rows.
 |---|---|---|
 | id | int pk | |
 | recipe_version_id | int fk | 1..n lines per version |
-| ingredient_id | int fk | must reference an existing ingredient |
-| quantity_per_batch | quantity int > 0 | in the ingredient's unit of measure |
+| ingredient_id | int fk nullable | a purchased stock item |
+| sub_recipe_version_id | int fk nullable | a nested dish: the `RecipeVersion` in force when this line was saved |
+| quantity_per_batch | quantity int > 0 | in the ingredient's unit of measure, or a whole number of **plates** of the nested dish |
 
-**Validation**: a version without lines is invalid (empty recipe = zero-cost
-dish, which would corrupt costing). Duplicate ingredient lines are rejected at
-input. Every line's ingredient MUST already have at least one `IngredientPrice`
-row (FR-014); otherwise the save is rejected naming that ingredient, so recipe
-cost is never computed from an unknown price.
+**Exactly one source**: a line names an ingredient or a nested recipe, never both and
+never neither (a CHECK constraint plus the save path). A nested dish is counted in
+plates because a recipe is not stock: it has no `IngredientStock` row and no
+`IngredientPrice` history, so the only honest measure of "how much of it" is how many
+plates of it the batch consumes.
 
+**Snapshot, not a live reference**: the line points at a specific `RecipeVersion`, so
+editing the nested dish afterwards cannot reprice a version that was already saved —
+the same guarantee a price row gives (FR-010, INV-3). Nesting is therefore acyclic by
+construction: a version can only reference versions created before it.
+
+**Validation**: a version without lines is invalid (empty recipe = zero-cost dish,
+which would corrupt costing). Duplicate lines — the same ingredient, or the same nested
+dish — are rejected at input. Every ingredient a version is finally made of, directly
+or through any nesting, MUST already have at least one `IngredientPrice` row (FR-014);
+otherwise the save is rejected naming that ingredient, so recipe cost is never computed
+from an unknown price. Nesting deeper than 10 dishes is refused rather than expanded.
+
+**Expansion**: cost, the requirement projection and the logged deduction all resolve
+nesting to leaf ingredients, rounding up (`ceil`) at each level for what a run takes out
+of stock and half-up (`round_half_up`) for what a stored batch is worth. An ingredient
+reached by two paths (flour directly and inside a nested base) is summed into one
+requirement and one deduction, because stock is one balance (INV-1).
 ### StockMovement
 One row per stock change (FR-003).
 | Field | Type | Notes |
@@ -135,7 +153,7 @@ What was made (FR-008, user story 3).
 |---|---|---|
 | production_entry_id | int pk part | 1:1 with entry for its ingredient |
 | ingredient_id | int pk part | |
-| quantity_used | quantity int | `ceil(quantity_per_batch × plates ÷ plates_per_batch)` in minor units — rounds up, never truncates (research R3, INV-6) |
+| quantity_used | quantity int | `ceil(quantity_per_batch × plates ÷ plates_per_batch)` in minor units — rounds up, never truncates (research R3, INV-6); nested dishes are expanded to their leaf ingredients first, so one entry books flour, not "plates of Crepa base" |
 | unit_cost_cents | int | snapshot at log time |
 | line_cost_cents | int | `round_half_up(unit_cost_cents × quantity_used ÷ UNIT_SCALE)` (research R3) |
 
@@ -148,6 +166,7 @@ edge case "insufficient stock"). Enforced inside the transaction before commit.
 
 - Ingredient 1—1 IngredientStock; 1—n IngredientPrice; 1—n StockMovement
 - Recipe 1—n RecipeVersion; RecipeVersion 1—n RecipeLine; RecipeLine n—1 Ingredient
+  (nullable) and n—1 RecipeVersion (nullable: the nested dish's snapshotted version)
 - ProductionEntry n—1 RecipeVersion (immutable reference); 1—n ProductionLine; generates n StockMovement rows (source_ref)
 
 ## Cross-entity invariants
@@ -160,4 +179,4 @@ edge case "insufficient stock"). Enforced inside the transaction before commit.
 | INV-4 | balances never negative | transactional check in mutation path (V-1); stock can never display negative |
 | INV-5 | historical summaries use entry-time snapshots | `unit_cost_cents` stored on every movement and production line at write time (research R4) |
 | INV-6 | consumption rounds up, money rounds half-up; residue never discarded | rounding applied inside the mutation path and costing before rows are written (research R3) |
-| INV-7 | every recipe line references an ingredient with ≥1 price row | validated at recipe save (FR-014); no cost computation can divide by a missing price |
+| INV-7 | every ingredient a recipe version is made of — directly, or through any nesting — has ≥1 price row | validated at recipe save over the expanded lines (FR-014); no cost computation can divide by a missing price |

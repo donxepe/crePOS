@@ -17,8 +17,9 @@ every seeded balance is explained by a movement row (INV-1) and a hand check aga
 `app.services.recipes.save_version` (T028), so its lines get the same price check
 (FR-014, INV-7) and the same version numbering as any API save.
 
-Feature `002-db-backup` adds `backup-now` / `backup-status` / `backup-verify` subparsers
-here; nothing else in the app is reachable from the CLI.
+The CLI exposes only `init`, `seed-demo` and `serve`: the backup cycle
+(feature `002-db-backup`) is not wired into the command line yet, so no
+`backup-*` subcommand is advertised here.
 """
 
 from __future__ import annotations

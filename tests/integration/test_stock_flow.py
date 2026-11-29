@@ -312,6 +312,36 @@ def test_waste_larger_than_the_balance_is_blocked(session: TestClient):
     assert _movements(session, butter["id"]) == before, "a refused waste must change nothing"
 
 
+# --- corrections: a signed adjustment, and a blank note is no note ------------
+
+
+def test_a_blank_correction_reason_is_stored_as_none_like_the_other_movements(session: TestClient):
+    """Consistency: receipts, waste and corrections all normalise a blank note to None.
+
+    A whitespace-only `reason` must land as `source_ref: null`, not `""` — the same
+    `_note()` rule the receipt's supplier and the waste's reason already follow.
+    """
+    flour = _ingredient(session, "Flour")
+    for reason in ("   ", "", None):
+        response = session.post(
+            f"/api/ingredients/{flour['id']}/corrections",
+            json={"delta": "0.001", "reason": reason},
+            headers=ORIGIN,
+        )
+        assert response.status_code == 201, response.text
+        assert response.json()["source_ref"] is None, (
+            f"reason {reason!r} must be stored as None, got {response.json()['source_ref']!r}"
+        )
+    # A real reason still round-trips verbatim.
+    response = session.post(
+        f"/api/ingredients/{flour['id']}/corrections",
+        json={"delta": "0.001", "reason": "counted wrong"},
+        headers=ORIGIN,
+    )
+    assert response.status_code == 201, response.text
+    assert response.json()["source_ref"] == "counted wrong"
+
+
 # --- the low-stock flag, at a glance (FR-004) ---------------------------------
 
 

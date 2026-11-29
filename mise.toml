@@ -28,7 +28,7 @@ description = "Run the test suite"
 run = "python -m pytest -q tests"
 
 [tasks.crepos]
-description = "crePOS CLI — `mise run crepos <command> [args]` (init | seed-demo | serve | backup-now | backup-status | backup-verify <file>)"
+description = "crePOS CLI — `mise run crepos <command> [args]` (init | seed-demo | serve)"
 run = "python -m app.cli"
 
 [tasks.lint]

@@ -431,7 +431,8 @@ article.run p.meta strong {
 form.movement,
 form.production,
 form.recipe,
-form.window {
+form.window,
+form.new-ingredient {
   display: flex;
   flex-wrap: wrap;
   gap: 0.75rem;
@@ -476,6 +477,49 @@ form.production ul.shortfall {
   flex-wrap: wrap;
   gap: 0.5rem;
   align-items: flex-end;
+}
+
+/* The ingredient form's heading sits on its own row above the fields. */
+form.new-ingredient h3 {
+  flex-basis: 100%;
+  margin: 0 0 0.25rem;
+}
+
+/* Stock shelf disclosure: the shelf is a list to scan, so each item's movement
+   forms sit behind a toggle instead of filling the screen. The toggle is a quiet
+   header (not a filled button) whose marker rotates on expand; it keeps the 44 px
+   tap target (SC-006). Low-stock items arrive expanded from the server. */
+.record-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  background: none;
+  border: 0;
+  color: var(--muted);
+  font-weight: 600;
+  padding: 0;
+  min-height: 2.75rem;
+  cursor: pointer;
+}
+
+.record-toggle::before {
+  content: "▸";
+  color: var(--muted);
+  transition: transform 0.15s ease;
+}
+
+.record-toggle[aria-expanded="true"]::before {
+  transform: rotate(90deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .record-toggle::before {
+    transition: none;
+  }
+}
+
+.movement-forms {
+  margin-top: 0.25rem;
 }
 
 /* ------------------------------------------------------- message regions */
@@ -618,3 +662,27 @@ ol.unpriced-list li,
   color: var(--muted);
   font-size: 0.85rem;
 }
+
+/* ------------------------------------------------------- micro-feedback */
+/* After a successful write the page reloads from the database and briefly flashes
+   the row/item that changed. The animation is gated behind `prefers-reduced-motion:
+   reduce` so users who ask for less motion see no flash (WCAG 2.3.3). */
+.flash {
+  animation: crepos-flash 1.6s ease-out;
+}
+
+@keyframes crepos-flash {
+  from {
+    background-color: var(--badge-warn-bg);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .flash {
+    animation: none;
+  }
+}
+

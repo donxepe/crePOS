@@ -436,3 +436,64 @@ def test_a_save_refused_for_a_missing_price_leaves_no_trace(session: TestClient)
     assert after == balance_before, f"the refused save touched the ingredient: {balance_before!r} -> {after!r}"
     history = session.get(f"/api/ingredients/{unpriced['id']}/movements")
     assert history.status_code == 200 and history.json() == [], "a refused recipe save must not write a movement"
+
+
+# --- a line may name another recipe (feature 004) -----------------------------
+
+NESTED_LINE_KEYS = {"kind", "recipe_id", "name", "sub_recipe_version", "unit_of_measure", "quantity_per_batch"}
+
+
+def test_a_nested_line_is_reported_as_a_nested_line(session: TestClient):
+    """`versions` carries the union the contract promises: ingredient lines and dish lines."""
+    flour = _create_ingredient(session, "Nesting flour", "kg")
+    _receipt(session, flour["id"], "1.000", "0.60")
+    base_id = _create_recipe(session, "Nest base", 10, "1.00", [{"ingredient_id": flour["id"], "quantity_per_batch": "1.000"}])
+    top_id = _create_recipe(
+        session,
+        "Nest top",
+        4,
+        "5.00",
+        [{"recipe_id": base_id, "quantity_per_batch": 8}, {"ingredient_id": flour["id"], "quantity_per_batch": "0.100"}],
+    )
+
+    lines = _versions(session, top_id)[0]["lines"]
+    nested = [line for line in lines if line["kind"] == "recipe"]
+    plain = [line for line in lines if line["kind"] == "ingredient"]
+    assert len(nested) == 1 and len(plain) == 1, lines
+    assert set(nested[0]) == NESTED_LINE_KEYS, f"nested line keys {set(nested[0])!r}, contract wants {NESTED_LINE_KEYS!r}"
+    assert nested[0]["recipe_id"] == base_id
+    assert nested[0]["sub_recipe_version"] == 1
+    assert nested[0]["unit_of_measure"] == "plates"
+    assert nested[0]["quantity_per_batch"] == "8", "a plate count is a whole number, not a 3 dp quantity"
+
+    # The nesting never leaks into `required`: a dish has no stock balance.
+    projection = _requirements(session, top_id, 4)
+    assert set(projection["required"][0]) == LINE_KEYS, "requirements stay ingredient-only"
+    assert all(row["ingredient_id"] != base_id for row in projection["required"]), (
+        "a nested dish must be expanded, not listed: recipes have no stock to deduct"
+    )
+    assert len(projection["required"]) == 1, "flour reached twice is one summed requirement"
+    assert projection["required"][0]["quantity"] == _expected_quantity("0.900", "kg", 4, 4), (
+        "0.800 through the base plus 0.100 directly"
+    )
+
+
+def test_a_line_naming_both_sources_is_a_validation_error(session: TestClient):
+    """The contract's union is exclusive, and the refusal is the envelope."""
+    flour = _create_ingredient(session, "Ambiguous flour", "kg")
+    _receipt(session, flour["id"], "1.000", "0.60")
+    base_id = _create_recipe(session, "Ambiguous base", 10, "1.00", [{"ingredient_id": flour["id"], "quantity_per_batch": "1.000"}])
+
+    response = session.post(
+        "/api/recipes",
+        json={
+            "name": "Ambiguous dish",
+            "plates_per_batch": 4,
+            "selling_price": "4.00",
+            "lines": [{"ingredient_id": flour["id"], "recipe_id": base_id, "quantity_per_batch": "1.000"}],
+        },
+        headers=ORIGIN,
+    )
+    error = assert_error_envelope(response, "VALIDATION_ERROR")
+    assert "one source" in error["message"], error
+    assert not any(dish["name"] == "Ambiguous dish" for dish in _recipes(session)), "a refused save wrote nothing"

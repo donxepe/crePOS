@@ -10,6 +10,8 @@
   exactly the hooks this template renders (`form.recipe[action][data-method]`,
   `div.line` with `select[name=ingredient][data-unit on options]` and
   `input[name=quantity]`, `.add-line`, `.remove-line`, `.unit`, `#line-row`).
+  Nesting (feature 004) is carried by the picker's `<optgroup data-kind="ingredient|recipe">`
+  rather than by a new option attribute, so every existing option markup is unchanged.
 
   Every markup hook the integration tests parse is kept identical in meaning
   (contracts/pages.md §4): `tr.dish[data-recipe-id]` with `td.count`/`td.money`,
@@ -44,22 +46,44 @@
 {% block content %}
   {% macro line_row(line) %}
     <div class="line">
-      <label>Ingredient
+      <label>Ingredient or recipe
+        {# The picker's markup hooks are unchanged: `select[name=ingredient]`,
+           `option[value][data-unit]` and the label naming the unit cost in force or
+           "no price recorded (FR-014)". Nesting is carried by the `<optgroup>`'s
+           `data-kind`, which `/static/app.js` reads to decide whether the line's
+           quantity is a stock quantity or a plate count — so no existing option
+           attribute moves. #}
         <select name="ingredient">
-          <option value="">Choose an ingredient</option>
-          {% for item in ingredients %}
-            {# Attribute order is pinned: the integration test matches
-               `<option value="N" data-unit="...">` verbatim. #}
-            <option value="{{ item.id }}" data-unit="{{ item.unit_of_measure }}"{% if line and item.id == line.ingredient_id %} selected{% endif %}>
-              {{ item.name }} — {{ item.unit_of_measure }}{% if item.unit_cost %}, {{ item.unit_cost }} {{ currency }}/unit{% else %}, no price recorded (FR-014){% endif %}
-            </option>
-          {% endfor %}
+          <option value="">Choose an ingredient or a recipe</option>
+          <optgroup label="Ingredients" data-kind="ingredient">
+            {% for item in ingredients %}
+              {# Attribute order is pinned: the integration test matches
+                 `<option value="N" data-unit="...">` verbatim. #}
+              <option value="{{ item.id }}" data-unit="{{ item.unit_of_measure }}"{% if line and line.kind == "ingredient" and item.id == line.ingredient_id %} selected{% endif %}>
+                {{ item.name }} — {{ item.unit_of_measure }}{% if item.unit_cost %}, {{ item.unit_cost }} {{ currency }}/unit{% else %}, no price recorded (FR-014){% endif %}
+              </option>
+            {% endfor %}
+          </optgroup>
+          <optgroup label="Recipes (a dish this recipe is built on)" data-kind="recipe">
+            {% for dish in nested_dishes %}
+              <option value="{{ dish.id }}" data-unit="plates"{% if line and line.kind == "recipe" and dish.id == line.recipe_id %} selected{% endif %}>
+                {{ dish.name }} — v{{ dish.version }} — {{ dish.cost_per_plate }} {{ currency }}/plate
+              </option>
+            {% endfor %}
+          </optgroup>
         </select>
       </label>
       {% if line %}
-        {# The chosen ingredient's unit and the price in force, printed as text
-           so the line is readable without opening the picker (FR-014). #}
-        <span class="line-current">{{ line.unit_of_measure }}{% if line.unit_cost %}, {{ line.unit_cost }} {{ currency }}/unit{% else %}, no price recorded{% endif %}</span>
+        {# The chosen source's unit and the cost in force, printed as text so the line
+           is readable without opening the picker (FR-014). A nested dish is counted in
+           plates and priced per plate, because it has no stock balance of its own. #}
+        <span class="line-current">
+          {% if line.kind == "recipe" %}
+            v{{ line.sub_recipe_version }}{% if line.unit_cost %}, {{ line.unit_cost }} {{ currency }}/plate{% endif %}
+          {% else %}
+            {{ line.unit_of_measure }}{% if line.unit_cost %}, {{ line.unit_cost }} {{ currency }}/unit{% else %}, no price recorded{% endif %}
+          {% endif %}
+        </span>
       {% endif %}
       <label>Quantity per batch (<span class="unit">{{ line.unit_of_measure if line else "unit" }}</span>)
         <input name="quantity" type="text" inputmode="decimal" value="{{ line.quantity_per_batch if line else "" }}" placeholder="0.100">
@@ -85,7 +109,9 @@
       <h2>Edit the recipe</h2>
       <p class="empty">
         Changing any quantity, price or line saves a new version; the older versions stay
-        exactly as they were (FR-007).
+        exactly as they were (FR-007). A line may name another recipe: the version that
+        was in force when this version was saved is kept, so editing the nested dish
+        afterwards cannot reprice it.
       </p>
       {# One wrapping row (app.css `form.recipe`): name, plates, price, submit —
          all usable at once at 360 px, no horizontal scrolling (FR-007). The
@@ -138,7 +164,7 @@
           <p class="empty">saved {{ version.created_at }} · costed at the prices in force then</p>
           <ul class="lines-list">
             {% for line in version.lines %}
-              <li class="line-qty">{{ line.name }} — {{ line.quantity_per_batch }} {{ line.unit_of_measure }} per batch</li>
+              <li class="line-qty">{{ line.name }} — {{ line.quantity_per_batch }} {{ line.unit_of_measure }} per batch{% if line.kind == "recipe" %} (nested dish, v{{ line.sub_recipe_version }}){% endif %}</li>
             {% endfor %}
           </ul>
         </article>
@@ -191,7 +217,8 @@
       <h2>New dish</h2>
       <p class="empty">
         Name, batch size, price and ingredient quantities: saving creates version 1.
-        An ingredient with no recorded price cannot be added to a recipe until it is bought (FR-014).
+        An ingredient with no recorded price cannot be added to a recipe until it is bought (FR-014);
+        a nested recipe must already be saved, and every ingredient it is made of must be priced.
       </p>
       {# SC-004: the whole dish is entered by data entry alone — the form posts
          to POST /api/recipes (app.js), the same endpoint an API client uses,

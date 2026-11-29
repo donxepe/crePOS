@@ -55,12 +55,14 @@ from app.db import build_engine, session_factory
 from app.errors import DomainError, envelope
 from app.models import create_schema
 from app.services.stock import list_stock
+from app.services.summaries import stock_valuation
 from app.ui.layout import add_page_auth, render_page
 from app.ui.production import create_production_ui_router
 from app.ui.recipes import create_recipes_ui_router
 from app.ui.reports import create_reports_ui_router
 from app.ui.signin import create_signin_router
 from app.ui.stock import create_stock_router
+from app.units import format_cents
 
 logger = logging.getLogger("crepos")
 
@@ -239,6 +241,11 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
         # second comparison path exists (FR-012). `render_page` injects
         # `currency` and the optionally-signed-in `user` (contracts/pages.md §1).
         rows = list_stock(session)
+        # The shelf figures are the ones `services/summaries.py::stock_valuation`
+        # already computes for the reports page and the summary endpoint: the total
+        # in force now and the items with no price recorded. Printed verbatim, so
+        # the landing number cannot disagree with the report (SC-002, FR-012).
+        valuation = stock_valuation(session)
         return render_page(
             request,
             "dashboard.html",
@@ -246,6 +253,8 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
                 "currency": config.currency,
                 "low_stock_count": sum(1 for row in rows if row["is_low_stock"]),
                 "total_items": len(rows),
+                "stock_value": format_cents(valuation.total_cents),
+                "unpriced_count": sum(1 for row in valuation.rows if row["price_unknown"]),
             },
         )
 

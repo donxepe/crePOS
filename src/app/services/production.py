@@ -7,10 +7,11 @@ The order of operations *is* the guarantee (INV-1, V-1, conformance #3):
 1. resolve the recipe and the version in force at log time — the entry pins that
    version and is never repointed, so a later save cannot rewrite what was made
    (INV-3, FR-007);
-2. compute every line's `ceil(quantity_per_batch × plates ÷ plates_per_batch)` with
-   `units.ceil_quantity` — the identical rule `services/recipes.py::requirements`
+2. compute every ingredient's `ceil(quantity_per_batch × plates ÷ plates_per_batch)`
+   with `units.ceil_quantity` — the identical rule `services/recipes.py::requirements`
    projects with, so the projection equals what this entry deducts (INV-6,
-   conformance #4) — and snapshot the price in force at that same instant (INV-5);
+   conformance #4) — expanding nested dishes into the ingredients they are made of,
+   and snapshot the price in force at that same instant (INV-5);
 3. check V-1 — "for every line, `IngredientStock.quantity >= quantity_used`" —
    before a single row is written. Any shortfall raises `INSUFFICIENT_STOCK` with
    one `{ingredient_id, name, available, required}` detail per short ingredient
@@ -49,10 +50,15 @@ from app.models.movement import MovementType
 from app.models.production import ProductionEntry, ProductionLine
 from app.models.recipe import Recipe, RecipeVersion
 from app.models.user import User
-from app.services.costing import line_cost_cents, price_at
+from app.services.costing import (
+    flatten_version,
+    ingredients_by_id,
+    line_cost_cents,
+    price_at,
+)
 from app.services.stock import apply_movement
 from app.times import format_timestamp
-from app.units import ceil_quantity, format_cents, format_quantity
+from app.units import format_cents, format_quantity
 
 
 @dataclass(frozen=True)
@@ -95,9 +101,18 @@ def _plan(session: Session, recipe: Recipe, plate_count: int, at: datetime) -> l
         raise DomainError(NOT_FOUND, f"recipe {recipe.id} has no saved version to log production against")
 
     planned: list[PlannedLine] = []
-    for line in version.lines:
-        ingredient = line.ingredient
-        quantity = ceil_quantity(line.quantity_per_batch, plate_count, version.plates_per_batch)  # INV-6
+    # Nested dishes are expanded to the ingredients they are made of, so the entry
+    # books flour, milk and eggs rather than "plates of Crepa base": a dish has no
+    # stock balance, and one deduction per ingredient is what the shelf reconciles
+    # against (INV-1). Leaves reached by two paths are summed, and the same
+    # `flatten_version` the requirement projection uses decides the quantities (INV-6,
+    # conformance #4).
+    leaves = flatten_version(session, version, plate_count, round_up=True)
+    ingredients = ingredients_by_id(session, leaves)
+    for ingredient_id, quantity in leaves.items():
+        ingredient = ingredients.get(ingredient_id)
+        if ingredient is None:
+            raise DomainError(NOT_FOUND, f"recipe line names ingredient {ingredient_id}, which does not exist")
         unit_cost = price_at(session, ingredient.id, at)
         if unit_cost is None:
             raise DomainError(

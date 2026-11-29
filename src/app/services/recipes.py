@@ -10,15 +10,18 @@ checked before the first row is written, inside one `BEGIN IMMEDIATE` transactio
 a refused save leaves no version, no lines and no repoint (conformance #3):
 
 * a version with no lines is invalid — an empty dish would book a zero-cost dish;
-* one ingredient may not appear on two lines of the same version;
-* every line's ingredient must already have an `IngredientPrice` row, otherwise the
-  save is refused naming that ingredient (FR-014): cost is never computed from a
-  price nobody recorded.
+* one ingredient, or one nested dish, may not appear on two lines of the same version;
+* a line may name another recipe, and that recipe must already have a saved version;
+* every ingredient a version is finally made of — directly, or through any nesting —
+  must already have an `IngredientPrice` row, otherwise the save is refused naming
+  that ingredient (FR-014): cost is never computed from a price nobody recorded.
 
 `requirements(session, recipe_version, plates)` answers "what do N plates take?" with
 `units.ceil_quantity` — the same round-up rule the production logger uses (INV-6) — so
 the projection is exactly what logging will deduct, never "whole batches rounded up".
 Its cost sums already-rounded line values at the prices in force now (research R3).
+Nested dishes are expanded to the ingredients they are made of, so a projection names
+things a cook can buy rather than things a cook has to make first.
 
 The batch/plate/margin arithmetic is not here: `services/costing.py` (T041) owns it, and
 `version_summary` asks it for the numbers the API and the screen print (FR-010, FR-011),
@@ -37,9 +40,56 @@ from app.errors import MISSING_PRICE, NOT_FOUND, VALIDATION_ERROR, DomainError
 from app.models import utc_now
 from app.models.ingredient import Ingredient, IngredientPrice
 from app.models.recipe import Recipe, RecipeLine, RecipeVersion
-from app.services.costing import line_cost_at, version_cost
+from app.services.costing import (
+    flatten_candidate,
+    flatten_version,
+    ingredients_by_id,
+    line_cost_at,
+    version_cost,
+)
 from app.times import format_timestamp
-from app.units import ceil_quantity, format_cents, format_quantity
+from app.units import (
+    PLATES,
+    format_cents,
+    format_plates,
+    format_quantity,
+)
+
+# A parsed line: which kind of source it names, the row it names, and the quantity.
+LineKind = str
+ParsedLine = tuple[LineKind, int, int]
+
+
+def _line_row(line: RecipeLine) -> dict[str, object]:
+    """One saved line in the contract's shape, as an ingredient or as a nested dish.
+
+    A sub-recipe line carries `recipe_id` and is counted in plates (`app.units.PLATES`),
+    not in a stock unit: a recipe has no balance and no price history, so the only
+    honest way to say how much of it a batch takes is "how many plates of it". The
+    version it points at is printed too, because it is the snapshot that keeps this
+    version's cost from moving when the sub-recipe is edited (INV-3, FR-010).
+    """
+    sub_version = line.sub_recipe_version
+    if sub_version is not None:
+        return {
+            "kind": "recipe",
+            "recipe_id": sub_version.recipe_id,
+            "name": sub_version.recipe.name,
+            "sub_recipe_version": sub_version.version,
+            "unit_of_measure": PLATES,
+            "quantity_per_batch": format_plates(line.quantity_per_batch),
+        }
+    ingredient = line.ingredient
+    if ingredient is None:
+        # Unreachable through `save_version` or the `RecipeLine` CHECK.
+        raise DomainError(NOT_FOUND, f"recipe line {line.id} names neither an ingredient nor a sub-recipe")
+    return {
+        "kind": "ingredient",
+        "ingredient_id": ingredient.id,
+        "name": ingredient.name,
+        "unit_of_measure": ingredient.unit_of_measure,
+        "quantity_per_batch": format_quantity(line.quantity_per_batch, ingredient.unit_of_measure),
+    }
 
 
 def version_summary(session: Session, recipe_version: RecipeVersion, at: datetime) -> dict[str, object]:
@@ -59,15 +109,7 @@ def version_summary(session: Session, recipe_version: RecipeVersion, at: datetim
         "cost_per_batch": format_cents(cost.batch_cents),
         "cost_per_plate": format_cents(cost.plate_cents),
         "margin": format_cents(recipe_version.selling_price_cents - cost.plate_cents),
-        "lines": [
-            {
-                "ingredient_id": line.ingredient_id,
-                "name": line.ingredient.name,
-                "unit_of_measure": line.ingredient.unit_of_measure,
-                "quantity_per_batch": format_quantity(line.quantity_per_batch, line.ingredient.unit_of_measure),
-            }
-            for line in recipe_version.lines
-        ],
+        "lines": [_line_row(line) for line in recipe_version.lines],
     }
 
 
@@ -123,30 +165,51 @@ def _whole_number(name: str, value: object, *, minimum: int) -> int:
     return value
 
 
-def _parse_lines(lines: Sequence[object]) -> list[tuple[int, int]]:
-    """The line payloads as `(ingredient_id, quantity_per_batch)` pairs, in input order.
+def _parse_lines(lines: Sequence[object]) -> list[ParsedLine]:
+    """The line payloads as `(kind, id, quantity_per_batch)` triples, in input order.
 
-    Every line must carry the two contract keys, with quantities as integer minor
-    units (data-model.md §RecipeLine: `quantity_per_batch` int > 0).
+    Every line must carry `quantity_per_batch` and exactly one of `ingredient_id` and
+    `recipe_id`: a line names a purchased ingredient, or another recipe whose plates
+    this batch consumes. Quantities are integer minor units for an ingredient and whole
+    plates for a sub-recipe (data-model.md §RecipeLine: `quantity_per_batch` int > 0).
     """
     if not isinstance(lines, Sequence) or isinstance(lines, (str, bytes)):
-        raise DomainError(VALIDATION_ERROR, "lines must be a list of {ingredient_id, quantity_per_batch} objects")
+        raise DomainError(
+            VALIDATION_ERROR,
+            "lines must be a list of {ingredient_id|recipe_id, quantity_per_batch} objects",
+        )
     if not lines:
         # An empty version is a zero-cost dish, which corrupts costing (spec edge case).
         raise DomainError(VALIDATION_ERROR, "a recipe version needs at least one ingredient line")
 
-    parsed: list[tuple[int, int]] = []
+    parsed: list[ParsedLine] = []
     for position, line in enumerate(lines, start=1):
         if not isinstance(line, Mapping):
             raise DomainError(
                 VALIDATION_ERROR,
-                f"line {position} must be an object with ingredient_id and quantity_per_batch, got {type(line).__name__}",
+                f"line {position} must be an object with ingredient_id or recipe_id and quantity_per_batch, "
+                f"got {type(line).__name__}",
             )
-        if "ingredient_id" not in line or "quantity_per_batch" not in line:
-            raise DomainError(VALIDATION_ERROR, f"line {position} is missing ingredient_id or quantity_per_batch")
-        ingredient_id = _whole_number(f"line {position} ingredient_id", line["ingredient_id"], minimum=1)
+        if "quantity_per_batch" not in line:
+            raise DomainError(VALIDATION_ERROR, f"line {position} is missing quantity_per_batch")
         quantity = _whole_number(f"line {position} quantity_per_batch", line["quantity_per_batch"], minimum=1)
-        parsed.append((ingredient_id, quantity))
+
+        has_ingredient = "ingredient_id" in line
+        has_recipe = "recipe_id" in line
+        if has_ingredient and has_recipe:
+            raise DomainError(
+                VALIDATION_ERROR,
+                f"line {position} names both an ingredient and a recipe; a line has one source",
+                ["use ingredient_id for a stock item, or recipe_id for a dish this recipe is built on"],
+            )
+        if not has_ingredient and not has_recipe:
+            raise DomainError(
+                VALIDATION_ERROR,
+                f"line {position} names nothing; give it ingredient_id or recipe_id",
+            )
+        kind: LineKind = "recipe" if has_recipe else "ingredient"
+        reference = _whole_number(f"line {position} {kind}_id", line[f"{kind}_id"], minimum=1)
+        parsed.append((kind, reference, quantity))
     return parsed
 
 
@@ -168,9 +231,12 @@ def save_version(
 ) -> RecipeVersion:
     """Append a new version of `recipe_id` and make it the current one (FR-006, FR-007).
 
-    `lines` is a sequence of `{"ingredient_id": int, "quantity_per_batch": int}`, with
-    quantities in integer minor units. Returns the flushed `RecipeVersion`; its `lines`
-    are loaded, and `Recipe.current_version_id` now points at it.
+    `lines` is a sequence of `{"ingredient_id": int, "quantity_per_batch": int}` or
+    `{"recipe_id": int, "quantity_per_batch": int}` — never both keys. Ingredient
+    quantities are integer minor units; a nested dish's quantity is whole plates of it
+    (`app.units.PLATES`), resolved to that dish's version in force and snapshotted on
+    the saved line. Returns the flushed `RecipeVersion`; its `lines` are loaded, and
+    `Recipe.current_version_id` now points at it.
 
     Every rejection raises `DomainError` before anything is written: no `RecipeVersion`
     row, no `RecipeLine` row, no repoint (conformance #3). A saved version is never
@@ -185,33 +251,76 @@ def save_version(
         if recipe is None:
             raise DomainError(NOT_FOUND, f"recipe {recipe_id} does not exist")
 
-        # Duplicate lines are refused at input: two rows for one ingredient make both
-        # the projection and the logged deduction ambiguous about which quantity counts.
-        first_position: dict[int, int] = {}
+        # Duplicate lines are refused at input: two rows for one ingredient (or one
+        # dish) make both the projection and the logged deduction ambiguous about
+        # which quantity counts, and for a dish the two quantities could even name
+        # different versions of it.
+        first_position: dict[tuple[LineKind, int], int] = {}
         ingredients: dict[int, Ingredient] = {}
-        for position, (ingredient_id, _) in enumerate(parsed_lines, start=1):
-            if ingredient_id in first_position:
-                name = ingredients[ingredient_id].name
+        sub_recipes: dict[int, RecipeVersion] = {}
+        for position, (kind, reference, _) in enumerate(parsed_lines, start=1):
+            if (kind, reference) in first_position:
+                name = (
+                    ingredients[reference].name
+                    if kind == "ingredient"
+                    else sub_recipes[reference].recipe.name
+                )
                 raise DomainError(
                     VALIDATION_ERROR,
                     f"{name} appears on more than one line of this recipe; put its quantities on one line",
-                    [f"line {first_position[ingredient_id]} and line {position} both list {name}"],
+                    [f"line {first_position[(kind, reference)]} and line {position} both list {name}"],
                 )
-            ingredient = session.get(Ingredient, ingredient_id)
-            if ingredient is None:
-                raise DomainError(NOT_FOUND, f"line {position} names ingredient {ingredient_id}, which does not exist")
-            first_position[ingredient_id] = position
-            ingredients[ingredient_id] = ingredient
 
-        # FR-014: name every unpriced ingredient, not just the first, so the fix is
-        # obvious in one message.
-        unpriced = [ingredient for ingredient in ingredients.values() if not _has_recorded_price(session, ingredient.id)]
+            if kind == "ingredient":
+                ingredient = session.get(Ingredient, reference)
+                if ingredient is None:
+                    raise DomainError(
+                        NOT_FOUND, f"line {position} names ingredient {reference}, which does not exist"
+                    )
+                ingredients[reference] = ingredient
+            else:
+                dish = session.get(Recipe, reference)
+                if dish is None:
+                    raise DomainError(NOT_FOUND, f"line {position} names recipe {reference}, which does not exist")
+                # A sub-recipe line snapshots the version in force now: the dish must
+                # already be saved, and saving it again later cannot reprice this
+                # version (INV-3, FR-010).
+                current = dish.current_version
+                if current is None:
+                    raise DomainError(
+                        VALIDATION_ERROR,
+                        f"line {position} names recipe {dish.name!r}, which has no saved version yet",
+                        [f"save {dish.name} before using it as a sub-recipe"],
+                    )
+                sub_recipes[reference] = current
+            first_position[(kind, reference)] = position
+
+        # FR-014 / INV-7 over the *expanded* recipe: a nested dish is only savable if
+        # every ingredient it is finally made of has a recorded price. Naming the
+        # deepest ingredient is the point — "Eggs" is the thing to buy, not "Crepa base".
+        sources: list[tuple[Ingredient | None, RecipeVersion | None, int]] = [
+            (
+                ingredients[reference] if kind == "ingredient" else None,
+                sub_recipes[reference] if kind == "recipe" else None,
+                quantity,
+            )
+            for kind, reference, quantity in parsed_lines
+        ]
+        leaves = flatten_candidate(session, sources, batch, recipe.name)
+        unpriced = [
+            ingredient
+            for ingredient in ingredients_by_id(session, leaves).values()
+            if not _has_recorded_price(session, ingredient.id)
+        ]
         if unpriced:
             names = ", ".join(ingredient.name for ingredient in unpriced)
             raise DomainError(
                 MISSING_PRICE,
                 f"recipe line{'' if len(unpriced) == 1 else 's'} for {names} cannot be saved: no unit cost is recorded",
-                [f"{ingredient.name}: record a receipt or a price before saving this recipe (FR-014)" for ingredient in unpriced],
+                [
+                    f"{ingredient.name}: record a receipt or a price before saving this recipe (FR-014)"
+                    for ingredient in unpriced
+                ],
             )
 
         latest_version = session.scalar(
@@ -228,8 +337,15 @@ def save_version(
         )
         session.add(version)
         session.flush()  # version.id is needed by the lines
-        for ingredient_id, quantity in parsed_lines:
-            session.add(RecipeLine(recipe_version_id=version.id, ingredient_id=ingredient_id, quantity_per_batch=quantity))
+        for kind, reference, quantity in parsed_lines:
+            session.add(
+                RecipeLine(
+                    recipe_version_id=version.id,
+                    ingredient_id=reference if kind == "ingredient" else None,
+                    sub_recipe_version_id=sub_recipes[reference].id if kind == "recipe" else None,
+                    quantity_per_batch=quantity,
+                )
+            )
         recipe.current_version_id = version.id
         session.flush()
         return version
@@ -238,11 +354,17 @@ def save_version(
 def requirements(session: Session, recipe_version: RecipeVersion, plates: int) -> dict[str, object]:
     """What `plates` plates of this version need, and what it costs at today's prices.
 
+    Nested dishes are expanded to the ingredients they are made of: `required` lists
+    flour, milk and eggs, never "2 plates of Crepa base", because a dish has no stock
+    balance and the cook can only buy ingredients. An ingredient that arrives both
+    directly and through a nested dish is listed once with the two quantities summed,
+    which is exactly the one deduction the run will book.
+
     Each quantity is `ceil(quantity_per_batch × plates ÷ plates_per_batch)` in the
     ingredient's minor unit — `units.ceil_quantity`, the identical rule the production
-    logger uses (INV-6), so the projection equals what logging will actually take.
-    `estimated_cost` sums each line's already-rounded cost (research R3), never the
-    unrounded product.
+    logger uses (INV-6), applied at every level of nesting — so the projection equals
+    what logging will actually take. `estimated_cost` sums each leaf's already-rounded
+    cost (research R3), never the unrounded product.
 
     Returns the contract shape in the contract's key order:
     `{plates, batches, required: [{ingredient_id, quantity}], estimated_cost}`.
@@ -250,15 +372,20 @@ def requirements(session: Session, recipe_version: RecipeVersion, plates: int) -
     plate_count = _whole_number("plates", plates, minimum=1)
 
     now = utc_now()
+    leaves = flatten_version(session, recipe_version, plate_count, round_up=True)
+    ingredients = ingredients_by_id(session, leaves)
+
     required: list[dict[str, object]] = []
     total_cents = 0
-    for line in recipe_version.lines:
-        quantity = ceil_quantity(line.quantity_per_batch, plate_count, recipe_version.plates_per_batch)
+    for ingredient_id, quantity in leaves.items():
+        ingredient = ingredients.get(ingredient_id)
+        if ingredient is None:
+            raise DomainError(NOT_FOUND, f"recipe line names ingredient {ingredient_id}, which does not exist")
         # Cannot happen through `save_version` (FR-014), but a projection must
         # never price a line from nothing (INV-7): `costing.line_cost_at` refuses.
-        total_cents += line_cost_at(session, line.ingredient, quantity, now)
+        total_cents += line_cost_at(session, ingredient, quantity, now)
         required.append(
-            {"ingredient_id": line.ingredient_id, "quantity": format_quantity(quantity, line.ingredient.unit_of_measure)}
+            {"ingredient_id": ingredient_id, "quantity": format_quantity(quantity, ingredient.unit_of_measure)}
         )
 
     batches = float((Decimal(plate_count) / Decimal(recipe_version.plates_per_batch)).quantize(Decimal("0.01")))

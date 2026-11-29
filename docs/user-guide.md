@@ -234,8 +234,40 @@ force marked `current`.
 versions keep their quantities and their prices, which is why a run logged last week
 still reads the recipe as it was when the run happened. A version with no lines is
 refused: `a recipe version needs at least one ingredient line`, and the same
-ingredient on two lines is refused with `Flour appears on more than one line of this
-recipe; put its quantities on one line`.
+ingredient — or the same nested dish — on two lines is refused with
+`Flour appears on more than one line of this recipe; put its quantities on one line`.
+
+**A recipe can take another recipe.** A line names either a stock ingredient or a dish
+this one is built on: make a **Crepa base** of flour, milk and eggs, then a
+**Morra básica** whose lines are "8 plates of Crepa base" plus strawberries and
+nutella. The picker lists dishes under `Recipes (a dish this recipe is built on)`, each
+labelled with what one plate of it costs today.
+
+A nested dish is counted in **plates**, not in a stock unit, because a dish has no
+balance of its own — you make it, you do not buy it. Its quantity is `quantity_per_batch`
+plates, sent as `recipe_id` instead of `ingredient_id`:
+
+```bash
+curl -b cookies.txt -X POST http://127.0.0.1:8000/api/recipes -H 'origin: http://127.0.0.1:8000' \
+  -H 'content-type: application/json' -d '{"name":"Morra básica","plates_per_batch":4,"selling_price":"6.00",
+    "lines":[{"recipe_id":1,"quantity_per_batch":8},
+              {"ingredient_id":5,"quantity_per_batch":"0.500"}]}'
+```
+
+Everything downstream expands the nesting: the dish's cost is the flour, milk and eggs
+it is finally made of; `requirements` lists ingredients, never dishes; and logging a run
+deducts leaf ingredients, so the shelf still reconciles with the movement ledger. An
+ingredient reached twice — flour directly and inside the base — is one deduction, not two.
+
+**A nested dish is snapshotted.** Saving Morra básica records the version of Crepa base
+in force then, so rewriting the base afterwards does not reprice a Morra version that
+already exists — the same guarantee a price change gives. Saving Morra again picks the
+new base up.
+
+**The nesting cannot hide a missing price.** FR-014 is checked over the whole expansion,
+so a dish whose nested base uses an ingredient nobody has bought is refused naming that
+ingredient, not the base. A nested dish must already be saved, and a line cannot name
+both an ingredient and a recipe.
 
 **An ingredient nobody has bought cannot be in a recipe.** The line picker labels
 such items `no price recorded (FR-014)`, and saving is refused with

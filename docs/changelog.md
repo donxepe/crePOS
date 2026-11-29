@@ -2,6 +2,47 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Recipes can take other recipes (feature 004)
+
+A recipe line may now name another recipe instead of a stock ingredient, so a kitchen
+can define a base once and reuse it: a **Crepa base** of flour, milk and eggs, then a
+**Morra básica** built on 8 plates of it plus strawberries and nutella.
+
+- **`recipe_line` gained a second source.** `ingredient_id` is now nullable and
+  `sub_recipe_version_id` points at the nested dish's version. Exactly one of the two
+  is set, enforced by a CHECK constraint. An existing database is migrated in place by
+  `create_schema` (SQLite cannot add a CHECK or relax a NOT NULL to a live table); every
+  existing row keeps its id, version, ingredient and quantity.
+- **A nested dish is counted in plates.** A recipe is not stock — no balance, no price
+  history — so "how much of it" is expressed as whole plates of it, rendered as
+  `unit_of_measure: "plates"`. API lines carry `kind: "ingredient" | "recipe"`, and a
+  nested line also carries `recipe_id` and `sub_recipe_version`.
+- **Nesting is expanded everywhere it matters.** Cost, `POST
+  /api/recipes/{id}/requirements` and `POST /api/production` all resolve a dish to the
+  leaf ingredients it is made of, so a Morra plate is charged flour, milk, eggs,
+  strawberries and nutella; the projection equals what logging deducts (INV-6) and the
+  shelf still reconciles with the movement ledger (INV-1). An ingredient reached both
+  directly and through a nested dish is summed into one requirement and one deduction.
+- **The nested version is snapshotted, not followed.** Saving a parent records the
+  sub-recipe's version in force, so editing the base afterwards cannot reprice a parent
+  version that already exists (FR-007, INV-3) — the same guarantee a price row gives.
+  Nesting is therefore acyclic by construction, and expansion is capped at 10 levels.
+- **FR-014 holds at every depth.** A dish whose nested base hides an ingredient nobody
+  has bought is refused naming that ingredient, and nothing is written. A nested dish
+  must already be saved; a line naming both an ingredient and a recipe, or neither, is
+  refused.
+- **The editor offers dishes in the same picker as ingredients**, in an
+  `<optgroup data-kind="recipe">` labelled `Recipes (a dish this recipe is built on)`,
+  each showing the cost of one plate today. Existing option markup is unchanged, so the
+  page's contract hooks (`select[name=ingredient]`, `option[value][data-unit]`) still
+  hold; `app.js` reads the group's kind to send `recipe_id` instead of `ingredient_id`.
+
+Coverage: `tests/unit/test_nested_recipes.py` (save rules, expansion, rounding at each
+level, snapshot, id-space collision, CHECK), `tests/unit/test_recipe_line_migration.py`
+(the in-place rebuild against the shipped pre-feature DDL), and
+`tests/integration/test_nested_recipes_flow.py` (API and editor end to end, including a
+run short on a nested ingredient blocking the whole entry).
+
 ## Browser pass fixes: tap targets, deduction wording, dead add-line button (T024)
 
 The quickstart §3 integration pass (360 px steps 1–11, then 768/1280 px in

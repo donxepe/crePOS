@@ -300,6 +300,31 @@ def test_the_low_stock_count_is_a_link_to_the_stock_page(monkeypatch, tmp_path):
     )
 
 
+def test_the_dashboard_prints_the_server_computed_shelf_figures(monkeypatch, tmp_path):
+    """FR-020 / FR-012: total stock value and the count of unpriced items are server figures.
+
+    Both come from `services/summaries.py::stock_valuation` — the same rows the reports
+    page prints — so the landing number cannot disagree with the report (SC-002).
+    """
+    _set_config(monkeypatch, tmp_path)
+
+    with TestClient(create_app()) as client:
+        seed_demo(client.app.state.config.db_path, login_name=DEMO_LOGIN, password=DEMO_PASSWORD)
+        _signin(client)
+        priced = _create_ingredient(client, "Priced stock", "kg", "0.000")
+        _receipt(client, priced["id"], "2.000")  # 2.000 kg at 10.000/kg -> 20.00
+        _create_ingredient(client, "Unpriced stock", "kg", "0.000")  # no price row -> unpriced
+        landing = client.get("/")
+
+    assert landing.status_code == 200
+    assert re.search(r'stock-total">\d+\.\d{2} EUR', landing.text), (
+        "the landing page must print a total stock value figure"
+    )
+    assert "item(s) have no price recorded" in landing.text, (
+        "the landing page must count the items with no price recorded"
+    )
+
+
 # --- shared shell and static assets -------------------------------------------
 
 

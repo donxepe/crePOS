@@ -23,7 +23,10 @@ will deduct.
 
 Line quantities arrive as the contract's 3 dp strings in the ingredient's unit and
 are converted to integer minor units here, the last place a string still exists
-(research R3); everything below is integers.
+(research R3); everything below is integers. A line may instead name another recipe,
+whose quantity is a whole number of plates of it (`app.units.PLATES`) — the API
+resolves that to the sub-recipe's version in force, which the saved line snapshots
+so editing the nested dish later cannot reprice this version (FR-007, INV-3).
 """
 
 from collections.abc import Mapping
@@ -49,7 +52,7 @@ from app.services.recipes import (
 )
 
 RECIPE_FIELDS = ("name", "plates_per_batch", "selling_price", "lines")
-LINE_FIELDS = ("ingredient_id", "quantity_per_batch")
+LINE_FIELDS = ("ingredient_id", "recipe_id", "quantity_per_batch")
 
 
 class RecipeSave(BaseModel):
@@ -95,32 +98,65 @@ def _clean_name(raw: str | None) -> str:
     return name
 
 
-def _lines_in_minor_units(session: Session, lines: list[object]) -> list[dict[str, int]]:
-    """The contract's lines, with `quantity_per_batch` as integer minor units.
+def _convert_lines(session: Session, lines: list[object]) -> list[dict[str, int]]:
+    """The contract's lines, with each quantity in the form the database stores.
 
-    The ingredient has to be read to know the unit a quantity is in, and that read is
-    also what turns an unknown `ingredient_id` into a 404 naming the line. Empty
-    versions and duplicate ingredients are refused by `save_version`, the only write
-    path, so this function only converts and locates.
+    A line names one source: an ingredient, or another recipe this dish is built on.
+    An ingredient quantity is the contract's 3 dp string in that ingredient's unit and
+    becomes integer minor units; a sub-recipe quantity is a whole number of plates of
+    the dish it names and needs no unit, because a recipe has no unit of measure and no
+    stock balance. Reading the source is also what turns an unknown id into a 404
+    naming the line. Empty versions, duplicate sources and unpriced ingredients are
+    refused by `save_version`, the only write path, so this function only converts and
+    locates.
     """
     if not isinstance(lines, list):
-        raise DomainError(VALIDATION_ERROR, "lines must be a list of {ingredient_id, quantity_per_batch} objects")
+        raise DomainError(
+            VALIDATION_ERROR, "lines must be a list of {ingredient_id|recipe_id, quantity_per_batch} objects"
+        )
 
     parsed: list[dict[str, int]] = []
     for position, line in enumerate(lines, start=1):
         if not isinstance(line, Mapping):
             raise DomainError(
                 VALIDATION_ERROR,
-                f"line {position} must be an object with ingredient_id and quantity_per_batch, got {type(line).__name__}",
+                f"line {position} must be an object with ingredient_id or recipe_id and quantity_per_batch, "
+                f"got {type(line).__name__}",
             )
         if set(line) - set(LINE_FIELDS):
             sent = ", ".join(sorted(set(line) - set(LINE_FIELDS)))
             raise DomainError(
                 VALIDATION_ERROR,
-                f"line {position} accepts only ingredient_id and quantity_per_batch; {sent} is not a field of a recipe line",
+                f"line {position} accepts only {', '.join(LINE_FIELDS)}; {sent} is not a field of a recipe line",
             )
-        if "ingredient_id" not in line or "quantity_per_batch" not in line:
-            raise DomainError(VALIDATION_ERROR, f"line {position} is missing ingredient_id or quantity_per_batch")
+        if "quantity_per_batch" not in line:
+            raise DomainError(VALIDATION_ERROR, f"line {position} is missing quantity_per_batch")
+
+        has_ingredient = "ingredient_id" in line
+        has_recipe = "recipe_id" in line
+        if has_ingredient and has_recipe:
+            raise DomainError(
+                VALIDATION_ERROR,
+                f"line {position} names both an ingredient and a recipe; a line has one source",
+                ["use ingredient_id for a stock item, or recipe_id for a dish this recipe is built on"],
+            )
+        if not has_ingredient and not has_recipe:
+            raise DomainError(VALIDATION_ERROR, f"line {position} names nothing; give it ingredient_id or recipe_id")
+
+        if has_recipe:
+            recipe_id = parse_count(line["recipe_id"], f"line {position} recipe_id", minimum=1)
+            if session.get(Recipe, recipe_id) is None:
+                raise DomainError(NOT_FOUND, f"line {position} names recipe {recipe_id}, which does not exist")
+            # Plates of the nested dish, not a quantity in a stock unit (app.units.PLATES).
+            parsed.append(
+                {
+                    "recipe_id": recipe_id,
+                    "quantity_per_batch": parse_count(
+                        line["quantity_per_batch"], f"line {position} quantity_per_batch", minimum=1
+                    ),
+                }
+            )
+            continue
 
         ingredient_id = parse_count(line["ingredient_id"], f"line {position} ingredient_id", minimum=1)
         ingredient = session.get(Ingredient, ingredient_id)
@@ -173,7 +209,7 @@ def create_recipes_router() -> APIRouter:
         name = _clean_name(payload.name)
         plates_per_batch = parse_count(payload.plates_per_batch, "plates_per_batch", minimum=1)
         selling_price = parse_money(payload.selling_price, "selling_price")
-        lines = _lines_in_minor_units(session, payload.lines)
+        lines = _convert_lines(session, payload.lines)
 
         try:
             with begin_immediate(session):
@@ -209,7 +245,7 @@ def create_recipes_router() -> APIRouter:
         _reject_extra_fields(payload.model_extra, endpoint="saving a recipe version", allowed=RECIPE_FIELDS)
         plates_per_batch = parse_count(payload.plates_per_batch, "plates_per_batch", minimum=1)
         selling_price = parse_money(payload.selling_price, "selling_price")
-        lines = _lines_in_minor_units(session, payload.lines)
+        lines = _convert_lines(session, payload.lines)
         name = _clean_name(payload.name) if payload.name is not None else None
 
         try:

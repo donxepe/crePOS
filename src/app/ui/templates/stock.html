@@ -37,12 +37,39 @@
     Every price in this kitchen is recorded in {{ currency }}.
   </p>
 
+  {# Creating an ingredient is a form, not a curl command: staff are not developers.
+     It posts straight to `POST /api/ingredients` (INV-1 — no page-only write route),
+     which creates the ingredient and its balance row at 0.000. Rendered whether or
+     not there are items yet, so the empty state has somewhere to point. #}
+  <form class="new-ingredient" action="/api/ingredients" method="post">
+    <h3>Add an ingredient</h3>
+    <div class="new-ingredient-fields">
+      <label>Name<input name="name" type="text" required></label>
+      <label>Unit
+        <select name="unit_of_measure">
+          <option value="kg">kg</option>
+          <option value="L">L</option>
+          <option value="pieces">pieces</option>
+        </select>
+      </label>
+      <label>Minimum (optional)<input name="min_stock_quantity" type="text" inputmode="decimal" placeholder="0.000"></label>
+      <button type="submit">Add</button>
+    </div>
+  </form>
+
   {% if rows %}
     {# Client-side name filter (FR-010, R11). No `name` attribute: it is not part
        of any write path — app.js only toggles `hidden` on rows and panels. #}
     <label>
       Filter ingredients
       <input id="stock-filter" type="search" placeholder="Filter by name" autocomplete="off">
+    </label>
+
+    {# Presentation only, like the name filter above: no `name` attribute, so it is
+       never part of a write path — app.js only toggles `hidden` on the item panels
+       and balance rows (research R11). #}
+    <label>
+      <input id="low-stock-only" type="checkbox"> Show only low stock
     </label>
 
     <table>
@@ -80,6 +107,15 @@
       <article class="item" data-ingredient-id="{{ row.id }}">
         <h3>{{ row.name }} <span class="balance">{{ row.quantity }} {{ row.unit_of_measure }} on hand</span></h3>
 
+        {# Disclosure, not a wall of inputs: the shelf is a list to scan, so each
+           item's three forms sit behind a toggle. Low-stock items arrive expanded
+           (the reorder list is what a cook acts on); everything else starts
+           collapsed. The forms stay in the DOM — `hidden` is a visibility state, and
+           the page still prints every server figure without JS. #}
+        <button type="button" class="record-toggle" aria-expanded="{% if row.is_low_stock %}true{% else %}false{% endif %}">
+          Record a movement
+        </button>
+        <div class="movement-forms"{% if not row.is_low_stock %} hidden{% endif %}>
         <form class="movement" action="/api/ingredients/{{ row.id }}/receipts" data-kind="receipts">
           <label>Quantity ({{ row.unit_of_measure }})
             <input name="quantity" type="text" inputmode="decimal" placeholder="10.000" required>
@@ -116,6 +152,8 @@
           <p class="movement-status" role="status" hidden></p>
         </form>
 
+        </div>
+
         {% set history = movements.get(row.id, []) %}
         {% set total = totals.get(row.id, 0) %}
         {# R6: open only for items below their minimum, so a cook on a phone does
@@ -148,8 +186,9 @@
     {% endfor %}
   {% else %}
     {# FR-021: the empty state names the first action rather than showing a
-       blank table. There is no page-only write route (INV-1), so the first
-       ingredient is created through the API, as the user guide documents. #}
-    <p class="empty">No ingredients yet — add the first ingredient to start tracking stock: <code>POST /api/ingredients</code> with a name, unit and minimum.</p>
+       blank table. The "Add an ingredient" form above is that action; it posts
+       to the API (INV-1 — no page-only write route), so there is nothing to
+       learn about curl to get started. #}
+    <p class="empty">No ingredients yet — use the "Add an ingredient" form above to start tracking stock: its balance starts at <code>0.000</code> and moves only through a receipt, waste or correction.</p>
   {% endif %}
 {% endblock %}

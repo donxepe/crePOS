@@ -81,7 +81,11 @@ def begin_immediate(session: Session) -> Iterator[Session]:
     by this block; only a transaction the driver has really started belongs to the caller.
     """
     connection = session.connection()
-    if getattr(connection.connection, "in_transaction", False):
+    # `connection.connection` is the pool wrapper (`_ConnectionFairy`), which does not
+    # expose `in_transaction`; the real driver connection does (Python 3.12+), and only
+    # it reports a `BEGIN` the caller actually issued. A deferred autobegin from a read
+    # leaves this False, so it is still upgraded to `BEGIN IMMEDIATE` here.
+    if connection.connection.dbapi_connection.in_transaction:
         yield session
         return
     connection.execute(text("BEGIN IMMEDIATE"))

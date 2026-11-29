@@ -33,6 +33,16 @@
     {% endif %}
   {% endif %}
 
+  {# FR-020: the shelf figures at a glance. Both are `services/summaries.py::stock_valuation`'s
+     own numbers — the total in force now and the items with no price recorded — printed
+     verbatim, so the landing page cannot disagree with the reports page (SC-002, FR-012). #}
+  {% if total_items %}
+    <p>On the shelf right now: <strong class="stock-total">{{ stock_value }} {{ currency }}</strong>, priced at the price in force today.</p>
+    {% if unpriced_count %}
+      <p class="note">{{ unpriced_count }} item(s) have no price recorded, so they carry no value in that total — record a price under <a href="/stock">Stock</a>.</p>
+    {% endif %}
+  {% endif %}
+
   {# FR-021: no data states the first action instead of showing nothing. #}
   {% if total_items is not none and total_items == 0 %}
     <p class="empty">No ingredients yet — add the first ingredient to start tracking stock: <code>POST /api/ingredients</code> with a name, unit and minimum.</p>

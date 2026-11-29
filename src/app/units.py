@@ -18,6 +18,23 @@ from decimal import Decimal, InvalidOperation
 
 UNIT_SCALE: dict[str, int] = {"kg": 1_000_000, "L": 1_000, "pieces": 1}
 
+# The unit a sub-recipe line is counted in. A recipe is not stock — it has no
+# `IngredientStock` row and no `IngredientPrice` history — so it is never a key of
+# `UNIT_SCALE`: an ingredient whose unit is "plates" would be a dish pretending to be
+# a purchased item. A recipe line's `quantity_per_batch` is therefore a whole number
+# of plates of the dish it names, and `format_plates` renders it as one.
+PLATES = "plates"
+
+
+def format_plates(count: int) -> str:
+    """A plate count as the contract renders it: a whole number, no decimals.
+
+    `format_quantity` is for stock quantities, which carry three decimals; a plate is
+    the smallest thing a batch can be divided into, so "6" is the whole truth and
+    "6.000" would imply a precision the model does not have.
+    """
+    return str(_as_minor_int("plates", count))
+
 
 def _as_minor_int(name: str, value: object) -> int:
     """Reject float inputs, which cannot represent exact minor units."""

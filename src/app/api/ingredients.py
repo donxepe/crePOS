@@ -381,7 +381,7 @@ def create_ingredients_router() -> APIRouter:
                 MovementType.CORRECTION,
                 delta,
                 user_id=user.id,
-                source_ref=payload.reason.strip() if payload.reason else None,
+                source_ref=_note(payload.reason),
             )
             return movement_row(movement)
 

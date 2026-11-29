@@ -65,13 +65,20 @@ a mismatch returns `UNAUTHORIZED`.
 
 ## Recipes
 
+A recipe line names **one** source: a purchased ingredient (`ingredient_id`, quantity in
+that ingredient's unit) or another recipe (`recipe_id`, quantity as a whole number of
+*plates* of that dish). Nesting is resolved server-side into leaf ingredients for cost,
+requirements and production, so a dish that takes a "Crepa base" is charged the flour,
+milk and eggs that base is made of. The save snapshots the nested dish's version in
+force, so editing it later cannot reprice a version already saved (FR-007, INV-3).
+
 | Method | Path | Request | Success |
 |---|---|---|---|
 | GET | `/api/recipes` | — | 200 array of recipe headers with current version summary, `cost_per_batch`, `cost_per_plate` and `margin` at the prices in force now (FR-010/FR-011) |
-| POST | `/api/recipes` | `{name, plates_per_batch, selling_price, lines: [{ingredient_id, quantity_per_batch}]}` | 201 recipe at version 1 (FR-006); rejects `MISSING_PRICE` naming any line ingredient with no recorded price (FR-014) |
+| POST | `/api/recipes` | `{name, plates_per_batch, selling_price, lines: [{ingredient_id \| recipe_id, quantity_per_batch}]}` | 201 recipe at version 1 (FR-006); rejects `MISSING_PRICE` naming any ingredient the recipe is finally made of — directly or nested — that has no recorded price (FR-014); rejects a line naming both sources, or neither, and a `recipe_id` with no saved version |
 | PUT | `/api/recipes/{id}` | same body as POST minus name changes optional; **any save creates a new version** (FR-007, INV-3) | 201 `{recipe_id, version: N+1}` |
-| GET | `/api/recipes/{id}/versions` | — | 200 array of version summaries with `created_at`, `cost_per_batch` and `cost_per_plate` computed from the price in force at `created_at` (not today's price) |
-| POST | `/api/recipes/{id}/requirements` | `{plates}` | 200 `{plates, batches, required: [{ingredient_id, quantity}], estimated_cost}` — quantities use the same round-up rule as production deduction (INV-6), so the projection equals what logging will actually take; cost at current prices (FR-008) |
+| GET | `/api/recipes/{id}/versions` | — | 200 array of version summaries with `created_at`, `cost_per_batch` and `cost_per_plate` computed from the price in force at `created_at` (not today's price). Each line carries `kind` (`"ingredient"` or `"recipe"`), `name`, `unit_of_measure` and `quantity_per_batch`; a nested line also carries `recipe_id` and `sub_recipe_version`, and its unit is `plates` |
+| POST | `/api/recipes/{id}/requirements` | `{plates}` | 200 `{plates, batches, required: [{ingredient_id, quantity}], estimated_cost}` — nested dishes are expanded to the ingredients they are made of (a dish has no stock balance, so it is never a requirement), and an ingredient reached twice is listed once with the quantities summed; quantities use the same round-up rule as production deduction (INV-6), so the projection equals what logging will actually take; cost at current prices (FR-008) |
 
 ## Production & reports
 

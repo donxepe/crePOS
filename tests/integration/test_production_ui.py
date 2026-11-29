@@ -437,3 +437,29 @@ def test_the_deduction_preview_is_markup_in_the_response_not_a_browser_computati
     }
     assert preview, "the seeded recipe must contribute preview rows"
     assert preview == expected, f"preview {preview} vs API {expected}"
+
+
+def test_every_dish_carries_a_server_rendered_preview_block(session: TestClient):
+    """The preview is markup for every dish; `app.js` reveals only the selected one.
+
+    The server renders every dish's lines (so a browser with no JS still sees them, and
+    the figures are never computed client-side, FR-012). The per-dish `hidden` toggle is
+    a presentation choice owned by the shared script.
+    """
+    page = session.get("/production").text
+    api = session.get("/api/recipes").json()
+    for dish in api:
+        assert f'<article class="preview" data-recipe-id="{dish["id"]}"' in page, (
+            f"dish {dish['id']} must carry a server-rendered preview block"
+        )
+
+
+def test_the_preview_reveal_is_owned_by_the_shared_script(session: TestClient):
+    """One script for all pages (§2): the dish-change toggle lives in `/static/app.js`.
+
+    It only flips `hidden` on the `article.preview[data-recipe-id]` blocks; no figure is
+    computed there (FR-012).
+    """
+    script = session.get("/static/app.js").text
+    assert "article.preview[data-recipe-id]" in script, "app.js must hide the non-selected dish's preview"
+    assert 'select[name="recipe_id"]' in script, "app.js must react to the dish picker"

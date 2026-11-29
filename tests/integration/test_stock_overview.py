@@ -378,3 +378,60 @@ def test_a_stock_filter_control_exists_on_the_page(session: TestClient):
     """
     page = session.get("/stock").text
     assert FILTER_INPUT_RE.search(page), "the stock page must offer a filter control (FR-010, R11)"
+
+
+LOW_ONLY_RE = re.compile(r'<input\b[^>]*id="low-stock-only"[^>]*>')
+
+
+def test_a_low_stock_only_control_exists_and_is_not_a_write_field(session: TestClient):
+    """A presentation-only 'show only low stock' toggle, like the name filter (R11).
+
+    Hiding non-low items is browser-side; `TestClient` runs no JavaScript, so only the
+    markup is pinned here. The toggle must carry no `name` attribute, so it is never
+    part of a write path (INV-1) — the movement forms' field-set assertion above already
+    guards that no stray field leaks into a POST.
+    """
+    page = session.get("/stock").text
+    match = LOW_ONLY_RE.search(page)
+    assert match, "the stock page must offer a 'show only low stock' toggle"
+    tag = match.group(0)
+    assert 'type="checkbox"' in tag, f"the toggle must be a checkbox: {tag}"
+    assert "name=" not in tag, f"the toggle must not be a form field (never a write path): {tag}"
+
+
+# --- Staff can create an ingredient from the page, not from curl (US2, INV-1) ---
+
+NEW_INGREDIENT_RE = re.compile(
+    r'<form class="new-ingredient" action="(/api/ingredients)" method="post">', re.DOTALL
+)
+
+
+def test_the_stock_page_carries_an_add_ingredient_form(session: TestClient):
+    """Staff are not developers: the shelf offers a form, not a curl command.
+
+    It posts to the API (INV-1 — no page-only write route), so the form is a
+    thin view over `POST /api/ingredients`, which creates the ingredient and its
+    balance row at 0.000.
+    """
+    page = session.get("/stock").text
+    match = NEW_INGREDIENT_RE.search(page)
+    assert match, "the stock page must offer an add-ingredient form"
+    assert match.group(1) == "/api/ingredients"
+    for field in ("name", "unit_of_measure", "min_stock_quantity"):
+        assert f'name="{field}"' in page, f"the form must carry a {field} field"
+
+
+def test_an_ingredient_added_from_the_form_appears_on_the_shelf(session: TestClient):
+    """Data entry alone creates the ingredient; its balance starts at 0.000."""
+    before = {item["name"] for item in session.get("/api/ingredients?low_stock=all").json()}
+    created = session.post(
+        "/api/ingredients",
+        json={"name": "Sea salt", "unit_of_measure": "kg", "min_stock_quantity": "0.250"},
+        headers=ORIGIN,
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["quantity"] == "0.000", "a new ingredient's balance is 0.000"
+
+    after = session.get("/api/ingredients?low_stock=all").json()
+    assert "Sea salt" not in before and "Sea salt" in {item["name"] for item in after}
+    assert "Sea salt" in session.get("/stock").text, "the new ingredient shows on the shelf"

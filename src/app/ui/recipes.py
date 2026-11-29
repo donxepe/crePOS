@@ -42,7 +42,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.auth import get_session
 from app.errors import NOT_FOUND, DomainError
 from app.models import Recipe, RecipeLine, RecipeVersion, utc_now
-from app.services.costing import price_at
+from app.services.costing import price_at, version_cost
 from app.services.recipes import recipe_header, version_summary
 from app.services.stock import list_stock
 from app.ui.layout import _wants_html, render_page, require_session
@@ -72,20 +72,56 @@ def ingredient_options(session: Session) -> list[dict[str, object]]:
     return options
 
 
+def recipe_options(session: Session) -> list[dict[str, object]]:
+    """Every saved dish the line picker can offer as a sub-recipe, with its plate cost.
+
+    A recipe is not stock: it has no balance and no price history, so the figure the
+    picker prints is what one plate of it costs at today's prices — the number a save
+    will use. A dish with no saved version is not offered, because `save_version`
+    refuses a line naming one; the cook saves it first, which is the same fix FR-014
+    asks for an unpriced ingredient.
+    """
+    now = utc_now()
+    return [
+        {
+            "id": recipe.id,
+            "name": recipe.name,
+            "version": recipe.current_version.version,
+            "cost_per_plate": format_cents(version_cost(session, recipe.current_version, now).plate_cents),
+        }
+        for recipe in _loaded_recipes(session)
+        if recipe.current_version is not None
+    ]
+
+
 def editor_header(session: Session, recipe: Recipe) -> dict[str, object]:
-    """The header for the editor, with each saved line's *current* unit price added.
+    """The header for the editor, with each saved line's *current* cost added.
 
     `recipe_header` prints the version in force costed at today's prices, but a line
-    row also needs the ingredient's price in force to be readable without opening
-    the picker (T016): the cook must see "no price recorded" on the line itself
-    before submitting a save the endpoint would refuse (FR-014). The price comes
-    from `ingredient_options` — the same `price_at` the picker prints — so the line
-    and the option can never disagree.
+    row also needs its source's cost in force to be readable without opening the
+    picker (T016): the cook must see "no price recorded" on the line itself before
+    submitting a save the endpoint would refuse (FR-014). A nested dish has no price
+    row of its own, so its figure is the cost of one plate of it now — the number the
+    next save will use, which is what this version's snapshotted sub-recipe version is
+    not.
+
+    Both figures come from `ingredient_options` and `recipe_options` — the same
+    `price_at` and `version_cost` the picker prints — so a line and its option can
+    never disagree.
     """
     header = recipe_header(session, recipe)
-    prices = {int(option["id"]): option["unit_cost"] for option in ingredient_options(session)}
+    ingredient_prices = {int(option["id"]): option["unit_cost"] for option in ingredient_options(session)}
+    dish_costs = {int(option["id"]): option["cost_per_plate"] for option in recipe_options(session)}
     header["lines"] = [
-        {**line, "unit_cost": prices.get(int(line["ingredient_id"]))} for line in header["lines"]
+        {
+            **line,
+            "unit_cost": (
+                dish_costs.get(int(line["recipe_id"]))
+                if line["kind"] == "recipe"
+                else ingredient_prices.get(int(line["ingredient_id"]))
+            ),
+        }
+        for line in header["lines"]
     ]
     return header
 
@@ -140,6 +176,7 @@ def create_recipes_ui_router() -> APIRouter:
                 "recipe": None,
                 "recipes": [recipe_header(session, recipe) for recipe in _loaded_recipes(session)],
                 "ingredients": ingredient_options(session),
+                "nested_dishes": recipe_options(session),
             },
         )
 
@@ -169,6 +206,7 @@ def create_recipes_ui_router() -> APIRouter:
                 "recipe": editor_header(session, recipe),
                 "history": version_history(session, recipe),
                 "ingredients": ingredient_options(session),
+                "nested_dishes": recipe_options(session),
             },
         )
 

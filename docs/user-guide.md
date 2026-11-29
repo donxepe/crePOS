@@ -73,7 +73,7 @@ The pages:
 |---|---|
 | `/` | dashboard: links to the four screens (no session required; the Backup status section below the links is a placeholder — the backup feature is not wired up yet) |
 | `/signin` | the sign-in form; every other page sends you here when you are not signed in |
-| `/stock` | balances, the low-stock badge, and the receipt / waste / correction forms |
+| `/stock` | balances, the low-stock badge, add/edit forms, and the receipt / waste / correction forms |
 | `/recipes` | the dish catalog, the new-dish form, one dish's editor and version history |
 | `/production` | log a run, see what previous runs took out of stock |
 | `/reports` | dish costs and margins, the period summary, the value of the shelf |
@@ -149,8 +149,9 @@ minimum, so it is not flagged. After the 30-plate run (butter 2.000 → 1.700 kg
 
 ### Add an ingredient
 
-The stock page has no "new ingredient" form; an ingredient is created through the
-API, and its balance starts at `0.000`:
+The shelf carries an **Add an ingredient** form — staff are not developers, so the
+screen offers a form rather than a curl command. It posts to the same endpoint a
+script uses, and the balance starts at `0.000`:
 
 ```bash
 curl -b cookies.txt -X POST http://127.0.0.1:8000/api/ingredients \
@@ -161,9 +162,27 @@ curl -b cookies.txt -X POST http://127.0.0.1:8000/api/ingredients \
 ```
 
 Supported units are `kg`, `L` and `pieces`; anything else is refused with the list.
+
+### Edit the minimum
+
+Every item on `/stock` has an **Edit minimum** toggle. It sends
+`PATCH /api/ingredients/{id}` with `{min_stock_quantity}` — the reorder level, not a
+stock movement: no balance changes and no movement is written, and the low-stock
+badge and the "N item(s) below minimum" line follow the new minimum on the next
+read (the comparison is still made by the server).
+
+```bash
+curl -b cookies.txt -X PATCH http://127.0.0.1:8000/api/ingredients/5 \
+  -H 'origin: http://127.0.0.1:8000' -H 'content-type: application/json' \
+  -d '{"min_stock_quantity": "2.000"}'
+# → the ingredient row: {"id":5,"name":"Dark Chocolate","unit_of_measure":"kg",
+#    "quantity":"0.800","min_stock_quantity":"2.000","is_low_stock":true}
+```
+
 `PATCH /api/ingredients/{id}` edits `name` and `min_stock_quantity` only — the unit
 of measure is fixed for the ingredient's lifetime, because balances are stored in
-that unit's minor units.
+that unit's minor units, and the balance itself moves only through a receipt, waste
+or correction.
 
 ### Record a movement
 

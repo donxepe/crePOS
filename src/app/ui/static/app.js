@@ -40,7 +40,8 @@
  *
  * Markup hooks this script looks for (all of them existing contract hooks, §4;
  * `#stock-filter` and `#page-status` are the names `base.html` and `stock.html` use):
- *   - `form.movement[data-kind]`, `form.recipe[action][data-method]`,
+ *   - `form.movement[data-kind]`, `form.edit[action][data-method="PATCH"]`,
+ *     `form.recipe[action][data-method]`,
  *     `form.production[action][data-method][data-ingredient-id?]`,
  *     `form.sales[action][data-method]` (feature 005)
  *   - `div.line` rows with `select[name=ingredient][data-unit on options]` and
@@ -638,6 +639,11 @@
       const id = ingredientIdOf(form);
       return id ? `article.item[data-ingredient-id="${id}"]` : null;
     }
+    if (/^\/api\/ingredients\/\d+$/.test(path) && saved && saved.id !== undefined) {
+      // A minimum edit (`PATCH`) changes the badge and the row order as well as the
+      // panel, so both the balance row and the entry panel are marked.
+      return `tr.stock-row[data-ingredient-id="${saved.id}"], article.item[data-ingredient-id="${saved.id}"]`;
+    }
     if (path === "/api/production" && saved && saved.id !== undefined) {
       return `article.run[data-entry-id="${saved.id}"]`;
     }
@@ -803,12 +809,13 @@
     else clearPending(); // the page no longer offers that form: nothing left to restore
   }
 
-  // Stock shelf disclosure: expand/collapse each item's movement forms. The
-  // server already sets the initial state (low-stock items start open); this only
-  // flips `hidden` and `aria-expanded`. No figure is computed or re-read here.
-  for (const button of document.querySelectorAll(".record-toggle")) {
+  // Stock shelf disclosures: expand/collapse each item's movement forms and its
+  // minimum-edit form. The server already sets the initial state (low-stock items
+  // start open, edits start closed); this only flips `hidden` and `aria-expanded`.
+  // No figure is computed or re-read here.
+  for (const button of document.querySelectorAll(".record-toggle, .edit-toggle")) {
     const forms = button.nextElementSibling;
-    if (!forms || !forms.classList.contains("movement-forms")) continue;
+    if (!forms || !(forms.classList.contains("movement-forms") || forms.classList.contains("edit-forms"))) continue;
     button.addEventListener("click", () => {
       const expanded = button.getAttribute("aria-expanded") === "true";
       button.setAttribute("aria-expanded", expanded ? "false" : "true");

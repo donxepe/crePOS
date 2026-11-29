@@ -429,6 +429,7 @@ article.run p.meta strong {
 
 /* ------------------------------------------------------------------ forms */
 form.movement,
+form.edit,
 form.production,
 form.recipe,
 form.window,
@@ -485,11 +486,13 @@ form.new-ingredient h3 {
   margin: 0 0 0.25rem;
 }
 
-/* Stock shelf disclosure: the shelf is a list to scan, so each item's movement
-   forms sit behind a toggle instead of filling the screen. The toggle is a quiet
-   header (not a filled button) whose marker rotates on expand; it keeps the 44 px
-   tap target (SC-006). Low-stock items arrive expanded from the server. */
-.record-toggle {
+/* Stock shelf disclosures: the shelf is a list to scan, so each item's movement
+   forms and its minimum edit sit behind toggles instead of filling the screen. The
+   toggle is a quiet header (not a filled button) whose marker rotates on expand; it
+   keeps the 44 px tap target (SC-006). Low-stock items arrive expanded from the
+   server; a minimum edit always starts closed. */
+.record-toggle,
+.edit-toggle {
   display: flex;
   align-items: center;
   gap: 0.5rem;
@@ -502,23 +505,27 @@ form.new-ingredient h3 {
   cursor: pointer;
 }
 
-.record-toggle::before {
+.record-toggle::before,
+.edit-toggle::before {
   content: "▸";
   color: var(--muted);
   transition: transform 0.15s ease;
 }
 
-.record-toggle[aria-expanded="true"]::before {
+.record-toggle[aria-expanded="true"]::before,
+.edit-toggle[aria-expanded="true"]::before {
   transform: rotate(90deg);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .record-toggle::before {
+  .record-toggle::before,
+  .edit-toggle::before {
     transition: none;
   }
 }
 
-.movement-forms {
+.movement-forms,
+.edit-forms {
   margin-top: 0.25rem;
 }
 
@@ -526,6 +533,7 @@ form.new-ingredient h3 {
 [role="status"],
 .status,
 .movement-status,
+.edit-status,
 .production-status,
 .recipe-status {
   margin: 0.4rem 0 0;
@@ -535,6 +543,7 @@ form.new-ingredient h3 {
 
 .status.error,
 .movement-status.error,
+.edit-status.error,
 .production-status.error,
 .recipe-status.error {
   color: var(--danger);
@@ -542,6 +551,7 @@ form.new-ingredient h3 {
 
 .status.ok,
 .movement-status.ok,
+.edit-status.ok,
 .production-status.ok,
 .recipe-status.ok {
   color: var(--success);

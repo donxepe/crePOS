@@ -71,13 +71,27 @@ podman-compose up -d    # or: podman run -d --name crepos --env-file .env -p 800
 The entrypoint is `python -m app.cli`, so any CLI subcommand runs the same way
 (`podman run --rm crepos:local serve --help`).
 
-For systemd-managed lifecycle instead of compose, generate units:
+For a systemd-managed lifecycle instead of compose, use a quadlet unit —
+podman 5 dropped `podman generate systemd`. `docs/homelab.md` §Container
+lifecycle has the file that `scripts/deploy.sh` renders:
 
-```bash
-podman generate systemd --name crepos --files --new
-mv container-crepos.service /etc/systemd/system/
-systemctl daemon-reload && systemctl enable --now container-crepos.service
+```ini
+# /etc/containers/systemd/crepos.container
+[Container]
+ContainerName=crepos
+Image=ghcr.io/donxepe/crepos:latest
+PublishPort=8000:8000
+Volume=/opt/crepos/data:/data
+Volume=/opt/crepos/backups:/backups/crepos
+EnvironmentFile=/opt/crepos/.env
+[Service]
+Restart=always
+[Install]
+WantedBy=multi-user.target
 ```
+
+`systemctl daemon-reload` makes `crepos.service` available; it starts at boot
+because of the `[Install]` section (a generated unit cannot be `enable`d).
 
 ## 5. Reverse proxy and TLS
 
@@ -100,13 +114,15 @@ the RPO in `docs/backup.md`.
 
 ## 7. Upgrades
 
+With the release pipeline, upgrades are a pull of the same image the CI built:
+
 ```bash
-cd /opt/crepos && git pull
-podman build -t crepos:local . && podman-compose up -d   # brief outage, WAL file untouched
+/opt/crepos/scripts/deploy.sh    # pulls, restarts only if the image changed, rolls back on a failed health check
 ```
 
-Rollback: retag the previous image (`podman tag crepos:prev crepos:local`) and
-recreate, or restore per `docs/backup.md` §Restore procedure.
+Rollback: `IMAGE=localhost/crepos:prev /opt/crepos/scripts/deploy.sh`, or
+restore per `docs/backup.md` §Restore procedure. `docs/homelab.md` covers the
+timer that runs this hourly.
 
 ## Troubleshooting
 
@@ -115,6 +131,14 @@ recreate, or restore per `docs/backup.md` §Restore procedure.
 - **`Permission denied` writing `/data`** — `chown 1000:1000 data backups`.
 - **403 on POSTs** — `CREPOS_BASE_URL` doesn't match the URL in the browser;
   fix the env, restart.
+- **`podman pull ... unauthorized` from the deploy timer, but the same pull
+  works in a shell** — the credentials live in `$XDG_RUNTIME_DIR/containers/`
+  (a session tmpfs the unit never sees). Log in with
+  `--authfile /opt/crepos/ghcr-auth.json`; `docs/homelab.md` §Registry
+  credentials explains it.
+- **A 401 on `POST /auth/login` that appears only from one host** — the app
+  has a single credential path, so compare the request bodies with
+  `scripts/smoke-test.sh`; nested shell quoting is the usual culprit.
 - **serve refuses to start** — it names the missing variable and the fix; set
   `CREPOS_BASE_URL`, `CREPOS_SECRET_KEY` and `CREPOS_CURRENCY` (3-letter ISO
   code, required — there is no default).

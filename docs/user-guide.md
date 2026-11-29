@@ -10,9 +10,10 @@ Data rules: [`data-model.md`](../specs/001-dark-kitchen-management/data-model.md
 Runbook for the database file: [`backup.md`](backup.md)
 
 Contents: [Run it](#1-run-it) · [Log in](#2-log-in) · [Stock](#3-stock) ·
-[Recipes](#4-recipes) · [Production](#5-production) · [Reports](#6-reports) ·
-[Why the numbers are exact](#7-why-the-numbers-are-exact) · [Refusals](#8-refusals-you-will-see) ·
-[Endpoint reference](#9-endpoint-reference)
+[Recipes](#4-recipes) · [Production](#5-production) · [Sales](#6-sales) ·
+[Reports](#7-reports) · [Why the numbers are exact](#8-why-the-numbers-are-exact) ·
+[Refusals](#9-refusals-you-will-see) ·
+[Endpoint reference](#10-endpoint-reference)
 
 ---
 
@@ -352,7 +353,60 @@ from=2026-11-22T14:00:00+02:00`. Leaving a bound empty leaves that side open.
 
 ---
 
-## 6. Reports
+## 6. Sales
+
+`/sales` is the counter screen. Tap a dish to add one plate of it to the order,
+tap again for another plate, tap other dishes, pick how the customer paid
+(`CASH`, `CARD` or `TRANSFER`), and press **Record sale**. The running total on
+the screen is a preview of the same arithmetic the server applies; the amount
+actually charged is the snapshot of each dish's selling price at the moment you
+record, printed from the database after the reload.
+
+The form posts to `POST /api/sales` — the same endpoint a script uses:
+
+```bash
+curl -b cookies.txt -X POST http://127.0.0.1:8000/api/sales \
+  -H 'origin: http://127.0.0.1:8000' -H 'content-type: application/json' \
+  -d '{"lines": [{"recipe_id": 1, "plates": 2}, {"recipe_id": 2, "plates": 1}], "payment_method": "CARD"}'
+# → 201, "total":"6.00" for 2 plates of Crêpe Classique (3.00 each) plus 1 plate of a 0.00-priced dish,
+#   lines each carrying the pinned version, the snapshot unit price and the line total
+```
+
+Repeated taps on the same dish merge into one line with the plate counts summed,
+so a receipt never lists the same dish twice. A dish with no saved version is
+shown but disabled — a dish nobody has costed has no price to charge, and selling
+it is refused naming the dish.
+
+**A sale never touches stock.** Plates leave the shelf when they are *made*
+(Production, §5); a sale is a revenue record. Recording a sale changes no balance
+and writes no movement — the kitchen works from the printed ticket, and logging
+production against it is the only deduction path.
+
+**What was charged cannot move.** Each sale line stores the dish's selling price
+in force at sale time, so raising a price later changes the *next* sale, never a
+sale that already happened — the same guarantee production costs have.
+
+### Print the kitchen ticket
+
+Every sale in the recent list has a **print kitchen ticket** link. The ticket
+(`/sales/{id}/ticket`) is a work order, not a bill: ticket number, time, and each
+dish with its plate count — no money anywhere — so the kitchen can hang it up and
+work from it. The **Print ticket** button opens the browser's print dialog; the
+printed sheet carries no navigation.
+
+### Reading the sales list
+
+The page shows the newest 20 sales; the API reads them all, newest first, in an
+optional UTC window exactly like the production log:
+
+```bash
+curl -b cookies.txt 'http://127.0.0.1:8000/api/sales?from=2026-12-05&to=2026-12-05'
+curl -b cookies.txt 'http://127.0.0.1:8000/api/sales/7'   # one sale, for a reprint or a script
+```
+
+---
+
+## 7. Reports
 
 `/reports` replaces the spreadsheet. Three blocks, all read from the ledger:
 
@@ -397,7 +451,7 @@ Three things this page deliberately does:
 
 ---
 
-## 7. Why the numbers are exact
+## 8. Why the numbers are exact
 
 - **Money is integer cents; quantities are integers in the ingredient's minor unit**
   (kg → milligrams, L → millilitres, pieces → one piece). No float is ever computed.
@@ -414,7 +468,7 @@ erasing the row that was wrong.
 
 ---
 
-## 8. Refusals you will see
+## 9. Refusals you will see
 
 Every failure has the same shape, so a cook can act on it without reading the code:
 
@@ -435,7 +489,7 @@ the entry list read exactly the same before and after.
 
 ---
 
-## 9. Endpoint reference
+## 10. Endpoint reference
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -458,8 +512,11 @@ the entry list read exactly the same before and after.
 | POST | `/api/recipes/{id}/requirements` | projected quantities and cost for N plates |
 | POST | `/api/production` | log a run |
 | GET | `/api/production?from&to` | the log, newest first, in a UTC window |
+| POST | `/api/sales` | record an order (`{lines: [{recipe_id, plates}], payment_method}`) |
+| GET | `/api/sales?from&to` | the sales list, newest first, in a UTC window |
+| GET | `/api/sales/{id}` | one recorded sale |
 | GET | `/api/summaries/period?from&to` | the period report |
 
-The four pages (`/stock`, `/recipes`, `/production`, `/reports`) read the same
-endpoints, so the screen and the JSON never report two different numbers for the same
-ledger.
+The five pages (`/stock`, `/recipes`, `/production`, `/sales`, `/reports`) read the
+same endpoints, so the screen and the JSON never report two different numbers for
+the same ledger.

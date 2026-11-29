@@ -30,11 +30,19 @@
  *    item panels and balance rows whose ingredient name does not match. It reports match
  *    counts only and never touches the server-computed "N item(s) on file, M item(s)
  *    below minimum" line.
+ * 6. Sales cart (feature 005). `button.dish[data-recipe-id][data-price][data-name]`
+ *    taps a plate into the order; the cart rows and the preview total are built from
+ *    the server-printed `data-price` strings (a preview only — the amount charged is
+ *    the server's snapshot arithmetic, re-read after the reload, FR-012). Submitting
+ *    `form.sales` posts `{lines, payment_method}` to `POST /api/sales`.
+ * 7. Print (feature 005). `button[data-print]` opens the browser print dialog; the
+ *    ticket's print layout is `@media print` in `app.css`.
  *
  * Markup hooks this script looks for (all of them existing contract hooks, §4;
  * `#stock-filter` and `#page-status` are the names `base.html` and `stock.html` use):
  *   - `form.movement[data-kind]`, `form.recipe[action][data-method]`,
- *     `form.production[action][data-method][data-ingredient-id?]`
+ *     `form.production[action][data-method][data-ingredient-id?]`,
+ *     `form.sales[action][data-method]` (feature 005)
  *   - `div.line` rows with `select[name=ingredient][data-unit on options]` and
  *     `input[name=quantity]`, plus `.add-line`, `.remove-line`, `.unit`, `#line-row`;
  *     a line may name a nested dish, whose `<optgroup data-kind="recipe">` this script
@@ -106,6 +114,7 @@
     if (form.dataset.kind) return form.dataset.kind;
     if (form.classList.contains("production")) return "production";
     if (form.classList.contains("recipe")) return "recipe";
+    if (form.classList.contains("sales")) return "sales";
     return "form";
   }
 
@@ -315,9 +324,102 @@
       });
       if (blank) return "Each line needs an ingredient and a quantity per batch.";
     }
+    if (form.classList.contains("sales") && cart.size === 0) {
+      return "Tap at least one dish before recording the sale.";
+    }
     const missing = missingRequired(form);
     if (missing.length) return `Fill in ${missing.join(" and ")}.`;
     return null;
+  }
+
+  /* -------------------------------------------------------------- sales cart */
+
+  /**
+   * The order being tapped together, keyed by recipe id: `{name, priceCents, plates}`.
+   *
+   * `priceCents` comes from the button's server-printed `data-price` — the selling
+   * price of the dish's current version, exactly as `GET /api/recipes` reports it. The
+   * cart total is a preview of the server's arithmetic (whole cents x whole plates);
+   * the amount actually charged is the snapshot the endpoint writes, and the page
+   * re-reads it from the database after the reload (FR-012).
+   */
+  const cart = new Map();
+
+  /** A contract money string ("3.00") as whole cents; the values are 2 dp by contract. */
+  function centsOf(money) {
+    return Math.round(parseFloat(money) * 100);
+  }
+
+  /** Whole cents as the 2 dp display string; display only, never a stored figure. */
+  function moneyText(cents) {
+    return (cents / 100).toFixed(2);
+  }
+
+  function addPlate(button) {
+    const id = button.dataset.recipeId;
+    const entry = cart.get(id);
+    if (entry) {
+      entry.plates += 1;
+    } else {
+      cart.set(id, { name: button.dataset.name, priceCents: centsOf(button.dataset.price), plates: 1 });
+    }
+    renderCart();
+  }
+
+  /** Rebuild the cart rows and the preview total from the cart state. */
+  function renderCart() {
+    const table = document.getElementById("sales-cart");
+    if (!table) return;
+    const body = table.querySelector("tbody");
+    const emptyNote = document.getElementById("sales-cart-empty");
+    body.replaceChildren();
+    let total = 0;
+    for (const entry of cart.values()) {
+      const lineTotal = entry.priceCents * entry.plates;
+      total += lineTotal;
+      const row = document.createElement("tr");
+      const name = document.createElement("td");
+      name.className = "name";
+      name.textContent = entry.name;
+      const plates = document.createElement("td");
+      plates.className = "quantity";
+      plates.textContent = String(entry.plates);
+      const cost = document.createElement("td");
+      cost.className = "money";
+      cost.textContent = moneyText(lineTotal);
+      row.append(name, plates, cost);
+      body.append(row);
+    }
+    const totalCell = document.getElementById("sales-total");
+    if (totalCell) {
+      const currency = totalCell.dataset.currency || "";
+      totalCell.textContent = currency ? `${moneyText(total)} ${currency}` : moneyText(total);
+    }
+    if (emptyNote) emptyNote.hidden = cart.size > 0;
+    table.hidden = cart.size === 0;
+  }
+
+  /** The sale endpoint's body: `{lines, payment_method}` (feature 005). */
+  function salesPayload(form) {
+    return {
+      lines: [...cart.entries()].map(([recipeId, entry]) => ({ recipe_id: Number(recipeId), plates: entry.plates })),
+      payment_method: form.elements.payment_method ? form.elements.payment_method.value : "",
+    };
+  }
+
+  /** Restore a pending order after a 401 refill (feature 005, §7). */
+  function refillCart(fields) {
+    cart.clear();
+    for (const line of fields.lines || []) {
+      const button = document.querySelector(`button.dish[data-recipe-id="${line.recipe_id}"]`);
+      if (!button) continue; // the dish no longer exists on this page: drop the line
+      cart.set(String(line.recipe_id), {
+        name: button.dataset.name,
+        priceCents: centsOf(button.dataset.price),
+        plates: line.plates,
+      });
+    }
+    renderCart();
   }
 
   /* --------------------------------------------------------- in-flight (FR-024) */
@@ -363,7 +465,12 @@
     // The contract's hook is `data-method`; a page that sets no method posts JSON, so
     // the HTML form default (`get`) never reaches fetch — a GET cannot carry a body.
     const method = (form.dataset.method || (form.getAttribute("method") ?? "post")).toUpperCase();
-    const payload = form.classList.contains("recipe") ? recipePayload(form) : scalarPayload(form);
+    const payload =
+      form.classList.contains("recipe")
+        ? recipePayload(form)
+        : form.classList.contains("sales")
+          ? salesPayload(form)
+          : scalarPayload(form);
     const auth = isAuthForm(form);
 
     setBusy(form, true);
@@ -495,6 +602,16 @@
     );
     if (!form) return false;
     const fields = entry.fields || {};
+    // A pending sale is the cart, not scalar fields: rebuild the taps instead (§7).
+    if (entry.kind === "sales") {
+      refillCart(fields);
+      const payment = form.elements.payment_method;
+      if (payment && fields.payment_method) payment.value = fields.payment_method;
+      show(statusRegion(form), [
+        "The order you tapped before your session expired is back in the cart. Submit it again.",
+      ], null, "ok");
+      return true;
+    }
     for (const [name, value] of Object.entries(fields)) {
       if (name === "lines" || Array.isArray(value)) continue;
       const element = form.elements[name];
@@ -523,6 +640,9 @@
     }
     if (path === "/api/production" && saved && saved.id !== undefined) {
       return `article.run[data-entry-id="${saved.id}"]`;
+    }
+    if (path === "/api/sales" && saved && saved.id !== undefined) {
+      return `article.sale[data-sale-id="${saved.id}"]`;
     }
     return null;
   }
@@ -710,6 +830,23 @@
     };
     dishPicker.addEventListener("change", syncPreview);
     syncPreview();
+  }
+
+  // Sales cart (feature 005): tapping a dish adds a plate; the cart is the only
+  // state this builds, and every stored figure is re-read from the database after
+  // the reload the shared submit performs (FR-012).
+  const salesForm = document.querySelector("form.sales");
+  if (salesForm) {
+    for (const button of salesForm.querySelectorAll("button.dish:not([disabled])")) {
+      button.addEventListener("click", () => addPlate(button));
+    }
+    renderCart();
+  }
+
+  // Print hook (feature 005): the kitchen ticket's "Print ticket" button opens the
+  // browser print dialog; the ticket's print layout is `@media print` in app.css.
+  for (const button of document.querySelectorAll("button[data-print]")) {
+    button.addEventListener("click", () => window.print());
   }
 
   // Micro-feedback: flash the row/item a successful write just changed, after the

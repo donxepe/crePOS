@@ -1,0 +1,34 @@
+<!doctype html>
+{#
+  The kitchen ticket for one sale (feature 005).
+
+  Extends `base.html` like every page (contracts/pages.md §2: no inline
+  `<style>`/`<script>`); the print layout lives in `/static/app.css` under
+  `@media print` and the print button is acted on by `/static/app.js` via the
+  `button[data-print]` hook.
+
+  A ticket is a work order, not a bill: it prints the sale number, the time,
+  and each dish with its plate count — no money figure anywhere, so the kitchen
+  never sees (or leaks) what a customer was charged. Everything on it is read
+  from the sale row the API serves (`services/sales.py::get_sale`); nothing is
+  computed here.
+#}
+{% extends "base.html" %}
+
+{% block title %}Ticket #{{ sale.id }}{% endblock %}
+
+{% block content %}
+  <article class="ticket-page">
+    <h1 class="ticket-title">Ticket #{{ sale.id }}</h1>
+    <p class="ticket-time">{{ sale.created_at }}</p>
+    <hr>
+    <ol class="ticket-lines">
+      {% for line in ticket_lines %}
+        <li>{{ line.plates }} plate(s) of <span class="ticket-dish">{{ line.recipe_name }}</span></li>
+      {% endfor %}
+    </ol>
+    <hr>
+    <p class="ticket-note">Made by the kitchen; log production to deduct stock.</p>
+    <button type="button" class="print-button" data-print>Print ticket</button>
+  </article>
+{% endblock %}

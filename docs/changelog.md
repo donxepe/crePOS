@@ -2,6 +2,43 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Sales recording and kitchen tickets (feature 005)
+The counter can now record orders and hand the kitchen a printable ticket.
+
+- **`POST /api/sales` records an order.** Body `{lines: [{recipe_id, plates}],
+  payment_method}`; `plates` is a whole number ≥ 1, repeated dishes merge into
+  one line, and `payment_method` is exactly one of `CASH`, `CARD`, `TRANSFER` —
+  anything else is refused naming the set. `GET /api/sales?from&to` reads the
+  list newest-first in a UTC window, and `GET /api/sales/{id}` reads one sale.
+- **The amount charged is a snapshot.** Each line pins the recipe version in
+  force at sale time and copies its `selling_price_cents`; the sale's `total`
+  sums the stored line values. A later recipe save with a new price cannot
+  rewrite a recorded sale (INV-3, INV-5) — the same guarantee production costs
+  have. Money needs no rounding here: whole cents × whole plates is exact.
+- **Sales never touch stock.** Plates leave the shelf when they are *made*
+  (`POST /api/production`, FR-008); a sale is a revenue record, so it writes no
+  movement and changes no balance. The ticket is what tells the kitchen to make
+  them.
+- **`/sales` is a tap-to-order screen.** Every costed dish is a button; one tap
+  adds a plate, the cart previews the amount from server-printed prices, and
+  recording posts to the same API a script uses (no second write path). A dish
+  with no saved version is stated and disabled, never sold. The recent-sales
+  list prints the newest 20 with totals, payment methods and print links.
+- **`/sales/{id}/ticket` prints a kitchen ticket.** Ticket number, time, and
+  each dish with its plate count — no money anywhere, so the kitchen never sees
+  what a customer was charged. The print button opens the browser dialog and
+  `@media print` strips the navigation from the sheet.
+- **Refusals write nothing.** Malformed lines, empty orders, unknown dishes,
+  uncosted dishes, unknown payment methods and unknown sale ids all come back in
+  the contract envelope, and the sales list is identical before and after
+  (conformance #3).
+
+Coverage: `tests/unit/test_sales.py` (snapshot rules, merge, validation,
+rendering), `tests/contract/test_sales_contract.py` (HTTP boundary, envelope,
+conformance #3/#5), `tests/integration/test_sales_flow.py` (order → ticket →
+price change → ledger untouched) and `tests/integration/test_sales_ui.py`
+(sign-in negotiation, tap markup, ticket, empty state).
+
 ## Recipes can take other recipes (feature 004)
 
 A recipe line may now name another recipe instead of a stock ingredient, so a kitchen

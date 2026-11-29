@@ -12,7 +12,8 @@ contracts/pages.md §1):
    contracts/pages.md §1) keeps its value.
 
 2. `require_session` is the page-auth dependency for the auth-gated routes
-   (`/stock`, `/recipes`, `/recipes/{id}`, `/production`, `/reports`). It
+   (`/stock`, `/recipes`, `/recipes/{id}`, `/production`, `/sales`,
+   `/sales/{id}/ticket`, `/reports`). It
    delegates the credential-and-token check to `app.auth.current_user` — the
    one session-verifying path (research R1) — and adds only the negotiation
    R2 pins: when `Accept` contains `text/html` and there is no valid session,
@@ -138,8 +139,8 @@ def _current_page(request: Request) -> str:
     """The nav section this request belongs to.
 
     `/recipes/7` marks `/recipes`, not itself; `/` and `/signin` are their own
-    sections. The four destinations in the header (contracts/pages.md §2) are
-    the top-level segments, so the first segment is the whole rule.
+    sections. The destinations in the header (contracts/pages.md §2) are the
+    top-level segments, so the first segment is the whole rule.
     """
     path = request.url.path
     if path in ("", "/"):

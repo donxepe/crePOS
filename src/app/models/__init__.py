@@ -23,6 +23,7 @@ from app.models.ingredient import Ingredient, IngredientPrice, IngredientStock
 from app.models.movement import MovementType, StockMovement
 from app.models.production import ProductionEntry, ProductionLine
 from app.models.recipe import Recipe, RecipeLine, RecipeVersion
+from app.models.sale import PaymentMethod, Sale, SaleLine
 from app.models.user import User
 
 __all__ = [
@@ -30,11 +31,14 @@ __all__ = [
     "IngredientPrice",
     "IngredientStock",
     "MovementType",
+    "PaymentMethod",
     "ProductionEntry",
     "ProductionLine",
     "Recipe",
     "RecipeLine",
     "RecipeVersion",
+    "Sale",
+    "SaleLine",
     "StockMovement",
     "User",
     "create_schema",

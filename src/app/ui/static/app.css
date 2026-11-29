@@ -686,3 +686,119 @@ ol.unpriced-list li,
   }
 }
 
+/* --------------------------------------------------------------- sales page */
+/* Feature 005: dishes are tap targets, so they inherit the filled-button and
+   44 px tap rules above; the grid only lays them out. */
+.dish-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+  gap: 0.5rem;
+  margin: 0.5rem 0 1rem;
+}
+
+button.dish {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  text-align: left;
+}
+
+button.dish .dish-name {
+  font-weight: 600;
+}
+
+button.dish .dish-price {
+  font-weight: 400;
+  font-size: 0.85rem;
+  opacity: 0.85;
+}
+
+button.dish.unavailable {
+  background: var(--surface-alt);
+  border-color: var(--field-border);
+  border-style: dashed;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.cart {
+  margin: 0.5rem 0 1rem;
+}
+
+.cart-empty {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.sale-lines {
+  list-style: none;
+  margin: 0.5rem 0;
+  padding: 0;
+}
+
+/* ------------------------------------------------------------- kitchen ticket */
+/* A work order, not a bill: monospace, dated, dishes and plate counts only. */
+.ticket-page {
+  max-width: 30rem;
+}
+
+.ticket-title {
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  margin-bottom: 0.25rem;
+}
+
+.ticket-time {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.ticket-lines {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.ticket-lines li {
+  padding: 0.4rem 0;
+  border-bottom: 1px solid var(--border-soft);
+  font-size: 1.15rem;
+}
+
+.ticket-note {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.print-button {
+  margin-top: 1rem;
+}
+
+/* --------------------------------------------------------------- print */
+/* The kitchen ticket is the printed artifact: on paper it is a plain work
+   order — no navigation, no message region, no print button, black on white. */
+@media print {
+  header,
+  nav,
+  #page-status,
+  .print-button {
+    display: none !important;
+  }
+
+  body {
+    background: #ffffff;
+    color: #000000;
+  }
+
+  .ticket-page {
+    max-width: none;
+    font-family: ui-monospace, Menlo, Consolas, monospace;
+  }
+
+  .ticket-lines li {
+    border-bottom: 1px solid #000000;
+  }
+
+  .ticket-note {
+    color: #000000;
+  }
+}

@@ -17,15 +17,17 @@ Config comes from the environment, so the same factory serves the CLI
 | `CREPOS_CURRENCY` | the one currency, fixed at setup |
 | `CREPOS_SECRET_KEY` | signs the session cookie |
 
-`api/ingredients.py` (T020), `api/recipes.py` (T029), `api/prices.py` (T042) and
-`api/production.py` (T036) mount here, as does the period report
-(`api/summaries.py`, T045); `api/backup.py` mounts as its task lands. Server-rendered
+`api/ingredients.py` (T020), `api/recipes.py` (T029), `api/prices.py` (T042),
+`api/production.py` (T036) and `api/sales.py` (feature 005) mount here, as does
+the period report (`api/summaries.py`, T045); `api/backup.py` mounts as its task
+lands. Server-rendered
 pages mount as routers too:
 `ui/signin.py` (T008) adds `GET /signin`,
 `ui/stock.py` (T023) adds `GET /stock`, `ui/recipes.py` (T030) adds
-`GET /recipes` and `GET /recipes/{recipe_id}`, and `ui/production.py` (T037) adds
-`GET /production`; `ui/reports.py` (T046) adds `GET /reports`. Static assets
-(`ui/static/`) are mounted at `/static` (T003, research R9).
+`GET /recipes` and `GET /recipes/{recipe_id}`, `ui/production.py` (T037) adds
+`GET /production`, and `ui/sales.py` (feature 005) adds `GET /sales` and
+`GET /sales/{sale_id}/ticket`; `ui/reports.py` (T046) adds `GET /reports`. Static
+assets (`ui/static/`) are mounted at `/static` (T003, research R9).
 """
 
 import logging
@@ -49,6 +51,7 @@ from app.api.ingredients import create_ingredients_router
 from app.api.prices import create_prices_router
 from app.api.production import create_production_router
 from app.api.recipes import create_recipes_router
+from app.api.sales import create_sales_router
 from app.api.summaries import create_summaries_router
 from app.auth import AuthConfig, add_origin_guard, create_auth_router, get_session
 from app.db import build_engine, session_factory
@@ -60,6 +63,7 @@ from app.ui.layout import add_page_auth, render_page
 from app.ui.production import create_production_ui_router
 from app.ui.recipes import create_recipes_ui_router
 from app.ui.reports import create_reports_ui_router
+from app.ui.sales import create_sales_ui_router
 from app.ui.signin import create_signin_router
 from app.ui.stock import create_stock_router
 from app.units import format_cents
@@ -223,10 +227,12 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
     app.include_router(create_prices_router())
     app.include_router(create_recipes_router())
     app.include_router(create_production_router())
+    app.include_router(create_sales_router())
     app.include_router(create_summaries_router())
     app.include_router(create_stock_router())
     app.include_router(create_recipes_ui_router())
     app.include_router(create_production_ui_router())
+    app.include_router(create_sales_ui_router())
     app.include_router(create_reports_ui_router())
     # The shared stylesheet and script (research R9: Starlette is vendored by
     # FastAPI, so this mount adds no dependency).

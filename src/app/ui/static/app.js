@@ -26,6 +26,11 @@
  * 4. No duplicate submit (FR-024). While a request is in flight the form's submit
  *    controls are disabled, the `role="status"` region states the entry is being
  *    recorded, and a second submit is refused.
+ * 4b. Clear-after-submit. A form whose write succeeded is emptied before the reload
+ *    that re-reads the figures (FR-012), so a cook never sees the values they just
+ *    recorded still sitting in the fields. The reload already resets the markup, but
+ *    the explicit reset also covers the sales cart and any browser that restores
+ *    form state across a reload.
  * 5. Stock filter (research R11). `#stock-filter` toggles the `hidden` attribute on the
  *    item panels and balance rows whose ingredient name does not match. It reports match
  *    counts only and never touches the server-computed "N item(s) on file, M item(s)
@@ -227,6 +232,22 @@
     if (!list) return;
     list.replaceChildren();
     list.hidden = true;
+  }
+
+  /**
+   * Empty a form's fields after its write succeeded, before the reload that
+   * re-reads the figures (FR-012). `form.reset()` clears the inputs back to the
+   * server-rendered defaults; the sales cart is JS state the reset cannot touch,
+   * so it is emptied here too. The reload then re-reads every figure from the
+   * database, so clearing here shows nothing stale and computes nothing.
+   */
+  function clearForm(form) {
+    form.reset();
+    if (form.classList.contains("sales")) {
+      cart.clear();
+      renderCart();
+    }
+    clearShortfall(form);
   }
 
   /* ------------------------------------------------------------ payload building */
@@ -461,6 +482,24 @@
     return path === AUTH_FORMS.login || path === AUTH_FORMS.logout;
   }
 
+  /**
+   * Whether this form's submit is posted as JSON by this script rather than left to
+   * the browser's native submit.
+   *
+   * `data-method`/`data-kind` mark the entry forms whose endpoint is only known once
+   * a cook has chosen something — the stock movement and minimum pickers carry no
+   * `action` until an ingredient is picked (the endpoint is built from that choice).
+   * They are ours from the first click, so `localProblem` refuses an unchosen picker
+   * with a message instead of the browser leaking the typed values into the URL.
+   * The reports date window is a plain GET filter with neither marker and stays
+   * native.
+   */
+  function isEndpointForm(form) {
+    const path = endpointOf(form);
+    if (path.startsWith("/api/") || path.startsWith("/auth/")) return true;
+    return form.dataset.method !== undefined || form.dataset.kind !== undefined;
+  }
+
   /* --------------------------------------------------------------- submitting */
 
   async function submit(form) {
@@ -561,6 +600,9 @@
     }
     const highlight = highlightSelector(form, saved);
     if (highlight) saveHighlight(highlight);
+    // The write succeeded: empty the fields so the cook does not re-submit the
+    // values they just recorded, then reload to re-read every figure (FR-012).
+    clearForm(form);
     window.location.reload();
   }
 
@@ -771,19 +813,19 @@
   /* -------------------------------------------------------------------- wiring */
 
   for (const form of document.querySelectorAll("form")) {
-    const path = endpointOf(form);
-    const handled = path.startsWith("/api/") || path.startsWith("/auth/");
-    if (handled) {
-      form.addEventListener("submit", (event) => {
-        // FR-024: one request at a time per form.
-        if (form.getAttribute("aria-busy") === "true") {
-          event.preventDefault();
-          return;
-        }
+    // The endpoint is read at submit time, not at load: the stock pickers set their
+    // `action` only after an ingredient is chosen, so a load-time check left them
+    // unwired and their submit fell back to a native GET that recorded nothing.
+    form.addEventListener("submit", (event) => {
+      if (!isEndpointForm(form)) return; // native submit: the reports date-window filter
+      // FR-024: one request at a time per form.
+      if (form.getAttribute("aria-busy") === "true") {
         event.preventDefault();
-        void submit(form);
-      });
-    }
+        return;
+      }
+      event.preventDefault();
+      void submit(form);
+    });
 
     const add = form.querySelector(".add-line");
     if (add) add.addEventListener("click", () => addLine(form));

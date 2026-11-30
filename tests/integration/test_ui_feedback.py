@@ -64,6 +64,29 @@ def test_the_write_feedback_is_owned_by_the_shared_script(client: TestClient):
     assert "window.location.reload()" in script, "the page still re-reads every figure from the DB"
 
 
+def test_a_successful_submission_clears_the_form_before_the_reload(client: TestClient):
+    """A recorded entry must not leave its values sitting in the fields (§4b).
+
+    The reload resets the markup, but the script also empties the form explicitly
+    — including the JS sales cart the reset cannot reach — so a cook never sees
+    the values they just recorded still in the inputs. The clear runs on the
+    success path, before the reload that re-reads the figures (FR-012).
+    """
+    script = client.get("/static/app.js").text
+    assert "function clearForm" in script, "the shared script must own the clear-after-submit"
+    assert "form.reset()" in script, "the form's fields are emptied back to the server defaults"
+    # The sales cart is JS state a reset cannot touch, so it is cleared explicitly.
+    assert "cart.clear()" in script, "the sales cart is emptied after a recorded sale"
+    # Ordering matters: the clear must happen on the success path, before the reload.
+    assert script.index("clearForm(form)") < script.index("window.location.reload()"), (
+        "the form is cleared before the reload that re-reads the figures"
+    )
+    # A refusal must NOT clear: the typed values are kept for the cook to fix (FR-024).
+    assert script.index("show(region, lines") < script.index("clearForm(form)"), (
+        "a refusal keeps the typed values; only a success clears"
+    )
+
+
 # --- task 6: no advertised commands the parser rejects ------------------------
 
 

@@ -213,7 +213,7 @@ Three forms under each item on `/stock`:
 
 | form | fields | effect |
 |---|---|---|
-| Receipt | quantity, unit cost, supplier (optional) | adds stock; **this is how a price is recorded** |
+| Receipt | quantity, total cost for the delivery, supplier (optional) | adds stock; the unit cost is derived from the total (`total ÷ quantity`, rounded to a whole cent) and **this is how a price is recorded** |
 | Waste | quantity, reason | subtracts stock; the reason is required |
 | Correction | signed adjustment (`delta`), reason (optional) | adds or subtracts, never below zero |
 
@@ -232,7 +232,12 @@ All three post to the same endpoints an API client uses, and the page reloads an
 re-reads from the database rather than adding the numbers up in the browser — what
 you see is what was stored.
 
-Prices: a receipt's `unit_cost` becomes the ingredient's first price row, and later
+A receipt takes either `total_cost` (what you paid for the whole delivery) or
+`unit_cost` (price per unit), never both. The kitchen always stores a *unit* cost:
+when you send `total_cost` it is derived as `total_cost ÷ quantity`, rounded half-up
+to a whole cent, so the figure that drives recipe costing is exact and consistent.
+
+Prices: a receipt's unit cost becomes the ingredient's first price row, and later
 receipts append a price row only when the cost differs. `POST
 /api/ingredients/{id}/prices {unit_cost, effective_from?}` records a price without
 moving stock (use it when the price changed but nothing arrived). A waste or

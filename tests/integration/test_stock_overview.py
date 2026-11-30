@@ -206,7 +206,7 @@ TIME_RE = re.compile(r'<time class="movement-time">(.*?)</time>')
 
 # The payload keys each contract endpoint accepts (contracts/http-api.md).
 CONTRACT_FIELDS = {
-    "receipts": {"quantity", "unit_cost", "supplier"},
+    "receipts": {"quantity", "total_cost", "supplier"},
     "waste": {"quantity", "reason"},
     "corrections": {"delta", "reason"},
 }

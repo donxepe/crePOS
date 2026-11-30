@@ -14,10 +14,11 @@ in under 10 seconds, without manual arithmetic." At the HTTP boundary that means
   readable at a glance (SC-001, SC-006);
 * nothing on the page is computed from floats or re-derived from history: the
   displayed balance is the materialized `IngredientStock` quantity;
-* the entry forms under the table post to the movement endpoints themselves, and
-  the ledger printed beside them shows each stored movement's exact signed
-  quantity, the staff member who entered it and its timestamp (T024, FR-002,
-  FR-003, FR-005).
+* the movement entry is one card, not a card per ingredient: a "Record a movement"
+  card lets the cook pick the ingredient and the kind, and the page posts to the
+  movement endpoints built from that choice; the ledger printed under the table
+  shows each stored movement's exact signed quantity, the staff member who entered
+  it and its timestamp (T024, FR-002, FR-003, FR-005).
 
 T010 pins the responsive-UI contract on this same page (specs/003-responsive-ui):
 
@@ -195,10 +196,9 @@ def test_a_kitchen_with_no_ingredients_says_so_instead_of_rendering_an_empty_tab
     assert "No ingredients yet" in page
 
 
-# --- T024: entry forms and the ledger printed beside them (FR-002, FR-003, FR-005) ---
+# --- T024: movement entry and the ledger printed under the table (FR-002, FR-003, FR-005) ---
 
 ARTICLE_RE = re.compile(r'<article class="item" data-ingredient-id="(\d+)">(.*?)</article>', re.DOTALL)
-FORM_RE = re.compile(r'<form class="movement" action="([^"]+)" data-kind="([a-z]+)">(.*?)</form>', re.DOTALL)
 INPUT_RE = re.compile(r'<input name="([a-z_]+)"', re.DOTALL)
 MOVEMENT_RE = re.compile(r'<li class="movement" data-movement-id="(\d+)" data-type="([A-Z_]+)">(.*?)</li>', re.DOTALL)
 SPANS = re.compile(r'<span class="([a-z-]+)">(.*?)</span>', re.DOTALL)
@@ -229,21 +229,45 @@ def _history(body: str) -> list[dict[str, object]]:
     return lines
 
 
-def test_every_ingredient_has_the_three_forms_posting_to_the_movement_endpoints(session: TestClient):
+MOVEMENT_CARD_RE = re.compile(r'<form class="movement-picker"[^>]*data-kind="movement">(.*?)</form>', re.DOTALL)
+TYPE_SELECT_RE = re.compile(r'<select id="movement-type"[^>]*>(.*?)</select>', re.DOTALL)
+TYPE_OPTION_RE = re.compile(r'<option value="([a-z]+)"')
+FIELD_GROUP_RE = re.compile(r'<div class="movement-fields" data-type="([a-z]+)">((?:(?!</div>).)*?)</div>', re.DOTALL)
+INGREDIENT_OPTION_RE = re.compile(r'<option value="(\d+)"[^>]*data-unit="([^"]*)"')
+
+
+def test_one_movement_card_offers_every_kind_with_the_endpoint_fields(session: TestClient):
+    """One card to book a movement, not one per ingredient (this feature).
+
+    The cook picks the ingredient and the kind; `app.js` builds the endpoint
+    `/api/ingredients/{id}/{kind}` from that choice, so the card still writes through
+    the T021 endpoints and never a page-only route (INV-1). `TestClient` runs no
+    JavaScript, so this pins the markup that makes that possible: the picker lists every
+    ingredient on file (each option carrying the unit it is counted in), the kind
+    selector offers exactly the three movement endpoints, and each kind's field group
+    carries exactly that endpoint's payload keys. The recording itself is exercised by
+    `test_a_recorded_movement_is_printed_with_the_exact_stored_quantity_user_and_time`.
+    """
     page = session.get("/stock").text
     api_items = session.get("/api/ingredients?low_stock=all").json()
-    items = _items(page)
 
-    assert set(items) == {item["id"] for item in api_items}, "one entry panel per ingredient on file"
-    for item in api_items:
-        forms = FORM_RE.findall(items[item["id"]])
-        kinds = {kind: (action, body) for action, kind, body in forms}
-        assert set(kinds) == {"receipts", "waste", "corrections"}, f"{item['name']}: {sorted(kinds)}"
-        for kind, (action, body) in kinds.items():
-            # The page writes through the T021 endpoints themselves, never a page-only route.
-            assert action == f"/api/ingredients/{item['id']}/{kind}", f"{item['name']} {kind}: action {action}"
-            sent = set(INPUT_RE.findall(body))
-            assert sent == CONTRACT_FIELDS[kind], f"{item['name']} {kind}: form sends {sorted(sent)}"
+    card = MOVEMENT_CARD_RE.search(page)
+    assert card, "the stock page must offer one movement card"
+    body = card.group(1)
+
+    # A single picker lists every ingredient on file, each carrying its unit.
+    options = {int(ingredient_id): unit for ingredient_id, unit in INGREDIENT_OPTION_RE.findall(body)}
+    assert options == {item["id"]: item["unit_of_measure"] for item in api_items}, (
+        "the movement picker must list every ingredient on file with its unit"
+    )
+
+    # The kind selector offers exactly the three movement endpoints.
+    kinds = set(TYPE_OPTION_RE.findall(TYPE_SELECT_RE.search(body).group(1)))
+    assert kinds == {"receipts", "waste", "corrections"}, f"movement kinds: {sorted(kinds)}"
+
+    # Each kind's fields are exactly that endpoint's payload keys.
+    groups = {kind: set(INPUT_RE.findall(fields)) for kind, fields in FIELD_GROUP_RE.findall(body)}
+    assert groups == CONTRACT_FIELDS, f"field groups: {groups}"
 
 
 def test_a_recorded_movement_is_printed_with_the_exact_stored_quantity_user_and_time(session: TestClient):
@@ -450,17 +474,11 @@ def test_an_ingredient_added_from_the_form_appears_on_the_shelf(session: TestCli
 # that endpoint (INV-1: no page-only write route), and the badge it changes is
 # decided by the server, not by the browser (FR-004).
 
-EDIT_FORM_RE = re.compile(
-    r'<form class="edit" action="(/api/ingredients/(\d+))" data-method="PATCH" data-kind="edit">(.*?)</form>',
+EDIT_CARD_RE = re.compile(
+    r'<form class="edit-picker"[^>]*data-method="PATCH"[^>]*data-kind="edit">(.*?)</form>',
     re.DOTALL,
 )
-EDIT_TOGGLE_RE = re.compile(r'<button type="button" class="edit-toggle" aria-expanded="false">Edit minimum</button>')
-EDIT_VALUE_RE = re.compile(r'<input name="min_stock_quantity"[^>]*value="([^"]*)"')
-
-
-def _edit_forms(page: str) -> dict[int, tuple[str, str]]:
-    """The per-ingredient minimum-edit form, as `{id: (action, body)}`."""
-    return {int(ingredient_id): (action, body) for action, ingredient_id, body in EDIT_FORM_RE.findall(page)}
+EDIT_OPTION_RE = re.compile(r'<option value="(\d+)"[^>]*data-min="([^"]*)"')
 
 
 def _balance(session: TestClient, name: str) -> Decimal:
@@ -468,30 +486,31 @@ def _balance(session: TestClient, name: str) -> Decimal:
     return Decimal(next(i["quantity"] for i in session.get("/api/ingredients?low_stock=all").json() if i["name"] == name))
 
 
-def test_every_ingredient_carries_a_minimum_edit_form(session: TestClient):
-    """The shelf offers a way to change the minimum, not only a way to add stock.
+def test_one_minimum_card_edits_only_the_minimum(session: TestClient):
+    """The shelf offers one way to change the minimum, not a form per ingredient.
 
-    The form posts `PATCH /api/ingredients/{id}` — the same call a script uses —
-    carries exactly the one payload key that edit accepts, and starts with the
-    stored value so the cook sees what they are changing (FR-012: the figure on
-    the screen is the stored one, not a recomputed one).
+    The card posts `PATCH /api/ingredients/{id}` — the same call a script uses —
+    carries exactly the one payload key that edit accepts, and its picker lists every
+    ingredient on file with the stored minimum on each option, so `app.js` can fill the
+    field with the value the cook is changing (FR-012: the figure on the screen is the
+    stored one, not a recomputed one). `TestClient` runs no JavaScript, so this pins the
+    markup; the edit itself is exercised by the PATCH tests below.
     """
     api_items = session.get("/api/ingredients?low_stock=all").json()
     page = session.get("/stock").text
-    forms = _edit_forms(page)
+    card = EDIT_CARD_RE.search(page)
+    assert card, "the stock page must offer one minimum-edit card"
+    body = card.group(1)
 
-    assert set(forms) == {item["id"] for item in api_items}, "one minimum-edit form per ingredient on file"
-    assert len(EDIT_TOGGLE_RE.findall(page)) == len(api_items), "each edit form sits behind its own toggle"
-    for item in api_items:
-        action, body = forms[item["id"]]
-        assert action == f"/api/ingredients/{item['id']}", f"{item['name']}: action {action}"
-        assert set(INPUT_RE.findall(body)) == {"min_stock_quantity"}, (
-            f"{item['name']}: the edit form must send only the minimum, not a movement"
-        )
-        assert re.search(r'\brequired\b', body), "an empty minimum must never be posted"
-        assert EDIT_VALUE_RE.search(body).group(1) == item["min_stock_quantity"], (
-            f"{item['name']}: the field must start at the stored minimum"
-        )
+    assert set(INPUT_RE.findall(body)) == {"min_stock_quantity"}, (
+        "the edit card must send only the minimum, not a movement"
+    )
+    assert re.search(r'\brequired\b', body), "an empty minimum must never be posted"
+
+    options = {int(ingredient_id): minimum for ingredient_id, minimum in EDIT_OPTION_RE.findall(body)}
+    assert options == {item["id"]: item["min_stock_quantity"] for item in api_items}, (
+        "the minimum picker must list every ingredient with its stored minimum"
+    )
 
 
 def test_editing_a_minimum_from_the_page_moves_the_badge(session: TestClient):

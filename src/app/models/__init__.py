@@ -94,6 +94,25 @@ def _migrate_recipe_lines(engine: Engine) -> None:
         connection.execute(text("ALTER TABLE recipe_line_new RENAME TO recipe_line"))
 
 
+def _migrate_ingredient_display_unit(engine: Engine) -> None:
+    """Add the `display_unit` column so a kitchen that already exists can set a display preference.
+
+    Idempotent: a database whose `ingredient` table already carries `display_unit`
+    is left alone, and a database with no table at all is left to `create_schema`.
+    The column is nullable with no default, so every existing row keeps reading in
+    its registered unit — the new feature changes nothing for a kitchen that has
+    not opted in. SQLite supports `ADD COLUMN` of a nullable column directly, so
+    unlike the `recipe_line` rebuild above no table copy is needed.
+    """
+    inspector = inspect(engine)
+    if "ingredient" not in inspector.get_table_names():
+        return
+    if "display_unit" in {column["name"] for column in inspector.get_columns("ingredient")}:
+        return
+    with engine.begin() as connection:
+        connection.execute(text("ALTER TABLE ingredient ADD COLUMN display_unit TEXT"))
+
+
 def create_schema(engine: Engine) -> None:
     """Create every entity table on `engine`, idempotently (data-model.md).
 
@@ -106,4 +125,5 @@ def create_schema(engine: Engine) -> None:
     is recognised as already present rather than recreated.
     """
     _migrate_recipe_lines(engine)
+    _migrate_ingredient_display_unit(engine)
     Base.metadata.create_all(engine)

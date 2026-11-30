@@ -89,11 +89,11 @@
                phone layout (research R5); the tests parse the class and the
                cell text, not the attribute order. #}
             <td data-label="Ingredient" class="name">{{ row.name }}</td>
-            <td data-label="On hand" class="quantity">{{ row.quantity }} {{ row.unit_of_measure }}</td>
-            <td data-label="Minimum" class="minimum">{{ row.min_stock_quantity }} {{ row.unit_of_measure }}</td>
+            <td data-label="On hand" class="quantity">{{ row.display_quantity }} {{ row.display_unit }}</td>
+            <td data-label="Minimum" class="minimum">{{ row.display_min_stock_quantity }} {{ row.display_unit }}</td>
             <td data-label="Status" class="status">
               {% if row.is_low_stock %}
-                <span class="badge low" title="{{ row.quantity }} {{ row.unit_of_measure }} on hand, {{ row.min_stock_quantity }} {{ row.unit_of_measure }} minimum">Low stock</span>
+                <span class="badge low" title="{{ row.display_quantity }} {{ row.display_unit }} on hand, {{ row.display_min_stock_quantity }} {{ row.display_unit }} minimum">Low stock</span>
               {% else %}
                 <span class="badge ok">Enough</span>
               {% endif %}
@@ -106,7 +106,7 @@
     <h2>Record a movement</h2>
     {% for row in rows %}
       <article class="item" data-ingredient-id="{{ row.id }}">
-        <h3>{{ row.name }} <span class="balance">{{ row.quantity }} {{ row.unit_of_measure }} on hand</span></h3>
+        <h3>{{ row.name }} <span class="balance">{{ row.display_quantity }} {{ row.display_unit }} on hand</span></h3>
 
         {# Disclosure, not a wall of inputs: the shelf is a list to scan, so each
            item's three forms sit behind a toggle. Low-stock items arrive expanded
@@ -172,6 +172,26 @@
           </form>
         </div>
 
+        {# The display unit is a rendering preference, not a movement or a stored
+           figure: it changes only how the quantity is shown, never the balance or
+           the price. It posts `PATCH /api/ingredients/{id}` — the same call a script
+           uses (INV-1, no page-only write route) — carrying only `display_unit`, a
+           sub-unit of the ingredient's fixed registered unit. #}
+        <button type="button" class="display-toggle" aria-expanded="false">Change display unit</button>
+        <div class="display-forms" hidden>
+          <form class="display" action="/api/ingredients/{{ row.id }}" data-method="PATCH" data-kind="display">
+            <label>Show quantities in
+              <select name="display_unit">
+                {% for option in display_options[row.unit_of_measure] %}
+                  <option value="{{ option }}"{% if option == row.display_unit %} selected{% endif %}>{{ option }}</option>
+                {% endfor %}
+              </select>
+            </label>
+            <button type="submit">Save display unit</button>
+            <p class="display-status" role="status" hidden></p>
+          </form>
+        </div>
+
         {% set history = movements.get(row.id, []) %}
         {% set total = totals.get(row.id, 0) %}
         {# R6: open only for items below their minimum, so a cook on a phone does
@@ -185,7 +205,7 @@
               {% for move in history %}
                 <li class="movement" data-movement-id="{{ move.id }}" data-type="{{ move.type }}">
                   <span class="movement-type">{{ move.type }}</span>
-                  <span class="movement-quantity">{{ move.quantity_signed }} {{ row.unit_of_measure }}</span>
+                  <span class="movement-quantity">{{ move.display_quantity_signed }} {{ move.display_unit }}</span>
                   <span class="movement-cost">{% if move.price_unknown %}no price recorded{% else %}{{ move.unit_cost }} {{ currency }} at entry{% endif %}</span>
                   <span class="movement-user">{{ move.user.display_name }}</span>
                   <time class="movement-time">{{ move.created_at }}</time>

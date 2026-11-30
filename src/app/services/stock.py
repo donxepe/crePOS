@@ -48,7 +48,12 @@ from app.models.movement import MovementType, StockMovement
 from app.models.user import User
 from app.services.costing import price_at
 from app.times import format_timestamp
-from app.units import format_cents, format_quantity
+from app.units import (
+    format_cents,
+    format_display_quantity,
+    format_quantity,
+    resolve_display_unit,
+)
 
 # The sign each type is allowed to carry (§StockMovement, data-model.md).
 ALLOWED_SIGNS = {
@@ -71,7 +76,13 @@ def ingredient_row(ingredient: Ingredient, quantity: int) -> dict[str, object]:
     Shared by `api/ingredients.py` and `ui/stock.py` (T023): the JSON response and
     the rendered page print the same figures from the same code, so a balance can
     never read differently on the two (SC-001, SC-002).
+
+    The `display_*` keys render the same stored minor-unit integer in the
+    ingredient's preferred display unit (`app.units.format_display_quantity`); when
+    no preference is set they equal the registered-unit strings above, so an
+    ingredient that has never opted in reads exactly as before this feature.
     """
+    display = resolve_display_unit(ingredient.unit_of_measure, ingredient.display_unit)
     return {
         "id": ingredient.id,
         "name": ingredient.name,
@@ -79,6 +90,11 @@ def ingredient_row(ingredient: Ingredient, quantity: int) -> dict[str, object]:
         "quantity": format_quantity(quantity, ingredient.unit_of_measure),
         "min_stock_quantity": format_quantity(ingredient.min_stock_quantity, ingredient.unit_of_measure),
         "is_low_stock": quantity < ingredient.min_stock_quantity,  # FR-004: "falls below"
+        "display_unit": display,
+        "display_quantity": format_display_quantity(quantity, ingredient.unit_of_measure, display),
+        "display_min_stock_quantity": format_display_quantity(
+            ingredient.min_stock_quantity, ingredient.unit_of_measure, display
+        ),
     }
 
 
@@ -108,6 +124,7 @@ def movement_fields(
     type_name: str,
     quantity_signed: int,
     unit_of_measure: str,
+    display_unit: str | None,
     unit_cost_cents: int,
     user_id: int,
     login_name: str,
@@ -123,7 +140,12 @@ def movement_fields(
     ledger, which reads the same columns as plain rows so rendering a page does
     not construct an entity per movement (T053). Every client of either door
     prints the same keys and the same formatted values (SC-002).
+
+    `quantity_signed` stays the contract's registered-unit string; `display_unit`
+    and `display_quantity_signed` render the same stored integer in the ingredient's
+    preferred display unit, equal to the registered unit when no preference is set.
     """
+    display = resolve_display_unit(unit_of_measure, display_unit)
     return {
         "id": id,
         "type": type_name,
@@ -137,6 +159,8 @@ def movement_fields(
         "created_at": format_timestamp(created_at),  # stored naive UTC, rendered with an offset
         "source_ref": source_ref,
         "price_unknown": price_unknown,
+        "display_unit": display,
+        "display_quantity_signed": format_display_quantity(quantity_signed, unit_of_measure, display),
     }
 
 
@@ -153,6 +177,7 @@ def movement_row(movement: StockMovement) -> dict[str, object]:
         type_name=movement.type.name,
         quantity_signed=movement.quantity_signed,
         unit_of_measure=movement.ingredient.unit_of_measure,
+        display_unit=movement.ingredient.display_unit,
         unit_cost_cents=movement.unit_cost_cents,
         user_id=movement.user.id,
         login_name=movement.user.login_name,

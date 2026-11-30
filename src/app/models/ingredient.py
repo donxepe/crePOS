@@ -11,6 +11,12 @@ new value for it (the API rejects it with `VALIDATION_ERROR`, T017). The unit
 set is exactly the keys of `app.units.UNIT_SCALE`, the divisor that makes the
 minor-unit arithmetic work.
 
+`display_unit` is a rendering preference only: it is NULL ("show in the
+registered unit") until a cook chooses a smaller sub-unit (grams for kg, millilitres
+for litres), and it never changes the stored balance, the price, or the movement
+history — `app.units.format_display_quantity` divides the same minor-unit integer
+into the chosen unit.
+
 The CHECK constraints are the second line of defence for the invariants: the
 mutation path in `services/stock.py` (T019) validates the balance inside
 `begin_immediate()` before it writes, and SQLite refuses any row that would
@@ -37,12 +43,26 @@ class Ingredient(Base):
         # "unit_of_measure (kg, L, pieces)" — fixed for the lifetime of the row.
         CheckConstraint(f"unit_of_measure IN ({ALLOWED_UNITS})"),
         CheckConstraint("min_stock_quantity >= 0"),  # low-stock threshold, FR-004
+        # The preferred display unit, when set, must be a sub-unit of the fixed
+        # registered unit (`app.units.DISPLAY_UNITS`): a kg item may be shown in
+        # grams, never in litres. NULL means "no preference" — render in the
+        # registered unit. The mutation path validates before it writes; this is
+        # the second line of defence, exactly like the unit and minimum checks.
+        CheckConstraint(
+            "display_unit IS NULL OR "
+            "(unit_of_measure = 'kg' AND display_unit IN ('kg', 'g')) OR "
+            "(unit_of_measure = 'L' AND display_unit IN ('L', 'mL')) OR "
+            "(unit_of_measure = 'pieces' AND display_unit = 'pieces')"
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(unique=True)
     unit_of_measure: Mapped[str] = mapped_column()
     min_stock_quantity: Mapped[int] = mapped_column(default=0)  # minor units
+    # How a quantity is *shown*, not what is stored: a display preference only
+    # changes rendering, never the stored minor-unit balance or the price.
+    display_unit: Mapped[str | None] = mapped_column(nullable=True, default=None)
 
     stock: Mapped["IngredientStock"] = relationship(uselist=False)
     # Oldest-first, so `prices[-1]` is the "current price = max(effective_from)".

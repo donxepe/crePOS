@@ -428,8 +428,8 @@ article.run p.meta strong {
 }
 
 /* ------------------------------------------------------------------ forms */
-form.movement,
-form.edit,
+form.movement-picker,
+form.edit-picker,
 form.production,
 form.recipe,
 form.window,
@@ -486,47 +486,21 @@ form.new-ingredient h3 {
   margin: 0 0 0.25rem;
 }
 
-/* Stock shelf disclosures: the shelf is a list to scan, so each item's movement
-   forms and its minimum edit sit behind toggles instead of filling the screen. The
-   toggle is a quiet header (not a filled button) whose marker rotates on expand; it
-   keeps the 44 px tap target (SC-006). Low-stock items arrive expanded from the
-   server; a minimum edit always starts closed. */
-.record-toggle,
-.edit-toggle {
+/* Single-card movement & minimum pickers: one card each instead of a form per
+   ingredient. The ingredient and kind pickers take the larger share so the chosen
+   ingredient stays readable, and the field groups wrap onto their own row. */
+form.movement-picker label:has(select),
+form.edit-picker label:has(select) {
+  flex: 2 1 0;
+  min-width: 0;
+}
+
+.movement-fields {
+  flex-basis: 100%;
   display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  background: none;
-  border: 0;
-  color: var(--muted);
-  font-weight: 600;
-  padding: 0;
-  min-height: 2.75rem;
-  cursor: pointer;
-}
-
-.record-toggle::before,
-.edit-toggle::before {
-  content: "▸";
-  color: var(--muted);
-  transition: transform 0.15s ease;
-}
-
-.record-toggle[aria-expanded="true"]::before,
-.edit-toggle[aria-expanded="true"]::before {
-  transform: rotate(90deg);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .record-toggle::before,
-  .edit-toggle::before {
-    transition: none;
-  }
-}
-
-.movement-forms,
-.edit-forms {
-  margin-top: 0.25rem;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: flex-end;
 }
 
 /* ------------------------------------------------------- message regions */

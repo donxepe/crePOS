@@ -1,26 +1,37 @@
 <!doctype html>
 {#
-  The stock overview (T023 + T024; rewritten for feature 003 by T011).
+  The stock overview (T023 + T024; rewritten for feature 003 by T011; movement
+  entry consolidated into one picker card for this feature).
 
   Extends `base.html` — the shell owns `<head>`, nav, the message region and the
   one stylesheet/one defer script (contracts/pages.md §2), so this page carries
   no inline `<style>`/`<script>`: form submission, refusal display, the
-  expired-session refill and the name filter all live in `/static/app.js`.
+  expired-session refill, the name filter and the ingredient picker all live in
+  `/static/app.js`.
 
-  Every markup hook the integration tests parse is kept identical in meaning
-  (contracts/pages.md §4): `tr.stock-row` (+ `is-low`), `td.name|quantity|minimum|status`,
-  `article.item[data-ingredient-id]`, `form.movement[action][data-kind]` with input
-  names exactly the endpoint payload keys, `form.edit[action][data-method="PATCH"]`
-  carrying only `min_stock_quantity`, `details`/`ol.history`/`li.movement` with
-  its span/time cells, and the server-computed counts line. `data-label` on the
-  cells is presentation-only metadata for the restacked phone layout (research R5);
-  tests never assert on it.
+  The balance table is the overview: one `tr.stock-row` per ingredient with its
+  server-computed badge, low items first (SC-001, SC-006, FR-004). Recording a
+  movement is no longer a card per ingredient: a single "Record a movement" card
+  lets a cook pick the ingredient and the kind, and `app.js` builds the endpoint
+  `/api/ingredients/{id}/{kind}` from that choice — still the T021 endpoints, so
+  the page has no second write path (INV-1). Setting a minimum is a single
+  "Set a minimum" card posting `PATCH /api/ingredients/{id}` (the same call a
+  script uses). The movement history stays per ingredient: it is stored data, not
+  an entry form, and every ledger line is printed exactly as the API returns it
+  (FR-003, FR-005, SC-002).
+
+  Markup hooks kept in meaning (contracts/pages.md §4): `tr.stock-row` (+ `is-low`),
+  `td.name|quantity|minimum|status`, `form.movement-picker`/`form.edit-picker` with
+  input names exactly the endpoint payload keys, `article.item[data-ingredient-id]`
+  carrying the history, `details`/`ol.history`/`li.movement` with its span/time cells,
+  and the server-computed counts line. `data-label` on the cells is presentation-only
+  metadata for the restacked phone layout (research R5); tests never assert on it.
 
   Changes pinned by T010 (research R6, R11):
   - `<details open>` only when the item is below its minimum; collapsed items keep
     every movement `<li>` in the DOM — collapsed is a visibility state (R6).
   - a `#stock-filter` search input; `app.js` toggles `hidden` on non-matching rows
-    and panels and never touches the server-computed counts line (R11).
+    and history panels and never touches the server-computed counts line (R11).
   - decimal fields keep `type="text" inputmode="decimal"` (research R13): the
     numeric keypad without `type="number"` rejecting the stored decimal strings.
   - the empty state names the first action (FR-021) instead of an empty table.
@@ -60,15 +71,15 @@
 
   {% if rows %}
     {# Client-side name filter (FR-010, R11). No `name` attribute: it is not part
-       of any write path — app.js only toggles `hidden` on rows and panels. #}
+       of any write path — app.js only toggles `hidden` on rows and history panels. #}
     <label>
       Filter ingredients
       <input id="stock-filter" type="search" placeholder="Filter by name" autocomplete="off">
     </label>
 
     {# Presentation only, like the name filter above: no `name` attribute, so it is
-       never part of a write path — app.js only toggles `hidden` on the item panels
-       and balance rows (research R11). #}
+       never part of a write path — app.js only toggles `hidden` on the history
+       panels and balance rows (research R11). #}
     <label>
       <input id="low-stock-only" type="checkbox"> Show only low stock
     </label>
@@ -103,74 +114,74 @@
       </tbody>
     </table>
 
+    {# One card to book a movement, not one per ingredient: the cook picks the
+       ingredient and the kind, and app.js posts to `/api/ingredients/{id}/{kind}`
+       built from that choice (INV-1 — the T021 endpoints themselves, no page-only
+       route). The ingredient and kind pickers carry no `name`, so they are never
+       part of the payload; only the chosen kind's inputs are enabled, so the form
+       sends exactly that endpoint's keys. #}
     <h2>Record a movement</h2>
+    <form class="movement-picker" data-kind="movement">
+      <label>Ingredient
+        <select id="movement-ingredient" class="ingredient-picker">
+          <option value="">Choose an ingredient…</option>
+          {% for row in rows %}
+            <option value="{{ row.id }}" data-unit="{{ row.unit_of_measure }}" data-name="{{ row.name }}">{{ row.name }} ({{ row.quantity }} {{ row.unit_of_measure }})</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>Movement type
+        <select id="movement-type" class="movement-type-picker">
+          <option value="receipts">Receipt</option>
+          <option value="waste">Waste</option>
+          <option value="corrections">Correction</option>
+        </select>
+      </label>
+
+      <div class="movement-fields" data-type="receipts">
+        <label>Quantity <span class="unit"></span><input name="quantity" type="text" inputmode="decimal" placeholder="10.000" required></label>
+        <label>Unit cost ({{ currency }})<input name="unit_cost" type="text" inputmode="decimal" placeholder="0.60" required></label>
+        <label>Supplier (optional)<input name="supplier" type="text" placeholder="Mill"></label>
+      </div>
+
+      <div class="movement-fields" data-type="waste">
+        <label>Quantity wasted <span class="unit"></span><input name="quantity" type="text" inputmode="decimal" placeholder="0.500" required></label>
+        <label>Reason<input name="reason" type="text" placeholder="expired" required></label>
+      </div>
+
+      <div class="movement-fields" data-type="corrections">
+        <label>Adjustment <span class="unit"></span>, signed<input name="delta" type="text" inputmode="decimal" placeholder="-0.250" required></label>
+        <label>Reason (optional)<input name="reason" type="text" placeholder="counted wrong"></label>
+      </div>
+
+      <button type="submit">Record movement</button>
+      <p class="movement-status" role="status" hidden></p>
+    </form>
+
+    {# The minimum is a property of the ingredient, not a movement, so it is its own
+       card and posts `PATCH /api/ingredients/{id}` — the same call a script uses
+       (INV-1, no page-only write route). app.js fills the field with the chosen
+       ingredient's stored minimum, so the cook sees what they are changing, and the
+       page never recomputes a minimum: the row is re-read after the reload (FR-012). #}
+    <h2>Set a minimum</h2>
+    <form class="edit-picker" data-method="PATCH" data-kind="edit">
+      <label>Ingredient
+        <select id="edit-ingredient" class="ingredient-picker">
+          <option value="">Choose an ingredient…</option>
+          {% for row in rows %}
+            <option value="{{ row.id }}" data-unit="{{ row.unit_of_measure }}" data-min="{{ row.min_stock_quantity }}" data-name="{{ row.name }}">{{ row.name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>New minimum <span class="unit"></span><input name="min_stock_quantity" type="text" inputmode="decimal" required></label>
+      <button type="submit">Save minimum</button>
+      <p class="edit-status" role="status" hidden></p>
+    </form>
+
+    <h2>Movement history</h2>
     {% for row in rows %}
       <article class="item" data-ingredient-id="{{ row.id }}">
         <h3>{{ row.name }} <span class="balance">{{ row.display_quantity }} {{ row.display_unit }} on hand</span></h3>
-
-        {# Disclosure, not a wall of inputs: the shelf is a list to scan, so each
-           item's three forms sit behind a toggle. Low-stock items arrive expanded
-           (the reorder list is what a cook acts on); everything else starts
-           collapsed. The forms stay in the DOM — `hidden` is a visibility state, and
-           the page still prints every server figure without JS. #}
-        <button type="button" class="record-toggle" aria-expanded="{% if row.is_low_stock %}true{% else %}false{% endif %}">
-          Record a movement
-        </button>
-        <div class="movement-forms"{% if not row.is_low_stock %} hidden{% endif %}>
-        <form class="movement" action="/api/ingredients/{{ row.id }}/receipts" data-kind="receipts">
-          <label>Quantity ({{ row.unit_of_measure }})
-            <input name="quantity" type="text" inputmode="decimal" placeholder="10.000" required>
-          </label>
-          <label>Unit cost ({{ currency }})
-            <input name="unit_cost" type="text" inputmode="decimal" placeholder="0.60" required>
-          </label>
-          <label>Supplier (optional)
-            <input name="supplier" type="text" placeholder="Mill">
-          </label>
-          <button type="submit">Record receipt</button>
-          <p class="movement-status" role="status" hidden></p>
-        </form>
-
-        <form class="movement" action="/api/ingredients/{{ row.id }}/waste" data-kind="waste">
-          <label>Quantity wasted ({{ row.unit_of_measure }})
-            <input name="quantity" type="text" inputmode="decimal" placeholder="0.500" required>
-          </label>
-          <label>Reason
-            <input name="reason" type="text" placeholder="expired" required>
-          </label>
-          <button type="submit">Record waste</button>
-          <p class="movement-status" role="status" hidden></p>
-        </form>
-
-        <form class="movement" action="/api/ingredients/{{ row.id }}/corrections" data-kind="corrections">
-          <label>Adjustment ({{ row.unit_of_measure }}), signed
-            <input name="delta" type="text" inputmode="decimal" placeholder="-0.250" required>
-          </label>
-          <label>Reason (optional)
-            <input name="reason" type="text" placeholder="counted wrong">
-          </label>
-          <button type="submit">Record correction</button>
-          <p class="movement-status" role="status" hidden></p>
-        </form>
-
-        </div>
-
-        {# The minimum is a property of the ingredient, not a movement, so it is not
-           filed under "Record a movement": it is its own collapsed disclosure and
-           posts `PATCH /api/ingredients/{id}` — the same call a script uses (INV-1,
-           no page-only write route). The field starts with the stored value, so the
-           cook sees what they are changing, and the page never recomputes a minimum:
-           the row is re-read from the database after the reload (FR-012). #}
-        <button type="button" class="edit-toggle" aria-expanded="false">Edit minimum</button>
-        <div class="edit-forms" hidden>
-          <form class="edit" action="/api/ingredients/{{ row.id }}" data-method="PATCH" data-kind="edit">
-            <label>New minimum ({{ row.unit_of_measure }})
-              <input name="min_stock_quantity" type="text" inputmode="decimal" value="{{ row.min_stock_quantity }}" required>
-            </label>
-            <button type="submit">Save minimum</button>
-            <p class="edit-status" role="status" hidden></p>
-          </form>
-        </div>
 
         {# The display unit is a rendering preference, not a movement or a stored
            figure: it changes only how the quantity is shown, never the balance or
@@ -195,7 +206,7 @@
         {% set history = movements.get(row.id, []) %}
         {% set total = totals.get(row.id, 0) %}
         {# R6: open only for items below their minimum, so a cook on a phone does
-           not scroll through 20 history rows to reach the next item's forms.
+           not scroll through 20 history rows to reach the next item.
            The <li> rows stay in the DOM either way (FR-003: history is never
            silently rewritten). #}
         <details{% if row.is_low_stock %} open{% endif %}>

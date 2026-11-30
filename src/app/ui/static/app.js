@@ -40,8 +40,12 @@
  *
  * Markup hooks this script looks for (all of them existing contract hooks, §4;
  * `#stock-filter` and `#page-status` are the names `base.html` and `stock.html` use):
- *   - `form.movement[data-kind]`, `form.edit[action][data-method="PATCH"]`,
- *     `form.recipe[action][data-method]`,
+ *   - `form.movement-picker` / `form.edit-picker` (stock): one card each, an
+ *     `.ingredient-picker` with no `name` whose chosen option's `data-unit`/`data-min`
+ *     drive the endpoint `action` and the field labels; the movement card's
+ *     `.movement-fields[data-type]` groups are enabled one at a time so the payload
+ *     carries exactly that kind's keys
+ *   - `form.recipe[action][data-method]`,
  *     `form.production[action][data-method][data-ingredient-id?]`,
  *     `form.sales[action][data-method]` (feature 005)
  *   - `div.line` rows with `select[name=ingredient][data-unit on options]` and
@@ -318,6 +322,12 @@
 
   /** Local checks that mirror the endpoint's rules, so an empty form never posts. */
   function localProblem(form) {
+    // The single-card movement and minimum pickers name no ingredient until one is
+    // chosen; without one there is no endpoint to post to, so refuse before submit.
+    if (form.classList.contains("movement-picker") || form.classList.contains("edit-picker")) {
+      const picker = form.querySelector(".ingredient-picker");
+      if (!picker || !picker.value) return "Choose an ingredient first.";
+    }
     if (form.classList.contains("recipe")) {
       const blank = [...form.querySelectorAll(".line")].some((row) => {
         const line = lineValues(row);
@@ -809,18 +819,66 @@
     else clearPending(); // the page no longer offers that form: nothing left to restore
   }
 
-  // Stock shelf disclosures: expand/collapse each item's movement forms, its
-  // minimum-edit form and its display-unit form. The server already sets the
-  // initial state (low-stock items start open, edits and display start closed);
-  // this only flips `hidden` and `aria-expanded`. No figure is computed or re-read here.
-  for (const button of document.querySelectorAll(".record-toggle, .edit-toggle, .display-toggle")) {
+  // Single-card movement & minimum pickers: one card lets a cook pick the ingredient
+  // and the movement kind instead of a form per ingredient. The endpoint posted to is
+  // built from that choice (`/api/ingredients/{id}/{kind}`, `PATCH /api/ingredients/{id}`)
+  // — still the T021 endpoints, so the page keeps no second write path (INV-1). Only the
+  // chosen kind's inputs are enabled, so `scalarPayload` sends exactly that endpoint's
+  // keys; the pickers carry no `name` and never leak into the payload. No figure is
+  // computed here — the minimum is filled from the server-printed option, and the unit
+  // label is the server-printed unit.
+  function selectedOption(select) {
+    return select ? select.selectedOptions[0] || null : null;
+  }
+
+  function updateUnitLabel(form) {
+    const option = selectedOption(form.querySelector(".ingredient-picker"));
+    const unit = option && option.dataset.unit ? option.dataset.unit : "";
+    for (const span of form.querySelectorAll(".unit")) span.textContent = unit ? `(${unit})` : "";
+  }
+
+  const movementForm = document.querySelector("form.movement-picker");
+  if (movementForm) {
+    const ingredient = movementForm.querySelector("#movement-ingredient");
+    const kind = movementForm.querySelector("#movement-type");
+    const sync = () => {
+      const id = ingredient.value;
+      const type = kind.value;
+      movementForm.action = id ? `/api/ingredients/${id}/${type}` : "";
+      for (const group of movementForm.querySelectorAll(".movement-fields")) {
+        const active = group.dataset.type === type;
+        group.hidden = !active;
+        for (const input of group.querySelectorAll("input")) input.disabled = !active;
+      }
+      updateUnitLabel(movementForm);
+    };
+    ingredient.addEventListener("change", sync);
+    kind.addEventListener("change", sync);
+    sync();
+  }
+
+  const editForm = document.querySelector("form.edit-picker");
+  if (editForm) {
+    const ingredient = editForm.querySelector("#edit-ingredient");
+    const sync = () => {
+      const option = selectedOption(ingredient);
+      const id = ingredient.value;
+      editForm.action = id ? `/api/ingredients/${id}` : "";
+      const field = editForm.elements.min_stock_quantity;
+      if (field) field.value = option && option.dataset.min ? option.dataset.min : "";
+      updateUnitLabel(editForm);
+    };
+    ingredient.addEventListener("change", sync);
+    sync();
+  }
+
+  // Display-unit disclosure: the display unit is a per-ingredient rendering
+  // preference, so it stays a collapsed toggle on each history panel. The server
+  // starts it closed; this only flips `hidden` and `aria-expanded`. No figure is
+  // computed or re-read here.
+  for (const button of document.querySelectorAll(".display-toggle")) {
     const forms = button.nextElementSibling;
-    if (
-      !forms ||
-      !(forms.classList.contains("movement-forms") || forms.classList.contains("edit-forms") || forms.classList.contains("display-forms"))
-    ) {
-      continue;
-    }
+    if (!forms || !forms.classList.contains("display-forms")) continue;
     button.addEventListener("click", () => {
       const expanded = button.getAttribute("aria-expanded") === "true";
       button.setAttribute("aria-expanded", expanded ? "false" : "true");

@@ -548,3 +548,118 @@ def test_a_refused_minimum_edit_changes_nothing(session: TestClient):
     assert response.json()["error"]["code"] == "VALIDATION_ERROR", response.text
     assert next(i["min_stock_quantity"] for i in session.get("/api/ingredients?low_stock=all").json() if i["name"] == "Butter") == "1.500"
     assert "1.500 kg" in session.get("/stock").text, "the refused edit left the printed minimum alone"
+
+
+# --- Preferred display unit: show a balance in a smaller sub-unit (US: display preference) ---
+#
+# The registered unit stays fixed and is what stock is stored and priced in; a
+# display preference only changes how the quantity is rendered. Setting it posts
+# `PATCH /api/ingredients/{id}` — the same call a script uses (INV-1) — and writes
+# no movement and moves no stock. With no preference set the page reads exactly as
+# before this feature (the assertions above already pin that).
+
+DISPLAY_FORM_RE = re.compile(
+    r'<form class="display" action="(/api/ingredients/(\d+))" data-method="PATCH" data-kind="display">(.*?)</form>',
+    re.DOTALL,
+)
+DISPLAY_TOGGLE_RE = re.compile(r'<button type="button" class="display-toggle" aria-expanded="false">Change display unit</button>')
+
+
+def _display_forms(page: str) -> dict[int, tuple[str, str]]:
+    return {int(ingredient_id): (action, body) for action, ingredient_id, body in DISPLAY_FORM_RE.findall(page)}
+
+
+def test_every_ingredient_carries_a_display_unit_form(session: TestClient):
+    """The shelf offers a way to change the display unit, posting only `display_unit` to the API."""
+    api_items = session.get("/api/ingredients?low_stock=all").json()
+    page = session.get("/stock").text
+    forms = _display_forms(page)
+
+    assert set(forms) == {item["id"] for item in api_items}, "one display-unit form per ingredient on file"
+    assert len(DISPLAY_TOGGLE_RE.findall(page)) == len(api_items), "each display form sits behind its own toggle"
+    expected_options = {"kg": {"kg", "g"}, "L": {"L", "mL"}, "pieces": {"pieces"}}
+    for item in api_items:
+        action, body = forms[item["id"]]
+        assert action == f"/api/ingredients/{item['id']}", f"{item['name']}: action {action}"
+        assert set(re.findall(r'<select name="([a-z_]+)"', body)) == {"display_unit"}, (
+            f"{item['name']}: the display form must send only display_unit"
+        )
+        # The options are exactly the registered unit plus its sub-units, and the
+        # stored value is selected so the cook sees the current choice.
+        offered = set(re.findall(r'<option value="([^"]+)"', body))
+        assert offered == expected_options[item["unit_of_measure"]], (
+            f"{item['name']}: offered {offered}, expected {expected_options[item['unit_of_measure']]}"
+        )
+        assert f'value="{item["display_unit"]}" selected' in body, (
+            f"{item['name']}: the current display unit must be selected"
+        )
+
+
+def test_choosing_a_display_unit_shows_the_balance_in_that_unit(session: TestClient):
+    """A kg item shown in grams prints the same stored balance, divided exactly."""
+    flour_id = next(i["id"] for i in session.get("/api/ingredients?low_stock=all").json() if i["name"] == "Flour")
+    updated = session.patch(f"/api/ingredients/{flour_id}", json={"display_unit": "g"}, headers=ORIGIN)
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["display_unit"] == "g"
+    assert updated.json()["display_quantity"] == "10000", "10.000 kg is 10000 g, exactly"
+    assert updated.json()["quantity"] == "10.000", "the registered-unit quantity is untouched"
+
+    page = session.get("/stock").text
+    row = next(r for r in _rows(page) if r["name"] == "Flour")
+    assert row["quantity"] == "10000 g", f"the page prints the balance in grams, got {row['quantity']!r}"
+    assert row["minimum"] == "2000 g", "the minimum is shown in the same unit"
+    # The balance is unchanged: 10000 g is the same stock as 10.000 kg.
+    assert Decimal(next(i["quantity"] for i in session.get("/api/ingredients?low_stock=all").json() if i["name"] == "Flour")) == Decimal("10.000")
+
+
+def test_a_display_unit_change_moves_no_stock_and_records_no_movement(session: TestClient):
+    """A display preference is not a movement: the balance and the ledger are untouched (INV-1)."""
+    butter_id = next(i["id"] for i in session.get("/api/ingredients?low_stock=all").json() if i["name"] == "Butter")
+    before = session.get(f"/api/ingredients/{butter_id}/movements").json()
+
+    session.patch(f"/api/ingredients/{butter_id}", json={"display_unit": "g"}, headers=ORIGIN)
+
+    after = session.get(f"/api/ingredients/{butter_id}/movements").json()
+    # The ledger rows are the same movements: the display fields re-render the same
+    # stored quantities, so the ids and the registered-unit quantities are unchanged.
+    assert [m["id"] for m in after] == [m["id"] for m in before], (
+        "changing a display unit must not write a movement"
+    )
+    assert [m["quantity_signed"] for m in after] == [m["quantity_signed"] for m in before], (
+        "changing a display unit must not rewrite a movement quantity"
+    )
+    assert Decimal(next(i["quantity"] for i in session.get("/api/ingredients?low_stock=all").json() if i["name"] == "Butter")) == Decimal("2.000"), (
+        "changing a display unit must not move stock"
+    )
+
+
+def test_history_is_printed_in_the_preferred_display_unit(session: TestClient):
+    """The ledger beside a panel reads in the same unit the balance is shown in."""
+    butter_id = next(i["id"] for i in session.get("/api/ingredients?low_stock=all").json() if i["name"] == "Butter")
+    session.post(f"/api/ingredients/{butter_id}/receipts", json={"quantity": "3.250", "unit_cost": "5.40"}, headers=ORIGIN)
+    session.patch(f"/api/ingredients/{butter_id}", json={"display_unit": "g"}, headers=ORIGIN)
+
+    api_rows = session.get(f"/api/ingredients/{butter_id}/movements").json()
+    printed = _history(_items(session.get("/stock").text)[butter_id])
+    assert printed[0]["quantity"] == "3250 g", f"the receipt of 3.250 kg prints as 3250 g, got {printed[0]['quantity']!r}"
+    assert api_rows[0]["display_quantity_signed"] == "3250"
+    assert api_rows[0]["quantity_signed"] == "3.250", "the contract's registered-unit string is unchanged"
+
+
+def test_a_display_unit_that_is_not_a_sub_unit_is_refused_and_changes_nothing(session: TestClient):
+    """A kg item cannot be shown in litres; the rejection names the field and leaves the row alone."""
+    flour_id = next(i["id"] for i in session.get("/api/ingredients?low_stock=all").json() if i["name"] == "Flour")
+    response = session.patch(f"/api/ingredients/{flour_id}", json={"display_unit": "L"}, headers=ORIGIN)
+    assert response.status_code == 400, response.text
+    assert response.json()["error"]["code"] == "VALIDATION_ERROR", response.text
+    assert "display_unit" in response.json()["error"]["message"]
+    assert next(i["display_unit"] for i in session.get("/api/ingredients?low_stock=all").json() if i["name"] == "Flour") == "kg"
+    assert "10.000 kg" in session.get("/stock").text, "the refused edit left the printed balance alone"
+
+
+def test_setting_the_display_unit_back_to_the_registered_unit_clears_the_preference(session: TestClient):
+    flour_id = next(i["id"] for i in session.get("/api/ingredients?low_stock=all").json() if i["name"] == "Flour")
+    session.patch(f"/api/ingredients/{flour_id}", json={"display_unit": "g"}, headers=ORIGIN)
+    back = session.patch(f"/api/ingredients/{flour_id}", json={"display_unit": "kg"}, headers=ORIGIN)
+    assert back.json()["display_quantity"] == "10.000"
+    assert "10.000 kg" in session.get("/stock").text

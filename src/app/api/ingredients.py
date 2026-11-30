@@ -39,7 +39,7 @@ from app.db import begin_immediate
 from app.errors import NOT_FOUND, VALIDATION_ERROR, DomainError
 from app.models import Ingredient, IngredientStock, MovementType, StockMovement, User
 from app.services.stock import apply_movement, ingredient_row, list_stock, movement_row
-from app.units import UNIT_SCALE
+from app.units import DISPLAY_UNITS, UNIT_SCALE
 
 # The three filter values the contract admits (contracts/http-api.md).
 LOW_STOCK_FILTERS = ("true", "false", "all")
@@ -47,7 +47,7 @@ LOW_STOCK_FILTERS = ("true", "false", "all")
 # the history comes back whole, so FR-005's "complete history … whose sum
 # reconciles exactly with the current quantity" holds for the plain request too.
 MAX_MOVEMENT_LIMIT = 200
-EDITABLE_FIELDS = ("name", "min_stock_quantity")
+EDITABLE_FIELDS = ("name", "min_stock_quantity", "display_unit")
 SUPPORTED_UNITS = ", ".join(f"'{unit}'" for unit in sorted(UNIT_SCALE))
 
 
@@ -67,12 +67,13 @@ class IngredientCreate(BaseModel):
 
 
 class IngredientPatch(BaseModel):
-    """A subset of `{name, min_stock_quantity}`; `unit_of_measure` and `quantity` are rejected."""
+    """A subset of `{name, min_stock_quantity, display_unit}`; `unit_of_measure` and `quantity` are rejected."""
 
     model_config = ConfigDict(extra="allow")
 
     name: StrictStr | None = None
     min_stock_quantity: StrictStr | None = None
+    display_unit: StrictStr | None = None
 
 
 class ReceiptPayload(BaseModel):
@@ -124,6 +125,25 @@ def _clean_name(raw: str) -> str:
     if not name:
         raise DomainError(VALIDATION_ERROR, "name must not be empty")
     return name
+
+
+def _clean_display_unit(base_unit: str, raw: str) -> str:
+    """A display unit that is a sub-unit of the ingredient's fixed registered unit.
+
+    The registered unit is immutable, so the display choice is constrained to the
+    sub-units of that measure (`app.units.DISPLAY_UNITS`): a kg item may be shown
+    in grams, never in litres. Setting it to the registered unit is the way to
+    clear a preference back to the default.
+    """
+    display = raw.strip()
+    if display not in DISPLAY_UNITS.get(base_unit, {}):
+        supported = ", ".join(sorted(DISPLAY_UNITS.get(base_unit, {}))) or "(none)"
+        raise DomainError(
+            VALIDATION_ERROR,
+            f"display_unit {raw!r} is not a display unit for an ingredient registered in {base_unit}: "
+            f"use one of {supported}",
+        )
+    return display
 
 
 
@@ -246,10 +266,10 @@ def create_ingredients_router() -> APIRouter:
         _: Annotated[object, Depends(current_user)],
     ) -> dict[str, object]:
         _reject_extra_fields(payload.model_extra or {}, patch=True)
-        if payload.name is None and payload.min_stock_quantity is None:
+        if payload.name is None and payload.min_stock_quantity is None and payload.display_unit is None:
             raise DomainError(
                 VALIDATION_ERROR,
-                "nothing to change: PATCH needs at least one of name or min_stock_quantity",
+                "nothing to change: PATCH needs at least one of name, min_stock_quantity or display_unit",
             )
 
         try:
@@ -277,6 +297,10 @@ def create_ingredients_router() -> APIRouter:
                     if minimum < 0:
                         raise DomainError(VALIDATION_ERROR, "min_stock_quantity must be >= 0")
 
+                display_unit = ingredient.display_unit
+                if payload.display_unit is not None:
+                    display_unit = _clean_display_unit(ingredient.unit_of_measure, payload.display_unit)
+
                 # The balance is read, never written: a PATCH is not a movement (INV-1).
                 quantity = session.scalar(
                     select(IngredientStock.quantity).where(IngredientStock.ingredient_id == ingredient_id)
@@ -284,6 +308,7 @@ def create_ingredients_router() -> APIRouter:
 
                 ingredient.name = name
                 ingredient.min_stock_quantity = minimum
+                ingredient.display_unit = display_unit
                 return ingredient_row(ingredient, quantity)
         except IntegrityError:
             # A name taken between the duplicate check and the commit is still a

@@ -2,6 +2,37 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## A preferred display unit for each ingredient
+
+An ingredient is registered in one fixed unit (kg, L or pieces) and that never
+changes — it is what stock is stored and priced in. You can now choose a smaller
+unit to **show** its quantities in: an item registered in litres can be read in
+millilitres, and an item registered in kilograms in grams.
+
+- **A display preference is rendering only.** It changes nothing that is stored:
+  the balance, the minimum and every movement stay in the ingredient's fixed
+  registered unit. `PATCH /api/ingredients/{id}` now accepts `display_unit`, and
+  the shelf carries a **Change display unit** toggle that posts to that same
+  endpoint (INV-1 — no page-only write route). Setting it back to the registered
+  unit clears the preference.
+- **The choice is bounded by the registered unit.** A kg item can be shown in
+  grams, never in litres; an L item in millilitres; pieces stay pieces. A display
+  unit that is not a sub-unit of the registered one is refused with
+  `VALIDATION_ERROR` and changes nothing.
+- **The numbers stay exact.** The smaller unit always divides the stored value
+  exactly (a gram for kg, a millilitre for L), so `10.000 kg` shows as `10000 g`
+  and `0.750 L` as `750 mL` — never a rounded figure. The balance, the minimum and
+  the movement history all print in the chosen unit.
+- **With no preference set, nothing changes.** An ingredient that has never opted
+  in reads exactly as before, at the registered unit.
+
+Coverage: `tests/unit/test_units.py` (the display registry and exact rendering),
+`tests/unit/test_ingredient_models.py` (the CHECK refusing a non-sub-unit),
+`tests/contract/test_stock_contract.py` (the new response fields, default equal to
+the registered unit), and `tests/integration/test_stock_overview.py` (the form on
+the shelf, a balance shown in grams, no movement written, a refused choice leaving
+the row alone, and the history printing in the chosen unit).
+
 ## Editing an ingredient's minimum from the shelf
 
 A minimum could always be set when an ingredient was created, and `PATCH

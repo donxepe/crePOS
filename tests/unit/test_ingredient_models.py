@@ -82,6 +82,28 @@ def test_a_negative_low_stock_threshold_is_refused(session: Session):
         _flour(session, min_stock_quantity=-1)
 
 
+def test_a_display_unit_may_be_a_sub_unit_of_the_registered_unit(session: Session):
+    """A kg item can be shown in grams; the preference is stored alongside the fixed unit."""
+    flour = _flour(session, display_unit="g")
+    assert session.get(Ingredient, flour.id).display_unit == "g"
+
+
+def test_no_display_unit_is_allowed_and_reads_as_none(session: Session):
+    flour = _flour(session)
+    assert session.get(Ingredient, flour.id).display_unit is None
+
+
+def test_a_display_unit_that_is_not_a_sub_unit_is_refused(session: Session):
+    """A kg item cannot be shown in litres: the display choice is bounded by the registered unit."""
+    with pytest.raises(IntegrityError):
+        _flour(session, display_unit="L")
+
+
+def test_a_display_unit_that_is_not_a_known_unit_is_refused(session: Session):
+    with pytest.raises(IntegrityError):
+        _flour(session, display_unit="litre")
+
+
 # --- IngredientStock --------------------------------------------------------
 
 

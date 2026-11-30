@@ -47,7 +47,17 @@ ORIGIN = {"Origin": BASE_URL}
 DEMO_LOGIN = "chef"
 DEMO_PASSWORD = "kitchen-demo-password"
 
-INGREDIENT_KEYS = {"id", "name", "unit_of_measure", "quantity", "min_stock_quantity", "is_low_stock"}
+INGREDIENT_KEYS = {
+    "id",
+    "name",
+    "unit_of_measure",
+    "quantity",
+    "min_stock_quantity",
+    "is_low_stock",
+    "display_unit",
+    "display_quantity",
+    "display_min_stock_quantity",
+}
 SUPPORTED_UNITS = {"kg", "L", "pieces"}
 QUANTITY_RE = re.compile(r"^\d+\.\d{3}$")
 MOVEMENT_KEYS = {"id", "type", "quantity_signed", "unit_cost", "user", "created_at", "source_ref"}
@@ -155,6 +165,13 @@ def test_the_ingredient_list_returns_exactly_the_contract_fields(session: TestCl
         assert QUANTITY_RE.match(item["quantity"]), f"quantity must render at 3 dp: {item['quantity']!r}"
         assert QUANTITY_RE.match(item["min_stock_quantity"]), f"min must render at 3 dp: {item['min_stock_quantity']!r}"
         assert isinstance(item["is_low_stock"], bool), f"is_low_stock must be a JSON boolean: {item['is_low_stock']!r}"
+        # The display fields render the same stored balance in the ingredient's
+        # preferred unit; with no preference set they equal the registered unit.
+        assert item["display_unit"] in SUPPORTED_UNITS, f"unknown display unit {item['display_unit']!r}"
+        assert item["display_quantity"] == item["quantity"], (
+            f"{item['name']}: with no display preference the display quantity must equal the registered one"
+        )
+        assert item["display_min_stock_quantity"] == item["min_stock_quantity"]
 
 
 def test_a_balance_equals_zero_plus_the_sum_of_its_movements(session: TestClient):

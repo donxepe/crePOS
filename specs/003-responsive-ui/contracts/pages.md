@@ -65,6 +65,7 @@ presentation-only.
 | stock | `tr.stock-row` (+ `is-low` on the row), `td.name`, `td.quantity`, `td.minimum`, `td.status`, `.badge.low` / `.badge.ok` | one balance row per ingredient, low items first |
 | stock | `article.item[data-ingredient-id]`, `form.movement[action][data-kind]` with `data-kind` ∈ `receipts`, `waste`, `corrections`, input names exactly the endpoint's fields | one entry panel per ingredient, three forms |
 | stock | `form.edit[action="/api/ingredients/{id}"][data-method="PATCH"]` carrying only `input[name=min_stock_quantity]`, behind `.edit-toggle`/`.edit-forms` | the reorder level is editable after the ingredient exists; a PATCH writes no movement |
+| stock | `form.display[action="/api/ingredients/{id}"][data-method="PATCH"]` carrying only `select[name=display_unit]`, behind `.display-toggle`/`.display-forms` | the preferred display unit (a sub-unit of the registered unit) is editable from the shelf; a PATCH changes only rendering, writes no movement and moves no stock |
 | stock | `form.new-ingredient[action="/api/ingredients"]` with `input[name=name]`, `select[name=unit_of_measure]`, `input[name=min_stock_quantity]` | ingredient creation from the page, posting to the API |
 | stock | `details` (+ `open` only when the item is below minimum), `ol.history`, `li.movement[data-movement-id][data-type]` with `span.movement-type`, `span.movement-quantity`, `span.movement-cost`, `span.movement-user`, `time.movement-time`, `span.movement-ref` | the ledger behind the balance, newest 20, rest linked |
 | stock | text `"{n} item(s) on file, {m} item(s) below minimum"` | server-computed counts, never recomputed client-side |
@@ -76,6 +77,13 @@ presentation-only.
 Form actions and field names stay exactly the JSON endpoint's payload keys
 (`test_stock_overview.py:206-220`, `test_recipes_ui.py`, `test_production_ui.py:163-169`).
 A page never displays a figure it computed itself (FR-012).
+
+The stock page prints balances, minima and movement quantities in each ingredient's
+preferred display unit (`row.display_unit` / `move.display_unit`), which the server
+renders from the stored minor-unit integer (`app.units.format_display_quantity`).
+With no preference set these equal the registered unit, so the page reads exactly as
+before; the movement and minimum-entry forms still take input in the ingredient's
+fixed registered unit, because that is the unit the endpoints parse.
 
 ## 5. Responsive and accessibility contract
 

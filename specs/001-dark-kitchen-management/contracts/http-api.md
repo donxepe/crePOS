@@ -11,6 +11,14 @@ The decimal string renders the stored minor-unit integer, which is
 authoritative: 3 dp for quantities, 2 dp for money, and no arithmetic is ever
 performed on the rendered string.
 
+`quantity` and `quantity_signed` are always in the ingredient's fixed registered
+`unit_of_measure`. The `display_*` fields render the same stored minor-unit
+integer in the ingredient's preferred display unit (`display_unit`, a sub-unit
+of the registered unit — grams for kg, millilitres for litres); with no
+preference set, `display_unit` equals `unit_of_measure` and the display strings
+equal the registered ones. A display preference changes only rendering: it never
+moves stock, changes a price, or rewrites history.
+
 ## Error format
 
 Every non-2xx response:
@@ -48,13 +56,13 @@ a mismatch returns `UNAUTHORIZED`.
 
 | Method | Path | Request | Success |
 |---|---|---|---|
-| GET | `/api/ingredients?low_stock=true\|false\|all` | — | 200 array of `{id, name, unit_of_measure, quantity, min_stock_quantity, is_low_stock}` (FR-004) |
+| GET | `/api/ingredients?low_stock=true\|false\|all` | — | 200 array of `{id, name, unit_of_measure, quantity, min_stock_quantity, is_low_stock, display_unit, display_quantity, display_min_stock_quantity}` (FR-004) |
 | POST | `/api/ingredients` | `{name, unit_of_measure, min_stock_quantity?}` | 201 ingredient (creates balance row at 0) |
-| PATCH | `/api/ingredients/{id}` | subset of `{name, min_stock_quantity}` | 200 updated ingredient. `unit_of_measure` is rejected with `VALIDATION_ERROR` (immutable by design) |
+| PATCH | `/api/ingredients/{id}` | subset of `{name, min_stock_quantity, display_unit}` | 200 updated ingredient. `unit_of_measure` is rejected with `VALIDATION_ERROR` (immutable by design); `display_unit` must be a sub-unit of `unit_of_measure` (kg→kg/g, L→L/mL, pieces→pieces) and only changes how quantities are rendered, never the stored balance |
 | POST | `/api/ingredients/{id}/receipts` | `{quantity, unit_cost, supplier?}` | 201 movement; quantity > 0, unit_cost >= 0 (FR-002). If the ingredient has no price row yet, `unit_cost` also becomes its first `IngredientPrice` row (FR-014) |
 | POST | `/api/ingredients/{id}/waste` | `{quantity, reason}` | 201 movement of type WASTE (FR-003); blocks on shortage per INV-4 |
 | POST | `/api/ingredients/{id}/corrections` | `{delta, reason}` | 201 signed movement; `delta` MAY be negative, but the resulting balance MUST stay `>= 0` (INV-4) — otherwise `VALIDATION_ERROR` |
-| GET | `/api/ingredients/{id}/movements?before=<cursor>&limit=` | — | 200 newest-first array of `{id, type, quantity_signed, unit_cost, user, created_at, source_ref}` (FR-005) |
+| GET | `/api/ingredients/{id}/movements?before=<cursor>&limit=` | — | 200 newest-first array of `{id, type, quantity_signed, unit_cost, user, created_at, source_ref, display_unit, display_quantity_signed}` (FR-005) |
 
 ## Prices
 

@@ -14,7 +14,15 @@ from decimal import Decimal
 
 import pytest
 
-from app.units import UNIT_SCALE, ceil_quantity, round_half_up, to_minor
+from app.units import (
+    DISPLAY_UNITS,
+    UNIT_SCALE,
+    ceil_quantity,
+    format_display_quantity,
+    resolve_display_unit,
+    round_half_up,
+    to_minor,
+)
 
 # --- UNIT_SCALE / to_minor ------------------------------------------------------
 
@@ -170,3 +178,69 @@ def test_no_result_is_a_float():
         round_half_up(2_000_040, 1_000_000),
     ]
     assert all(isinstance(value, int) and not isinstance(value, float) for value in values)
+
+
+# --- preferred display unit ---------------------------------------------------
+
+
+def test_display_units_are_sub_units_of_the_registered_unit():
+    """A registered unit may be shown in itself or a smaller sub-unit, never a larger or unrelated one."""
+    assert DISPLAY_UNITS == {
+        "kg": {"kg": 1_000_000, "g": 1_000},
+        "L": {"L": 1_000, "mL": 1},
+        "pieces": {"pieces": 1},
+    }
+    for base, options in DISPLAY_UNITS.items():
+        assert base in options, "the registered unit is always a valid display choice"
+        for divisor in options.values():
+            assert divisor <= UNIT_SCALE[base], "a display unit is never larger than the registered one"
+
+
+def test_resolve_display_unit_defaults_to_the_registered_unit():
+    assert resolve_display_unit("kg", None) == "kg"
+    assert resolve_display_unit("kg", "g") == "g"
+    assert resolve_display_unit("L", "mL") == "mL"
+
+
+def test_resolve_display_unit_rejects_a_unit_that_is_not_a_sub_unit():
+    with pytest.raises(ValueError, match="not a display unit"):
+        resolve_display_unit("kg", "L")
+    with pytest.raises(ValueError, match="not a display unit"):
+        resolve_display_unit("L", "g")
+
+
+def test_no_preference_renders_exactly_as_the_registered_unit():
+    # An ingredient that has never opted in must read byte-identically to before.
+    assert format_display_quantity(10_000_000, "kg", None) == "10.000"
+    assert format_display_quantity(400, "L", None) == "0.400"
+    assert format_display_quantity(7, "pieces", None) == "7.000"
+    assert format_display_quantity(-2_000, "L", None) == "-2.000"
+
+
+@pytest.mark.parametrize(
+    ("minor", "base", "display", "expected"),
+    [
+        (10_000_000, "kg", "g", "10000"),
+        (1_000_000, "kg", "g", "1000"),
+        (1_500_000, "kg", "g", "1500"),
+        (-2_500_000, "kg", "g", "-2500"),
+        (1_000, "L", "mL", "1000"),
+        (400, "L", "mL", "400"),
+        (-350, "L", "mL", "-350"),
+        (7, "pieces", "pieces", "7.000"),
+    ],
+)
+def test_display_quantity_renders_the_stored_integer_in_the_chosen_unit(minor, base, display, expected):
+    """The smaller display unit renders a whole number: the stored step divides the divisor exactly."""
+    assert format_display_quantity(minor, base, display) == expected
+
+
+def test_display_quantity_never_rounds_a_value():
+    # 1.5 kg is 1500 g exactly, not 1500.000 and not a truncated 1499.
+    assert format_display_quantity(to_minor("1.5", "kg"), "kg", "g") == "1500"
+    assert format_display_quantity(to_minor("0.75", "L"), "L", "mL") == "750"
+
+
+def test_display_quantity_rejects_a_display_unit_that_is_not_a_sub_unit():
+    with pytest.raises(ValueError, match="not a display unit"):
+        format_display_quantity(1_000_000, "kg", "mL")

@@ -18,6 +18,23 @@ from decimal import Decimal, InvalidOperation
 
 UNIT_SCALE: dict[str, int] = {"kg": 1_000_000, "L": 1_000, "pieces": 1}
 
+# The units a balance may be *shown* in, per registered unit of measure. The
+# registered unit (`Ingredient.unit_of_measure`) is fixed for the ingredient's
+# lifetime and is what stock is stored and priced in; `display_unit` only changes
+# how a quantity is rendered, never what is stored. Each entry maps a display
+# label to the number of minor units per one display unit, and the registered
+# unit is always present so "show in the registered unit" is the default.
+#
+# Only a sub-unit of the registered unit is offered: a kg item may be read in
+# grams, never in litres. The smallest display unit of each measure is its minor
+# unit, so a rendered display value is always a whole number — no rounding is
+# ever introduced by choosing a display unit.
+DISPLAY_UNITS: dict[str, dict[str, int]] = {
+    "kg": {"kg": 1_000_000, "g": 1_000},
+    "L": {"L": 1_000, "mL": 1},
+    "pieces": {"pieces": 1},
+}
+
 # The unit a sub-recipe line is counted in. A recipe is not stock — it has no
 # `IngredientStock` row and no `IngredientPrice` history — so it is never a key of
 # `UNIT_SCALE`: an ingredient whose unit is "plates" would be a dish pretending to be
@@ -123,6 +140,55 @@ def format_quantity(minor_units: int, unit: str) -> str:
     scale = _scale_for(unit)
     minor = _as_minor_int("quantity", minor_units)
     return str((Decimal(minor) / Decimal(scale)).quantize(Decimal("0.001")))
+
+
+def resolve_display_unit(base_unit: str, display_unit: str | None) -> str:
+    """The unit a quantity is shown in: the chosen display unit, else the registered one.
+
+    `None` means "no preference has been set", which renders exactly as the
+    registered unit — so an ingredient that has never been given a display
+    preference reads identically to before this feature existed.
+    """
+    if display_unit is None:
+        return base_unit
+    _display_scale(base_unit, display_unit)
+    return display_unit
+
+
+def _display_scale(base_unit: str, display_unit: str) -> int:
+    """Minor units per one `display_unit`, refusing a display unit that is not a sub-unit of `base_unit`."""
+    try:
+        scale = DISPLAY_UNITS[base_unit][display_unit]
+    except KeyError:
+        supported = ", ".join(sorted(DISPLAY_UNITS.get(base_unit, {}))) or "(none)"
+        raise ValueError(
+            f"display_unit {display_unit!r} is not a display unit for {base_unit!r}; supported: {supported}"
+        ) from None
+    return scale
+
+
+def format_display_quantity(minor_units: int, base_unit: str, display_unit: str | None) -> str:
+    """Render a stored minor-unit integer in the ingredient's preferred display unit.
+
+    When no preference is set (or it is the registered unit) this is exactly
+    `format_quantity`, so the default rendering is byte-identical to the contract's
+    3 dp string. When a smaller unit is chosen the value is a whole number: every
+    quantity is stored as a multiple of `quantity_step` (a gram for kg, a millilitre
+    for L, one piece), and that step is a multiple of the display divisor, so the
+    division is exact and nothing is rounded — `"5000"` mL, not `"5000.000"` mL.
+    Negative values render with a leading sign, for movement deltas.
+    """
+    minor = _as_minor_int("quantity", minor_units)
+    if display_unit is None or display_unit == base_unit:
+        return format_quantity(minor, base_unit)
+    scale = _display_scale(base_unit, display_unit)
+    value = Decimal(minor) / Decimal(scale)
+    if value != value.to_integral_value():
+        raise ValueError(
+            f"quantity {minor} minor units is finer than one {display_unit}; "
+            "stock is stored in whole minor units of the registered measure"
+        )
+    return str(int(value))
 
 
 def ceil_quantity(quantity_per_batch: int, plates: int, plates_per_batch: int) -> int:

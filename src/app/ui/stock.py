@@ -46,6 +46,7 @@ from app.models.ingredient import Ingredient
 from app.models.user import User
 from app.services.stock import list_stock, movement_fields
 from app.ui.layout import render_page, require_session
+from app.units import DISPLAY_UNITS
 
 # The page prints the tail of each item's ledger; the remainder is linked, never
 # hidden, so a long history stays reachable through the history endpoint (FR-005).
@@ -62,6 +63,7 @@ LEDGER_COLUMNS = (
     StockMovement.type,
     StockMovement.quantity_signed,
     Ingredient.unit_of_measure,
+    Ingredient.display_unit,
     StockMovement.unit_cost_cents,
     User.id,
     User.login_name,
@@ -122,6 +124,7 @@ def ledger(session: Session) -> tuple[dict[int, list[dict[str, object]]], dict[i
         movement_type,
         quantity_signed,
         unit_of_measure,
+        display_unit,
         unit_cost_cents,
         user_id,
         login_name,
@@ -139,6 +142,7 @@ def ledger(session: Session) -> tuple[dict[int, list[dict[str, object]]], dict[i
                 type_name=movement_type.name,
                 quantity_signed=quantity_signed,
                 unit_of_measure=unit_of_measure,
+                display_unit=display_unit,
                 unit_cost_cents=unit_cost_cents,
                 user_id=user_id,
                 login_name=login_name,
@@ -180,6 +184,7 @@ def create_stock_router() -> APIRouter:
                 "low_count": sum(1 for row in rows if row["is_low_stock"]),
                 "movements": movements,
                 "totals": totals,
+                "display_options": DISPLAY_UNITS,
             },
         )
 

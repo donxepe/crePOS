@@ -176,7 +176,30 @@ curl -b cookies.txt -X PATCH http://127.0.0.1:8000/api/ingredients/5 \
   -H 'origin: http://127.0.0.1:8000' -H 'content-type: application/json' \
   -d '{"min_stock_quantity": "2.000"}'
 # → the ingredient row: {"id":5,"name":"Dark Chocolate","unit_of_measure":"kg",
-#    "quantity":"0.800","min_stock_quantity":"2.000","is_low_stock":true}
+#    "quantity":"0.800","min_stock_quantity":"2.000","is_low_stock":true,
+#    "display_unit":"kg","display_quantity":"0.800","display_min_stock_quantity":"2.000"}
+```
+
+### Change the display unit
+
+Every item on `/stock` has a **Change display unit** toggle. An ingredient is
+registered in one fixed unit (kg, L or pieces) that never changes — it is what
+stock is stored and priced in — but you can choose a smaller unit to *show* its
+quantities in: grams for a kg item, millilitres for an L item. This is rendering
+only: the balance, the minimum and the movement history all print in the chosen
+unit, and nothing stored changes.
+
+The choice is bounded by the registered unit — a kg item can be shown in grams,
+never in litres — and setting it back to the registered unit clears the
+preference. The smaller unit always divides the stored value exactly, so
+`0.800 kg` shows as `800 g` and `0.750 L` as `750 mL`.
+
+```bash
+curl -b cookies.txt -X PATCH http://127.0.0.1:8000/api/ingredients/5 \
+  -H 'origin: http://127.0.0.1:8000' -H 'content-type: application/json' \
+  -d '{"display_unit": "g"}'
+# → the ingredient row now shows: "display_unit":"g", "display_quantity":"800",
+#    "display_min_stock_quantity":"2000" (the registered "quantity":"0.800 kg" is unchanged)
 ```
 
 `PATCH /api/ingredients/{id}` edits `name` and `min_stock_quantity` only — the unit

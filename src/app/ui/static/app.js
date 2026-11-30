@@ -809,13 +809,18 @@
     else clearPending(); // the page no longer offers that form: nothing left to restore
   }
 
-  // Stock shelf disclosures: expand/collapse each item's movement forms and its
-  // minimum-edit form. The server already sets the initial state (low-stock items
-  // start open, edits start closed); this only flips `hidden` and `aria-expanded`.
-  // No figure is computed or re-read here.
-  for (const button of document.querySelectorAll(".record-toggle, .edit-toggle")) {
+  // Stock shelf disclosures: expand/collapse each item's movement forms, its
+  // minimum-edit form and its display-unit form. The server already sets the
+  // initial state (low-stock items start open, edits and display start closed);
+  // this only flips `hidden` and `aria-expanded`. No figure is computed or re-read here.
+  for (const button of document.querySelectorAll(".record-toggle, .edit-toggle, .display-toggle")) {
     const forms = button.nextElementSibling;
-    if (!forms || !(forms.classList.contains("movement-forms") || forms.classList.contains("edit-forms"))) continue;
+    if (
+      !forms ||
+      !(forms.classList.contains("movement-forms") || forms.classList.contains("edit-forms") || forms.classList.contains("display-forms"))
+    ) {
+      continue;
+    }
     button.addEventListener("click", () => {
       const expanded = button.getAttribute("aria-expanded") === "true";
       button.setAttribute("aria-expanded", expanded ? "false" : "true");

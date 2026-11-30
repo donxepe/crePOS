@@ -39,7 +39,7 @@ from app.db import begin_immediate
 from app.errors import NOT_FOUND, VALIDATION_ERROR, DomainError
 from app.models import Ingredient, IngredientStock, MovementType, StockMovement, User
 from app.services.stock import apply_movement, ingredient_row, list_stock, movement_row
-from app.units import DISPLAY_UNITS, UNIT_SCALE
+from app.units import DISPLAY_UNITS, UNIT_SCALE, round_half_up
 
 # The three filter values the contract admits (contracts/http-api.md).
 LOW_STOCK_FILTERS = ("true", "false", "all")
@@ -77,12 +77,19 @@ class IngredientPatch(BaseModel):
 
 
 class ReceiptPayload(BaseModel):
-    """`{quantity, unit_cost, supplier?}` (FR-002): the delivery in, at its cost."""
+    """`{quantity, total_cost | unit_cost, supplier?}` (FR-002): the delivery in, at its cost.
+
+    A cook records what they paid for the whole delivery (`total_cost`); the unit
+    cost the kitchen stores is derived from it (`total_cost ÷ quantity`, rounded
+    half-up to a whole cent). `unit_cost` is still accepted for API clients that
+    already price per unit. Exactly one of the two must be given.
+    """
 
     model_config = ConfigDict(extra="allow")
 
     quantity: StrictStr
-    unit_cost: StrictStr
+    unit_cost: StrictStr | None = None
+    total_cost: StrictStr | None = None
     supplier: StrictStr | None = None
 
 
@@ -324,21 +331,46 @@ def create_ingredients_router() -> APIRouter:
         session: Annotated[Session, Depends(get_session)],
         user: Annotated[User, Depends(current_user)],
     ) -> dict[str, object]:
-        """Book a delivery in: `quantity > 0`, `unit_cost >= 0` (FR-002).
+        """Book a delivery in: `quantity > 0`, and a cost of `>= 0` (FR-002).
+
+        The cook normally sends `total_cost` — what they paid for the whole delivery —
+        and the unit cost the kitchen stores is derived from it
+        (`total_cost ÷ quantity`, half-up to a whole cent); `unit_cost` is still
+        accepted for clients that price per unit. Exactly one of the two is required.
 
         A receipt is the only movement that can carry a cost: if the ingredient
         has no price row yet this becomes its first `IngredientPrice`, and a
         different cost appends a new one (FR-014, INV-2). `supplier` is stored as
         the movement's `source_ref`, so the history says where the stock came from.
         """
-        _reject_movement_fields(payload.model_extra or {}, ("quantity", "unit_cost", "supplier"), "a receipt")
+        _reject_movement_fields(
+            payload.model_extra or {}, ("quantity", "unit_cost", "total_cost", "supplier"), "a receipt"
+        )
         with begin_immediate(session):
             ingredient = session.get(Ingredient, ingredient_id)
             if ingredient is None:
                 raise DomainError(NOT_FOUND, f"ingredient {ingredient_id} does not exist")
 
             quantity = _positive_quantity(payload.quantity, ingredient.unit_of_measure, "quantity")
-            unit_cost = parse_money(payload.unit_cost, "unit_cost")
+            if payload.unit_cost is not None and payload.total_cost is not None:
+                raise DomainError(
+                    VALIDATION_ERROR,
+                    "a receipt takes either total_cost (what you paid for the whole delivery) "
+                    "or unit_cost (price per unit), not both",
+                )
+            if payload.unit_cost is None and payload.total_cost is None:
+                raise DomainError(
+                    VALIDATION_ERROR,
+                    "a receipt needs a cost: send total_cost (the whole delivery's cost) "
+                    "or unit_cost (price per unit)",
+                )
+            if payload.total_cost is not None:
+                # unit cost (cents per registered unit) = total cents ÷ (quantity ÷ UNIT_SCALE),
+                # i.e. total_cents × UNIT_SCALE ÷ quantity_minor, rounded half-up to a whole cent.
+                total_cents = parse_money(payload.total_cost, "total_cost")
+                unit_cost = round_half_up(total_cents * UNIT_SCALE[ingredient.unit_of_measure], quantity)
+            else:
+                unit_cost = parse_money(payload.unit_cost, "unit_cost")
 
             movement = apply_movement(
                 session,

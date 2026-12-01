@@ -32,7 +32,7 @@ data-model.md/T011's CHECK forbids a movement booked at 0 without that flag.
 from datetime import datetime
 
 from sqlalchemy import select, update
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.db import begin_immediate
 from app.errors import (
@@ -187,6 +187,38 @@ def movement_row(movement: StockMovement) -> dict[str, object]:
         price_unknown=movement.price_unknown,
     )
 
+def movements_for(
+    session: Session,
+    ingredient_id: int,
+    *,
+    before: int | None = None,
+    limit: int | None = None,
+) -> list[dict[str, object]]:
+    """Newest-first ledger rows for one ingredient (FR-005), cursor-paged.
+
+    `id` is the rowid, so `ORDER BY id DESC` is the history order and `before`
+    is the cursor: pass the id of the last row seen to get the next page. A
+    missing ingredient is a 404, not an empty list; without `limit` the whole
+    history comes back, which is what keeps `quantity == initial + Σ
+    quantity_signed` reconcilable for the client. Rows are formatted by the same
+    `movement_row` the POST routes use, so the history cannot disagree with the
+    entry that created it.
+    """
+    if session.get(Ingredient, ingredient_id) is None:
+        raise DomainError(NOT_FOUND, f"ingredient {ingredient_id} does not exist")
+
+    query = (
+        select(StockMovement)
+        .options(joinedload(StockMovement.ingredient), joinedload(StockMovement.user))
+        .where(StockMovement.ingredient_id == ingredient_id)
+        .order_by(StockMovement.id.desc())
+    )
+    if before is not None:
+        query = query.where(StockMovement.id < before)
+    if limit is not None:
+        query = query.limit(limit)
+
+    return [movement_row(movement) for movement in session.execute(query).scalars()]
 
 def _movement_type(value: object) -> MovementType:
     if isinstance(value, MovementType):

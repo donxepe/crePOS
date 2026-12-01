@@ -2,6 +2,46 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## An ingredient's details page with its full movement ledger
+
+Each ingredient now has its own page at `/ingredients/{id}`, reached by clicking the
+ingredient's name on `/stock`. It shows the balance and the ingredient's full movement
+ledger, and it is the only place the display unit can be changed.
+
+- **The full ledger, paged.** The page lists every movement for the ingredient, newest
+  first, 50 per page. A **Load older movements** link appears only when there are more
+  rows to show, and it disappears at the terminus. The page never dead-ends on a
+  hand-typed `?before=` value — malformed cursors fall back to the newest page.
+- **The balance is the same figure as the shelf.** The balance line prints exactly what
+  `/stock` shows for the row (the same stored value in the chosen display unit); no
+  figure is computed on the page.
+- **The display unit moved to its sole home.** The **Change display unit** form is now
+  on the details page; the per-row toggle on `/stock` is gone. It posts to the same
+  `PATCH /api/ingredients/{id}` endpoint, and a refused choice leaves the select
+  unchanged and shows the endpoint's message in the status region.
+- **One click from the shelf.** Each `/stock` row's name is now a link to its details
+  page.
+- **Unknown ids get a page, not a raw 404.** An unknown ingredient id renders the shared
+  unknown-item page (404 for HTML; the standard `NOT_FOUND` envelope for other Accepts),
+  with a link back to `/stock`.
+- **An empty ledger points at the first action.** An ingredient with no movements shows
+  an empty state that links to the shared movement card on `/stock`.
+- **The shelf got shorter.** Removing the per-row display forms and adding a single
+  row-head link brought `/stock` down to 11,028 px at phone width (360×800), under the
+  12,615 px baseline recorded before the change (SC-002).
+
+Coverage: `tests/integration/test_ingredient_details_ui.py` (the details page: balance,
+paged ledger, older affordance, empty state, display form, unknown id),
+`tests/integration/test_stock_overview.py` (the removed per-row display block and the
+added row-head link), `tests/contract/test_stock_contract.py` (the shared cursor-paged
+`movements_for`), and `tests/integration/test_performance.py` (the new ledger burst).
+
+The owner bar (SC-005) was met in the manual browser pass at phone width (360×800,
+`admin/admin`): one live full-ledger consultation (a 56-movement ingredient, paged 50 +
+6 with the "Load older movements" link to the terminus) and one display-unit change
+(kg → g) were completed entirely through the details page, with no API response or raw
+data view opened at any point.
+
 ## A preferred display unit for each ingredient
 
 An ingredient is registered in one fixed unit (kg, L or pieces) and that never

@@ -118,6 +118,26 @@ def list_stock(session: Session, *, low_stock: str = "all") -> list[dict[str, ob
     ]
 
 
+def get_ingredient_row(session: Session, ingredient_id: int) -> dict[str, object] | None:
+    """One ingredient with its materialized balance, or `None` when the id is unknown.
+
+    The single-row version of the join behind `list_stock`, formatted by the same
+    `ingredient_row`: the details page prints the same name, balance and unit
+    strings `/stock` and the API print for the row (SC-003). `None` drives the
+    unknown-id branch of the page route (feature 006 research R4) — the API's
+    strict `NOT_FOUND` for a missing ingredient is a different surface.
+    """
+    row = session.execute(
+        select(Ingredient, IngredientStock.quantity)
+        .join(IngredientStock, IngredientStock.ingredient_id == Ingredient.id)
+        .where(Ingredient.id == ingredient_id)
+    ).first()
+    if row is None:
+        return None
+    ingredient, quantity = row
+    return ingredient_row(ingredient, quantity)
+
+
 def movement_fields(
     *,
     id: int,

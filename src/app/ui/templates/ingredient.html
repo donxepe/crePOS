@@ -1,0 +1,51 @@
+<!doctype html>
+{#
+  The ingredient details page (feature 006 US1; contracts/pages.md §2).
+
+  Extends `base.html` — the shell owns <head>, nav, the message region and the
+  one stylesheet/one defer script, so this page carries no inline `<style>` or
+  `<script>`. Every figure printed here is service output: the balance line is
+  the string `get_ingredient_row` returns — the same one `/stock` prints for
+  the row — and each ledger row is `movement_row` output rendered with the
+  exact classes `/stock`'s movement `<li>`s use, so the two surfaces cannot
+  disagree (SC-003) and nothing is computed here (FR-003, FR-012).
+
+  The ledger is paged at `DETAILS_PAGE_SIZE` (50) through the shared cursor
+  query: the single `.load-older` link appears only when the probe fetch found
+  a further row and vanishes at the terminus (FR-002, research R3). There is
+  no forward link — browser back and the `/stock` row link are the affordances.
+  A zero-movement ingredient gets the shared `p.empty` state naming the first
+  action (FR-002, research R8).
+#}
+{% extends "base.html" %}
+
+{% block title %}Ingredient{% endblock %}
+
+{% block content %}
+  <h1>{{ row.name }}</h1>
+  <p class="balance">{{ row.display_quantity }} {{ row.display_unit }} on hand</p>
+
+  {% if paged %}
+    <p class="ledger-pointer">Older movements — this page continues the ledger below the rows you have already seen; use your browser's Back to return to newer movements.</p>
+  {% endif %}
+
+  {% if movements %}
+    <ol class="history">
+      {% for move in movements %}
+        <li class="movement" data-movement-id="{{ move.id }}" data-type="{{ move.type }}">
+          <span class="movement-type">{{ move.type }}</span>
+          <span class="movement-quantity">{{ move.display_quantity_signed }} {{ move.display_unit }}</span>
+          <span class="movement-cost">{% if move.price_unknown %}no price recorded{% else %}{{ move.unit_cost }} {{ currency }} at entry{% endif %}</span>
+          <span class="movement-user">{{ move.user.display_name }}</span>
+          <time class="movement-time">{{ move.created_at }}</time>
+          {% if move.source_ref %}<span class="movement-ref">{{ move.source_ref }}</span>{% endif %}
+        </li>
+      {% endfor %}
+    </ol>
+    {% if older_href %}
+      <p><a class="load-older" href="{{ older_href }}">Load older movements</a></p>
+    {% endif %}
+  {% else %}
+    <p class="empty">No movements recorded yet — record a receipt, waste or correction for {{ row.name }} with the "Record a movement" card on <a href="/stock">the stock overview</a>, and every entry will appear here with who entered it and when.</p>
+  {% endif %}
+{% endblock %}

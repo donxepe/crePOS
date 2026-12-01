@@ -2,12 +2,11 @@
 
 ## T001 — Owner confirmation (HTML full-ledger surface)
 
-**Status: marked done in `tasks.md`, but no signed record exists on disk.** As of
-2026-11-30, `tasks.md` has T001 checked, yet neither this file nor any other
-feature-006 artifact (spec.md Assumptions,
-`.specify/assessments/ingredient-details-page/decision.md`, checklists) contains
-the required confirmation with name + date. Either the owner's confirmation is
-recorded here or T001 is reopened — before implementation tasks start.
+**Confirmed 2026-11-30 by LZ** (owner, in-session): (1) the HTML full-ledger
+surface at `GET /ingredients/{id}` is wanted for live reconciliation, replacing
+raw-JSON consultation; (2) removing the display-unit toggle from `/stock` rows —
+its sole home becomes the ingredient's details page — is unnoticeable. T001 is
+satisfied; implementation proceeds.
 
 ## T002 — SC-002 baseline: `/stock` document height at the reference scale
 

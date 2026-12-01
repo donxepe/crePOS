@@ -24,7 +24,9 @@
   `td.name|quantity|minimum|status`, `form.movement-picker`/`form.edit-picker` with
   input names exactly the endpoint payload keys, `article.item[data-ingredient-id]`
   carrying the history, `details`/`ol.history`/`li.movement` with its span/time cells,
-  and the server-computed counts line. `data-label` on the cells is presentation-only
+  and the server-computed counts line. The item head's `<a href="/ingredients/{id}">`
+  is feature 006's one click into the ledger page (FR-006) — the only markup this
+  feature adds to `/stock`. `data-label` on the cells is presentation-only
   metadata for the restacked phone layout (research R5); tests never assert on it.
 
   Changes pinned by T010 (research R6, R11):
@@ -181,7 +183,7 @@
     <h2>Movement history</h2>
     {% for row in rows %}
       <article class="item" data-ingredient-id="{{ row.id }}">
-        <h3>{{ row.name }} <span class="balance">{{ row.display_quantity }} {{ row.display_unit }} on hand</span></h3>
+        <h3><a href="/ingredients/{{ row.id }}">{{ row.name }}</a> <span class="balance">{{ row.display_quantity }} {{ row.display_unit }} on hand</span></h3>
 
         {% set history = movements.get(row.id, []) %}
         {% set total = totals.get(row.id, 0) %}

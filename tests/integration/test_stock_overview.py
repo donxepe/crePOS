@@ -651,3 +651,23 @@ def test_setting_the_display_unit_back_to_the_registered_unit_clears_the_prefere
     back = session.patch(f"/api/ingredients/{flour_id}", json={"display_unit": "kg"}, headers=ORIGIN)
     assert back.json()["display_quantity"] == "10.000"
     assert "10.000 kg" in session.get("/stock").text
+
+
+# --- One click into the ingredient details page (feature 006 US3) ---
+#
+# FR-006: the row head is the affordance from the shelf into the ledger page.
+# Exactly one link per item, pointing at that item's own details route and
+# naming the ingredient; every other pinned hook on the page stays as it is.
+
+def test_each_item_head_links_its_ingredient_to_the_details_page(session: TestClient):
+    """Each `article.item[data-ingredient-id]` head carries exactly one details link naming it."""
+    api_items = session.get("/api/ingredients?low_stock=all").json()
+    items = _items(session.get("/stock").text)
+    assert set(items) == {item["id"] for item in api_items}, "one item panel per ingredient on file"
+
+    for item in api_items:
+        head = items[item["id"]].split("<details")[0]
+        links = re.findall(rf'<a href="/ingredients/{item["id"]}">(.*?)</a>', head)
+        assert links == [item["name"]], (
+            f"{item['name']}: the item head must carry exactly one link to its details page naming it, got {links}"
+        )

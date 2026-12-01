@@ -117,12 +117,12 @@ route inherits the performance gate (FR-006, FR-010, SC-002).
 
 ### Tests for User Story 3 (red-first) ⚠️
 
-- [ ] T012 [US3] Update `tests/integration/test_stock_overview.py`: keep every existing assertion (panel markup hooks, R6 below-minimum open/collapsed behaviour, entry-form field sets, FR-012 confirmation text including stored balance and the movement row) unchanged; add — each `article.item[data-ingredient-id]` head contains exactly one `<a href="/ingredients/{id}">` naming the ingredient. Red before T014 (the link is absent), green after it; every other assertion must never go red (FR-006).
-- [ ] T013 [P] [US3] Update `tests/integration/test_performance.py`: add a burst test for `GET /ingredients/{id}` on the same seeded db using the file's existing pattern — the `sessions` fixture plus `_burst(sessions, "GET", f"/ingredients/{seeded_id}", None, 200)` — asserting p95 ≤ 500 ms (FR-010: "inherits the gate"). No performance engineering in scope — a failing gate is investigated like any regression (research R9).
+- [x] T012 [US3] Update `tests/integration/test_stock_overview.py`: keep every existing assertion (panel markup hooks, R6 below-minimum open/collapsed behaviour, entry-form field sets, FR-012 confirmation text including stored balance and the movement row) unchanged; add — each `article.item[data-ingredient-id]` head contains exactly one `<a href="/ingredients/{id}">` naming the ingredient. Red before T014 (the link is absent), green after it; every other assertion must never go red (FR-006).
+- [x] T013 [P] [US3] Update `tests/integration/test_performance.py`: add a burst test for `GET /ingredients/{id}` on the same seeded db using the file's existing pattern — the `sessions` fixture plus `_burst(sessions, "GET", f"/ingredients/{seeded_id}", None, 200)` — asserting p95 ≤ 500 ms (FR-010: "inherits the gate"). No performance engineering in scope — a failing gate is investigated like any regression (research R9).
 
 ### Implementation for User Story 3
 
-- [ ] T014 [US3] In `src/app/ui/templates/stock.html`, wrap each row-head name in `<a href="/ingredients/{{ id }}">` — the only markup added to `/stock` by this feature (research R7); every other pinned hook stays untouched and the existing raw-ledger link (`p.older`) is preserved verbatim (Out of Scope).
+- [x] T014 [US3] In `src/app/ui/templates/stock.html`, wrap each row-head name in `<a href="/ingredients/{{ id }}">` — the only markup added to `/stock` by this feature (research R7); every other pinned hook stays untouched and the existing raw-ledger link (`p.older`) is preserved verbatim (Out of Scope).
 - [ ] T015 [US3] Re-measure SC-002 exactly as T002 did (identical seed, method, signed-in `/stock` render) after all markup changes have landed; append the post-change figure, date and commit to `specs/006-ingredient-details-page/baseline.md`. It must be ≤ the Phase 1 baseline — the removed form blocks offset the added link's cost (quickstart "Measure it"); if not, investigate before moving on.
 
 **Checkpoint**: `/stock` is unchanged in behaviour, visibly slimmer, and every row one click from its ledger; both gates hold.

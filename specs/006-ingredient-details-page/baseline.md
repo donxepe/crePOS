@@ -65,3 +65,22 @@ the HTML form at `/signin`, then load `GET /stock`.
 Page state at capture: `32 item(s) on file, 0 item(s) below minimum` — 32
 `tr.stock-row`, 32 history `article.item`, all 32 `<details>` collapsed (no
 item below minimum, so no open panels contributed height).
+
+## T015 — SC-002 re-measure after all markup changes
+
+Captured 2026-11-30 at commit `7a57e2ec83` (US1–US3 landed), with the identical
+seed (fresh DB: `seed_demo` + `seed_history` → 32 ingredients, 56,189 movements,
+11 users — verified before serving) and the identical method (headless
+Chromium, viewport 360×800, DPR 1, sign-in through the `/signin` HTML form,
+`document.fonts.ready` + 300 ms settle, `scrollHeight`).
+
+| Viewport | Document height | Baseline | Δ |
+|---|---|---|---|
+| **360×800** | **11,028 px** | 12,615 px | **−1,587 px** |
+
+Two reads ~750 ms apart were identical (11,028 / 11,028). Page state matched
+the baseline capture: `32 item(s) on file, 0 item(s) below minimum`, 32
+`tr.stock-row`, all 32 `<details>` collapsed.
+
+**SC-002 satisfied:** 11,028 px ≤ 12,615 px. The removed per-row display-form
+blocks outweigh the added row-head link, as the quickstart predicted.

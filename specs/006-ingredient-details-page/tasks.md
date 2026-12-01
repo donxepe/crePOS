@@ -123,7 +123,7 @@ route inherits the performance gate (FR-006, FR-010, SC-002).
 ### Implementation for User Story 3
 
 - [x] T014 [US3] In `src/app/ui/templates/stock.html`, wrap each row-head name in `<a href="/ingredients/{{ id }}">` — the only markup added to `/stock` by this feature (research R7); every other pinned hook stays untouched and the existing raw-ledger link (`p.older`) is preserved verbatim (Out of Scope).
-- [ ] T015 [US3] Re-measure SC-002 exactly as T002 did (identical seed, method, signed-in `/stock` render) after all markup changes have landed; append the post-change figure, date and commit to `specs/006-ingredient-details-page/baseline.md`. It must be ≤ the Phase 1 baseline — the removed form blocks offset the added link's cost (quickstart "Measure it"); if not, investigate before moving on.
+- [x] T015 [US3] Re-measure SC-002 exactly as T002 did (identical seed, method, signed-in `/stock` render) after all markup changes have landed; append the post-change figure, date and commit to `specs/006-ingredient-details-page/baseline.md`. It must be ≤ the Phase 1 baseline — the removed form blocks offset the added link's cost (quickstart "Measure it"); if not, investigate before moving on.
 
 **Checkpoint**: `/stock` is unchanged in behaviour, visibly slimmer, and every row one click from its ledger; both gates hold.
 

@@ -53,7 +53,12 @@ from app.errors import NOT_FOUND, DomainError
 from app.models import StockMovement
 from app.models.ingredient import Ingredient
 from app.models.user import User
-from app.services.stock import get_ingredient_row, list_stock, movement_fields, movements_for
+from app.services.stock import (
+    get_ingredient_row,
+    list_stock,
+    movement_fields,
+    movements_for,
+)
 from app.ui.layout import _wants_html, render_page, require_session
 from app.units import DISPLAY_UNITS
 
@@ -214,7 +219,6 @@ def create_stock_router() -> APIRouter:
                 "low_count": sum(1 for row in rows if row["is_low_stock"]),
                 "movements": movements,
                 "totals": totals,
-                "display_options": DISPLAY_UNITS,
             },
         )
 
@@ -262,6 +266,7 @@ def create_stock_router() -> APIRouter:
                 "movements": shown,
                 "older_href": older_href,
                 "paged": cursor is not None,
+                "display_options": DISPLAY_UNITS,
             },
         )
 

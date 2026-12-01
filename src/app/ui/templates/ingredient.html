@@ -24,6 +24,24 @@
 {% block content %}
   <h1>{{ row.name }}</h1>
   <p class="balance">{{ row.display_quantity }} {{ row.display_unit }} on hand</p>
+  {# The display unit is a rendering preference, not a movement or a stored figure:
+     it changes only how the quantity is shown, never the balance or the price. It
+     posts `PATCH /api/ingredients/{id}` — the same call a script uses (INV-1, no
+     page-only write route) — carrying only `display_unit`, a sub-unit of the
+     ingredient's fixed registered unit. This is its sole home (FR-004): always
+     visible here, no disclosure toggle, and `/stock` carries no display control. #}
+  <form class="display" action="/api/ingredients/{{ row.id }}" data-method="PATCH" data-kind="display">
+    <label>
+      Display unit
+      <select name="display_unit">
+        {% for unit in display_options[row.unit_of_measure] %}
+        <option value="{{ unit }}"{% if unit == row.display_unit %} selected{% endif %}>{{ unit }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button type="submit">Show in this unit</button>
+    <p class="display-status" role="status" aria-live="polite"></p>
+  </form>
 
   {% if paged %}
     <p class="ledger-pointer">Older movements — this page continues the ledger below the rows you have already seen; use your browser's Back to return to newer movements.</p>

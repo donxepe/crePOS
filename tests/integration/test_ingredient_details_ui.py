@@ -49,6 +49,7 @@ and the route contract of contracts/pages.md §1/§2/§4:
         raises DomainError(NOT_FOUND) — RED until T005–T008 land.
 """
 
+import itertools
 import re
 from collections.abc import Iterator
 from pathlib import Path
@@ -58,6 +59,7 @@ from fastapi.testclient import TestClient
 
 from app.cli import seed_demo
 from app.main import create_app
+from app.units import DISPLAY_UNITS
 
 BASE_URL = "http://testserver"  # TestClient's own host: the Origin the guard accepts
 ORIGIN = {"Origin": BASE_URL}
@@ -247,7 +249,7 @@ def test_the_ledger_pages_fifty_rows_and_loads_strictly_older_on_request(session
     first_rows = _ledger_rows(session.get(f"/ingredients/{ingredient_id}", headers=HTML_ACCEPT).text)
     shown = [movement_id for movement_id, _ in first_rows]
     assert shown == expected[:PAGE_SIZE], "page one is the newest fifty, newest first"
-    assert all(newer > older for newer, older in zip(shown, shown[1:])), "rows must go strictly newer to older"
+    assert all(newer > older for newer, older in itertools.pairwise(shown)), "rows must go strictly newer to older"
 
     affordance = _load_older(session.get(f"/ingredients/{ingredient_id}", headers=HTML_ACCEPT).text)
     assert affordance is not None, "more rows than fit exist: the .load-older affordance must be present"
@@ -303,6 +305,75 @@ def test_an_unknown_id_is_the_not_found_envelope_for_non_html_callers(session: T
     assert body["error"]["code"] == "NOT_FOUND", (
         f"the standard envelope, got: {body!r}"
     )
+
+
+DETAILS_DISPLAY_FORM_RE = re.compile(
+    r'<form class="display" action="(/api/ingredients/(\d+))" data-method="PATCH" data-kind="display">(.*?)</form>',
+    re.DOTALL,
+)
+
+
+def test_the_details_page_always_shows_the_display_unit_form(session: TestClient):
+    """§2 display form / FR-004: the form is always visible on the details page, posting only `display_unit`."""
+    flour = _ingredient_by_name(session, "Flour")
+    ingredient_id = int(flour["id"])
+    page = session.get(f"/ingredients/{ingredient_id}", headers=HTML_ACCEPT).text
+    form = DETAILS_DISPLAY_FORM_RE.search(page)
+    assert form is not None, "the details page is the display unit's sole home (FR-004)"
+    action, form_id, body = form.groups()
+    assert action == f"/api/ingredients/{ingredient_id}" and form_id == str(ingredient_id), (
+        f"the form posts to the ingredient's own endpoint, got {action!r}"
+    )
+    assert set(re.findall(r'<select name="([a-z_]+)"', body)) == {"display_unit"}, (
+        "the display form must send only display_unit"
+    )
+    options = re.findall(r'<option value="([^"]+)"', body)
+    assert options == list(DISPLAY_UNITS[flour["unit_of_measure"]]), (
+        f"the options are the sub-units of the registered unit in the relocated markup's order, got {options}"
+    )
+    assert f'value="{flour["display_unit"]}" selected' in body, (
+        "the stored value is selected — the registered unit when no preference is set"
+    )
+    assert re.search(r'<p class="display-status" role="status"', body), "the form carries its status line"
+
+
+def test_the_stock_page_carries_no_display_unit_control(session: TestClient):
+    """§3 removed per row / FR-004: the toggle and the hidden form block are gone from /stock."""
+    page = session.get("/stock").text
+    assert "display-toggle" not in page, "the per-row disclosure toggle must be removed (FR-004)"
+    assert 'data-kind="display"' not in page, "no display form may survive on /stock rows (sole home: the details page)"
+
+
+def test_saving_a_display_unit_from_the_details_page_shows_it_everywhere_and_moves_no_stock(session: TestClient):
+    """§2 writes: a valid PATCH persists, both surfaces re-render in the new unit, no movement is written."""
+    flour = _ingredient_by_name(session, "Flour")
+    ingredient_id = int(flour["id"])
+    before = _movement_ids(session, ingredient_id)
+
+    updated = session.patch(f"/api/ingredients/{ingredient_id}", json={"display_unit": "g"}, headers=ORIGIN)
+    assert updated.status_code == 200, updated.text
+
+    page = session.get(f"/ingredients/{ingredient_id}", headers=HTML_ACCEPT).text
+    assert 'value="g" selected' in page, "the reload shows the new preference selected"
+    assert "10000 g" in page, "the balance line prints the stored balance in the new unit"
+    assert "10000 g" in session.get("/stock").text, "/stock renders the balance in the new unit too"
+    assert _movement_ids(session, ingredient_id) == before, "a display preference writes no movement (data-model)"
+
+
+def test_a_refused_display_unit_leaves_the_select_on_its_previous_value(session: TestClient):
+    """§2 writes / refusal unchanged: the endpoint's message is the refusal, the select reverts on reload."""
+    flour = _ingredient_by_name(session, "Flour")
+    ingredient_id = int(flour["id"])
+    before = _movement_ids(session, ingredient_id)
+
+    refused = session.patch(f"/api/ingredients/{ingredient_id}", json={"display_unit": "L"}, headers=ORIGIN)
+    assert refused.status_code == 400, refused.text
+    assert refused.json()["error"]["code"] == "VALIDATION_ERROR", refused.text
+    assert "display_unit" in refused.json()["error"]["message"], "the endpoint's refusal names the field"
+
+    page = session.get(f"/ingredients/{ingredient_id}", headers=HTML_ACCEPT).text
+    assert 'value="kg" selected' in page, "the select still holds the previous value after the refusal"
+    assert _movement_ids(session, ingredient_id) == before, "a refusal changes no stock and writes no movement"
 
 
 def test_an_ingredient_with_no_movements_shows_the_empty_state_and_no_figures(session: TestClient):

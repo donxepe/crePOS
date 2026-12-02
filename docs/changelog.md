@@ -2,6 +2,22 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## The stock page now fetches one global movement log (route wiring)
+
+`GET /stock` no longer builds a per-ingredient history map. The route calls the new
+`services/stock.py::global_movements` — one indexed newest-first query capped at the
+200 most recent movements across every ingredient — and passes that single list to
+the page. The old per-ingredient machinery (`ledger`, the batched compound SELECT,
+and their constants) is deleted; nothing outside the module referenced it.
+
+- **The log reads identically everywhere.** Rows go through the same `movement_fields`
+  formatter the API and the details page use, so the page cannot disagree with them
+  (SC-003/SC-004 parity).
+- **Markup lands next.** The page template still renders the old per-ingredient
+  history and is updated by T006; until that lands, `/stock` tests fail on the
+  template's `movements.get(...)` — the designed intermediate state between the
+  route swap (T005) and the template rewrite (T006).
+
 ## An ingredient's details page with its full movement ledger
 
 Each ingredient now has its own page at `/ingredients/{id}`, reached by clicking the

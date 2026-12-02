@@ -67,7 +67,7 @@
 
 ### Implementation for User Story 2
 
-- [ ] T009 [US2] In `src/app/ui/templates/stock.html` (line ~104), wrap `{{ row.name }}` inside `<td data-label="Ingredient" class="name">` as `<a href="/ingredients/{{ row.id }}">{{ row.name }}</a>` — exactly one link per row, no other markup changes to the table (research R4; FR-007 forbids touching the other columns)
+- [x] T009 [US2] In `src/app/ui/templates/stock.html` (line ~104), wrap `{{ row.name }}` inside `<td data-label="Ingredient" class="name">` as `<a href="/ingredients/{{ row.id }}">{{ row.name }}</a>` — exactly one link per row, no other markup changes to the table (research R4; FR-007 forbids touching the other columns)
 
 **Checkpoint**: `python -m pytest -q tests/integration/test_stock_overview.py tests/integration/test_ingredient_details_ui.py` green — every ingredient is one click from its details page.
 

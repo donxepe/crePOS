@@ -22,7 +22,8 @@
   gone (FR-004).
 
   Markup hooks kept in meaning (contracts/pages.md §4): `tr.stock-row` (+ `is-low`),
-  `td.name|quantity|minimum|status`, `form.movement-picker`/`form.edit-picker` with
+  `td.name|quantity|minimum|status` — `td.name` holds exactly one link to the
+  ingredient's details page (FR-006, T009), `form.movement-picker`/`form.edit-picker` with
   `input names exactly the endpoint payload keys, `details`/`ol.history`/`li.movement`
   with its span/time cells, `a.movement-item` linking every entry to its ingredient's
   details page (FR-006, research R6), and the server-computed counts line.
@@ -101,7 +102,7 @@
             {# `data-label` is presentation-only metadata for the restacked
                phone layout (research R5); the tests parse the class and the
                cell text, not the attribute order. #}
-            <td data-label="Ingredient" class="name">{{ row.name }}</td>
+            <td data-label="Ingredient" class="name"><a href="/ingredients/{{ row.id }}">{{ row.name }}</a></td>
             <td data-label="On hand" class="quantity">{{ row.display_quantity }} {{ row.display_unit }}</td>
             <td data-label="Minimum" class="minimum">{{ row.display_min_stock_quantity }} {{ row.display_unit }}</td>
             <td data-label="Status" class="status">

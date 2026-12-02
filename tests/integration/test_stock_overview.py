@@ -69,6 +69,7 @@ DEMO_PASSWORD = "kitchen-demo-password"
 # the class capture and the cell text are the contract, their attribute order is not.
 ROW_RE = re.compile(r'<tr class="stock-row([^"]*)"[^>]*>(.*?)</tr>', re.DOTALL)
 CELL_RE = re.compile(r'<td[^>]*class="([a-z-]+)"[^>]*>(.*?)</td>', re.DOTALL)
+TAG_RE = re.compile(r"<[^>]+>")
 
 
 @pytest.fixture()
@@ -98,10 +99,18 @@ def session(db_path, client) -> TestClient:
 
 
 def _rows(page: str) -> list[dict[str, str]]:
-    """The rendered rows as `{field: text}`, in the order the page prints them."""
+    """The rendered rows as `{field: text}`, in the order the page prints them.
+
+    T009 (US2) wraps the name cell in exactly one details link, so the row's
+    `name` is that link's text: tags are stripped from the name cell only. The
+    status cell keeps its markup because the badge classes are part of its
+    contract; the link itself is pinned separately by the T008 tests below.
+    """
     rows = []
     for row_classes, cells in ROW_RE.findall(page):
         fields = {field: text.strip() for field, text in CELL_RE.findall(cells)}
+        if "name" in fields:
+            fields["name"] = TAG_RE.sub("", fields["name"]).strip()
         rows.append({"classes": row_classes.strip(), **fields})
     return rows
 

@@ -891,3 +891,122 @@ def test_following_a_balance_row_name_link_opens_that_ingredient(session: TestCl
     ledger = re.search(r'<ol class="history">.*?</ol>', details.text, re.DOTALL)
     assert ledger is not None, "the details page renders no ledger for an ingredient with movements"
     assert f'data-movement-id="{movement_id}"' in ledger.group(0), "the recorded movement is missing from the ledger"
+
+
+# --- T010: US3 — FR-007 regression pin: the log replaces the panels, nothing else ---
+#
+# FR-007 pins that feature 007 touched only the history section: the balance
+# table's columns (ingredient, on hand, minimum, status), the low-stock badges,
+# the filter controls, and the movement-entry and minimum cards must render
+# exactly as they did before the global log arrived. `TestClient` runs no
+# JavaScript, so acceptance scenario 3 ("expanding reveals the list, collapsing
+# hides it") is pinned at the DOM level: the log's `<details>` carries no
+# `open` attribute — collapsed is the default, which is what hides the list —
+# while its `ol.history` rows stay in the markup, which is what an expand
+# reveals.
+
+THEAD_RE = re.compile(r"<thead>(.*?)</thead>", re.DOTALL)
+TH_RE = re.compile(r"<th[^>]*>(.*?)</th>", re.DOTALL)
+BADGE_RE = re.compile(r'<span class="badge (low|ok)"[^>]*>([^<]*)</span>')
+STOCK_FILTER_RE = re.compile(r'<input\b[^>]*id="stock-filter"[^>]*>')
+SUBMIT_RE = re.compile(r'<button type="submit">([^<]*)</button>')
+
+
+def test_the_balance_table_columns_and_low_stock_badges_are_unchanged(session: TestClient):
+    """FR-007 / scenario 2: the four columns and the server-decided badges survive the log rewrite."""
+    page = session.get("/stock").text
+
+    thead = THEAD_RE.search(page)
+    assert thead is not None, "the balance table lost its header row"
+    headers = [" ".join(text.split()) for text in TH_RE.findall(thead.group(1))]
+    assert headers == ["Ingredient", "On hand", "Minimum", "Status"], f"the columns changed: {headers}"
+
+    rows = _rows(page)
+    assert rows, "the balance table printed no rows"
+    low_by_name = {
+        item["name"]: Decimal(item["quantity"]) < Decimal(item["min_stock_quantity"])
+        for item in session.get("/api/ingredients?low_stock=all").json()
+    }
+    for row in rows:
+        cells = [field for field in row if field != "classes"]
+        assert cells == ["name", "quantity", "minimum", "status"], (
+            f"row {row.get('name')!r} has the cells {cells}, not the pinned four in order"
+        )
+        badges = BADGE_RE.findall(row["status"])
+        assert len(badges) == 1, f"exactly one badge per status cell, found {badges!r}"
+        badge_class, badge_text = badges[0]
+        is_low = "is-low" in row["classes"]
+        assert is_low == low_by_name[row["name"]], (
+            f"the is-low class for {row['name']!r} disagrees with the stored figures"
+        )
+        assert badge_class == ("low" if is_low else "ok"), (
+            f"badge class for {row['name']!r} must follow the stored figures, got {badge_class!r}"
+        )
+        assert badge_text == ("Low stock" if is_low else "Enough"), (
+            f"badge text for {row['name']!r}: {badge_text!r}"
+        )
+
+
+def test_the_filter_controls_and_both_entry_cards_are_unchanged(session: TestClient):
+    """FR-007: the name filter, the low-stock toggle, and the movement/minimum cards keep their markup."""
+    page = session.get("/stock").text
+
+    filter_tag = STOCK_FILTER_RE.search(page)
+    assert filter_tag is not None, "the #stock-filter control is gone"
+    tag = filter_tag.group(0)
+    assert 'type="search"' in tag, f"the name filter must stay a search input: {tag}"
+    assert "name=" not in tag, f"the filter must never become a write field: {tag}"
+    low_only = LOW_ONLY_RE.search(page)
+    assert low_only is not None, "the low-stock toggle is gone"
+    assert 'type="checkbox"' in low_only.group(0) and "name=" not in low_only.group(0), (
+        f"the toggle must stay a nameless checkbox: {low_only.group(0)}"
+    )
+
+    cards = MOVEMENT_CARD_RE.findall(page)
+    assert len(cards) == 1, "exactly one movement-entry card"
+    body = cards[0]
+    assert '<select id="movement-ingredient"' in body and '<select id="movement-type"' in body, (
+        "the movement card lost its ingredient/type pickers"
+    )
+    type_select = TYPE_SELECT_RE.search(body)
+    assert type_select is not None, "the movement card lost its type select"
+    assert TYPE_OPTION_RE.findall(type_select.group(1)) == ["receipts", "waste", "corrections"], (
+        "the movement kinds changed"
+    )
+    groups = FIELD_GROUP_RE.findall(body)
+    assert [kind for kind, _ in groups] == ["receipts", "waste", "corrections"], f"field groups: {groups}"
+    for kind, inner in groups:
+        assert set(INPUT_RE.findall(inner)) == CONTRACT_FIELDS[kind], (
+            f"the {kind} field group no longer carries exactly the endpoint payload keys"
+        )
+    assert "Record movement" in SUBMIT_RE.findall(body), "the movement card lost its submit button"
+
+    edits = EDIT_CARD_RE.findall(page)
+    assert len(edits) == 1, "exactly one minimum card"
+    edit_body = edits[0]
+    assert '<select id="edit-ingredient"' in edit_body, "the minimum card lost its ingredient picker"
+    assert 'name="min_stock_quantity"' in edit_body, "the minimum card lost its minimum field"
+    assert EDIT_OPTION_RE.findall(edit_body), "the minimum picker lists no ingredients"
+    assert "Save minimum" in SUBMIT_RE.findall(edit_body), "the minimum card lost its submit button"
+
+
+def test_the_collapsed_log_holds_its_history_in_the_markup_for_expand_and_collapse(session: TestClient):
+    """FR-007 / scenario 3 at the DOM level: no `open` hides the list, the rows in the markup reveal it."""
+    butter_id = next(i["id"] for i in session.get("/api/ingredients?low_stock=all").json() if i["name"] == "Butter")
+    movement_id = _record(session, "receipts", butter_id, {"quantity": "1.000", "total_cost": "5.00"})
+
+    page = session.get("/stock").text
+    tag = DETAILS_TAG_RE.search(page)
+    assert tag is not None, "the log is a <details> directly after <h2>Movement log</h2>"
+    assert not re.search(r"\bopen\b", tag.group(1)), (
+        f"the log must be collapsed by default — no `open`: <details{tag.group(1)}>"
+    )
+    section = MOVEMENT_LOG_RE.search(page)
+    assert section is not None, "the movement log section is gone"
+    history = HISTORY_RE.search(section.group(1))
+    assert history is not None, "the collapsed log dropped its ol.history from the markup"
+    printed = MOVEMENT_RE.findall(history.group(1))
+    assert printed, "expanding must reveal movement rows; the collapsed DOM holds none"
+    assert movement_id in {int(move_id) for move_id, _, _ in printed}, (
+        "the recorded movement must sit in the collapsed log's DOM so expanding reveals it"
+    )

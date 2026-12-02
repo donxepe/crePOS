@@ -81,7 +81,7 @@
 
 ### Tests for User Story 3
 
-- [ ] T010 [US3] Extend `tests/integration/test_stock_overview.py` with regression assertions pinning FR-007: the balance-table columns (ingredient, on hand, minimum, status), low-stock badges, the `#stock-filter` filter control, and the movement-entry / minimum cards are unchanged; the movement-log `<details>` has no `open` attribute while its `ol.history` is present in the markup (revealed on expand, hidden when collapsed)
+- [x] T010 [US3] Extend `tests/integration/test_stock_overview.py` with regression assertions pinning FR-007: the balance-table columns (ingredient, on hand, minimum, status), low-stock badges, the `#stock-filter` filter control, and the movement-entry / minimum cards are unchanged; the movement-log `<details>` has no `open` attribute while its `ol.history` is present in the markup (revealed on expand, hidden when collapsed)
 
 ### Implementation for User Story 3
 

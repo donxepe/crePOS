@@ -86,7 +86,7 @@
 ### Implementation for User Story 3
 
 - [ ] T011 [US3] Dead-code removal per research R5: in `src/app/ui/static/app.js` delete the `article.item[data-ingredient-id]` selectors from `unitOf` (line ~181), `highlightSelector` (lines ~688–697), and `applyStockVisibility` (line ~779) — keep every `tr.stock-row`/`tr.balance-row` selector — and update the header docstring (line ~62) that documents `article.item`; in `src/app/ui/static/app.css` delete the now-dead rules `.item` (line ~366), `.item h3` (line ~284), `.item h3 .balance` (line ~384), and `.badge.older` (line ~415) after confirming no template or JS still references them (verified: `stock.html` was the only template use)
-- [ ] T012 [US3] Re-measure `/stock`'s rendered document height at the same seed scale as T001 and confirm it is ≤ the recorded SC-003 baseline (quickstart.md)
+- [X] T012 [US3] Re-measure `/stock`'s rendered document height at the same seed scale as T001 and confirm it is ≤ the recorded SC-003 baseline (quickstart.md)
 
 **Checkpoint**: All three user stories independently functional; overview visually unchanged with the log collapsed.
 

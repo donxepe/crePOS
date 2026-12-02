@@ -331,6 +331,191 @@ def test_a_recorded_movement_is_printed_with_the_exact_stored_quantity_user_and_
     assert api_rows[0]["type"] == "CORRECTION" and printed[0]["quantity"] == "-0.250 kg"
 
 
+# --- T003: US1 — the global movement log (FR-001..FR-004, FR-008; R1) ---
+#
+# RED until T004–T006 ship the single collapsed log: every check below reads the
+# one `ol.history` inside `<h2>Movement log</h2><details>`, which the current
+# per-ingredient panels do not provide.
+
+DETAILS_TAG_RE = re.compile(r"<h2>Movement log</h2>\s*<details\b([^>]*)>")
+LOAD_OLDER_RE = re.compile(r'<a class="load-older" href="([^"]+)">')
+
+
+def _record(session: TestClient, kind: str, ingredient_id: int, payload: dict[str, str]) -> int:
+    """Book a movement through the contract endpoint and return its stored id."""
+    response = session.post(f"/api/ingredients/{ingredient_id}/{kind}", json=payload, headers=ORIGIN)
+    assert response.status_code == 201, response.text
+    return int(response.json()["id"])
+
+
+def _api_ledger(session: TestClient) -> list[dict[str, object]]:
+    """Every movement the API reports, merged across ingredients, newest-first.
+
+    Each row carries the ingredient it belongs to (`ingredient_name`,
+    `ingredient_href`) so the global log's per-entry fields can be checked
+    against stored data rather than scraped text.
+    """
+    rows: list[dict[str, object]] = []
+    for item in session.get("/api/ingredients?low_stock=all").json():
+        for row in session.get(f"/api/ingredients/{item['id']}/movements").json():
+            row["ingredient_name"] = item["name"]
+            row["ingredient_href"] = f"/ingredients/{item['id']}"
+            rows.append(row)
+    rows.sort(key=lambda row: row["id"], reverse=True)
+    return rows
+
+
+def test_the_global_log_prints_every_movement_once_newest_first_with_full_fields(session: TestClient):
+    """FR-001/FR-003/FR-004: one log over all ingredients, exactly once, id DESC, full fields.
+
+    Movements of every kind are booked across several ingredients — a priced
+    receipt with a supplier, an unpriced waste with a reason, a correction with
+    no reason, and a receipt priced by total cost — so the log must show priced
+    and unpriced entries, entries with and without a source reference, and rows
+    from several ingredients, interleaved in one global order. The per-ingredient
+    "Movement history" section is gone (FR-004).
+    """
+    api_items = {item["name"]: item for item in session.get("/api/ingredients?low_stock=all").json()}
+    flour_id = api_items["Flour"]["id"]
+    milk_id = api_items["Milk"]["id"]
+    butter_id = api_items["Butter"]["id"]
+    sugar_id = api_items["Sugar"]["id"]
+
+    _record(session, "receipts", flour_id, {"quantity": "2.000", "unit_cost": "1.20", "supplier": "Mill"})
+    _record(session, "waste", milk_id, {"quantity": "0.500", "reason": "sour"})
+    _record(session, "corrections", butter_id, {"delta": "-0.250"})
+    _record(session, "receipts", sugar_id, {"quantity": "1.000", "total_cost": "3.00"})
+
+    page = session.get("/stock").text
+    printed = _log(page)
+    expected = _api_ledger(session)
+
+    assert printed, "the log must print the kitchen's movements"
+    ids = [line["id"] for line in printed]
+    assert len(ids) == len(set(ids)), "no movement is printed twice"
+    assert ids == sorted(ids, reverse=True), "the log is strictly newest-first (id DESC)"
+    assert ids == [row["id"] for row in expected], (
+        "the log holds every movement in the kitchen exactly once — across all ingredients, not per panel"
+    )
+
+    by_id = {row["id"]: row for row in expected}
+    for line in printed:
+        row = by_id[line["id"]]
+        assert line["item"] == row["ingredient_name"], f"movement {row['id']}: entry must name its ingredient (FR-001)"
+        assert line["item_href"] == row["ingredient_href"], (
+            f"movement {row['id']}: the ingredient name must link to its details page (R6)"
+        )
+        assert line["type"] == row["type"]
+        assert line["quantity"] == f"{row['display_quantity_signed']} {row['display_unit']}", (
+            f"movement {row['id']}: signed quantity with unit"
+        )
+        assert line["user"] == row["user"]["display_name"], f"movement {row['id']}: who recorded it (FR-003)"
+        assert line["time"] == row["created_at"], f"movement {row['id']}: the stored timestamp"
+        if row["price_unknown"]:
+            assert line["cost"] == "no price recorded", f"movement {row['id']}: unpriced entries say so"
+        else:
+            assert line["cost"] == f"{row['unit_cost']} EUR at entry", f"movement {row['id']}: unit cost as stored"
+        if row["source_ref"]:
+            assert line["ref"] == row["source_ref"], f"movement {row['id']}: the source reference is printed"
+        else:
+            assert "ref" not in line, f"movement {row['id']} has no source_ref: the field must be absent, not empty"
+
+    # FR-004: the removed section leaves nothing behind — no heading, no panels.
+    assert "Movement history" not in page, "the per-ingredient history heading is gone (FR-004)"
+    assert '<article class="item"' not in page, "the per-ingredient history panels are gone (FR-004)"
+
+
+def test_the_movement_log_is_collapsed_by_default(session: TestClient):
+    """FR-002: the log's `<details>` carries no `open` attribute; the rows stay in the DOM."""
+    butter_id = next(i["id"] for i in session.get("/api/ingredients?low_stock=all").json() if i["name"] == "Butter")
+    _record(session, "waste", butter_id, {"quantity": "0.100", "reason": "spilled"})
+
+    page = session.get("/stock").text
+    tag = DETAILS_TAG_RE.search(page)
+    assert tag, "the log is a <details> directly after <h2>Movement log</h2>"
+    assert not re.search(r"\bopen\b", tag.group(1)), f"the log must be collapsed by default: <details{tag.group(1)}>"
+    assert MOVEMENT_LOG_RE.search(page).group(1).count("<details") == 1, "one disclosure for the whole log"
+    assert _log(page), "the rows stay in the markup so expanding reveals them"
+
+
+@pytest.fixture()
+def zero_movement_session(db_path, client) -> TestClient:
+    """A logged-in kitchen with one ingredient and zero movements (FR-008)."""
+    init_database(db_path, login_name=DEMO_LOGIN, display_name="Chef", password=DEMO_PASSWORD)
+    login = client.post(
+        "/auth/login", json={"login_name": DEMO_LOGIN, "password": DEMO_PASSWORD}, headers=ORIGIN
+    )
+    assert login.status_code == 200, login.text
+    created = client.post(
+        "/api/ingredients", json={"name": "Pepper", "unit_of_measure": "kg"}, headers=ORIGIN
+    )
+    assert created.status_code == 201, created.text
+    return client
+
+
+def test_a_kitchen_with_no_movements_prints_an_empty_state_naming_the_first_action(
+    zero_movement_session: TestClient,
+):
+    """FR-008: zero movements renders a clear empty state naming the first action, not a blank list."""
+    page = zero_movement_session.get("/stock").text
+    section = MOVEMENT_LOG_RE.search(page)
+    assert section, "the stock page must offer a global movement log inside a <details>"
+    assert not MOVEMENT_RE.search(section.group(1)), "no movement rows without movements"
+    assert '<p class="empty">' in section.group(1), "the empty state follows the page's empty-state convention"
+    text = TAG_RE.sub(" ", section.group(1)).lower()
+    for action in ("receipt", "waste", "correction"):
+        assert action in text, f"the empty state must name the first action — record a {action} (FR-008)"
+
+
+def test_the_log_is_capped_at_the_newest_200_and_older_rows_stay_on_the_details_page(session: TestClient):
+    """R1: >200 movements → exactly the newest 200 print; older ones stay reachable per ingredient.
+
+    205 corrections are booked on Butter on top of the seeded receipts, so the
+    kitchen holds 209 movements. The log prints the newest 200; the oldest
+    movement in the kitchen (Flour's seeded receipt) is absent from the log but
+    printed on Flour's details page, and the oldest Butter correction — also
+    below the cap — is reached by following the details page's `load-older`
+    pagination to the end of Butter's ledger.
+    """
+    api_items = {item["name"]: item for item in session.get("/api/ingredients?low_stock=all").json()}
+    flour_id = api_items["Flour"]["id"]
+    butter_id = api_items["Butter"]["id"]
+
+    first_butter_correction = _record(session, "corrections", butter_id, {"delta": "0.001", "reason": "tick"})
+    for _ in range(204):
+        _record(session, "corrections", butter_id, {"delta": "0.001", "reason": "tick"})
+
+    printed = _log(session.get("/stock").text)
+    ids = [line["id"] for line in printed]
+    assert len(ids) == 200, f"the log prints exactly the newest 200 movements, got {len(ids)}"
+    assert len(set(ids)) == 200, "no movement is printed twice"
+    assert ids == sorted(ids, reverse=True), "the capped log stays strictly newest-first"
+    assert first_butter_correction not in ids, "the oldest Butter correction is below the cap"
+
+    # The oldest movement in the kitchen is Flour's seeded receipt (seeded first).
+    flour_oldest = session.get(f"/api/ingredients/{flour_id}/movements").json()[0]["id"]
+    assert flour_oldest not in ids, "the kitchen's oldest movement is below the cap"
+    flour_page = session.get(f"/ingredients/{flour_id}").text
+    assert f'data-movement-id="{flour_oldest}"' in flour_page, (
+        "the oldest movement is still reachable on its ingredient's details page (R1)"
+    )
+
+    # Butter's own oldest movement sits past the cap too: walk its details
+    # ledger via `load-older` to the terminus and find it there.
+    url = f"/ingredients/{butter_id}"
+    found = False
+    for _ in range(10):
+        details = session.get(url)
+        assert details.status_code == 200, details.text
+        if f'data-movement-id="{first_butter_correction}"' in details.text:
+            found = True
+            break
+        link = LOAD_OLDER_RE.search(details.text)
+        assert link, "the details ledger must offer a way to older movements until its end"
+        url = link.group(1)
+    assert found, "the oldest Butter correction stays reachable via details-page pagination (R1)"
+
+
 # --- T010: the name filter and the low-stock toggle (research R11; FR-010, FR-013) ---
 
 FILTER_INPUT_RE = re.compile(r'<input\b[^>]*type="search"')

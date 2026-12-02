@@ -16,24 +16,24 @@
   `/api/ingredients/{id}/{kind}` from that choice — still the T021 endpoints, so
   the page has no second write path (INV-1). Setting a minimum is a single
   "Set a minimum" card posting `PATCH /api/ingredients/{id}` (the same call a
-  script uses). The movement history stays per ingredient: it is stored data, not
-  an entry form, and every ledger line is printed exactly as the API returns it
-  (FR-003, FR-005, SC-002).
+  script uses). The movement log is one global list — the newest movements across
+  every ingredient, newest first — printed exactly as the API returns them
+  (FR-001..FR-005, SC-002); the per-ingredient history panels it replaces are
+  gone (FR-004).
 
   Markup hooks kept in meaning (contracts/pages.md §4): `tr.stock-row` (+ `is-low`),
   `td.name|quantity|minimum|status`, `form.movement-picker`/`form.edit-picker` with
-  input names exactly the endpoint payload keys, `article.item[data-ingredient-id]`
-  carrying the history, `details`/`ol.history`/`li.movement` with its span/time cells,
-  and the server-computed counts line. The item head's `<a href="/ingredients/{id}">`
-  is feature 006's one click into the ledger page (FR-006) — the only markup this
-  feature adds to `/stock`. `data-label` on the cells is presentation-only
+  `input names exactly the endpoint payload keys, `details`/`ol.history`/`li.movement`
+  with its span/time cells, `a.movement-item` linking every entry to its ingredient's
+  details page (FR-006, research R6), and the server-computed counts line.
+  `data-label` on the cells is presentation-only
   metadata for the restacked phone layout (research R5); tests never assert on it.
 
   Changes pinned by T010 (research R6, R11):
-  - `<details open>` only when the item is below its minimum; collapsed items keep
-    every movement `<li>` in the DOM — collapsed is a visibility state (R6).
+  - the movement log's `<details>` is collapsed by default — no `open` attribute —
+    and keeps every movement `<li>` in the DOM; expanding reveals them (FR-002, R6).
   - a `#stock-filter` search input; `app.js` toggles `hidden` on non-matching rows
-    and history panels and never touches the server-computed counts line (R11).
+    and never touches the server-computed counts line (R11).
   - decimal fields keep `type="text" inputmode="decimal"` (research R13): the
     numeric keypad without `type="number"` rejecting the stored decimal strings.
   - the empty state names the first action (FR-021) instead of an empty table.
@@ -73,15 +73,15 @@
 
   {% if rows %}
     {# Client-side name filter (FR-010, R11). No `name` attribute: it is not part
-       of any write path — app.js only toggles `hidden` on rows and history panels. #}
+       of any write path — app.js only toggles `hidden` on the balance rows. #}
     <label>
       Filter ingredients
       <input id="stock-filter" type="search" placeholder="Filter by name" autocomplete="off">
     </label>
 
     {# Presentation only, like the name filter above: no `name` attribute, so it is
-       never part of a write path — app.js only toggles `hidden` on the history
-       panels and balance rows (research R11). #}
+       never part of a write path — app.js only toggles `hidden` on the balance rows
+       (research R11). #}
     <label>
       <input id="low-stock-only" type="checkbox"> Show only low stock
     </label>
@@ -180,41 +180,38 @@
       <p class="edit-status" role="status" hidden></p>
     </form>
 
-    <h2>Movement history</h2>
-    {% for row in rows %}
-      <article class="item" data-ingredient-id="{{ row.id }}">
-        <h3><a href="/ingredients/{{ row.id }}">{{ row.name }}</a> <span class="balance">{{ row.display_quantity }} {{ row.display_unit }} on hand</span></h3>
-
-        {% set history = movements.get(row.id, []) %}
-        {% set total = totals.get(row.id, 0) %}
-        {# R6: open only for items below their minimum, so a cook on a phone does
-           not scroll through 20 history rows to reach the next item.
-           The <li> rows stay in the DOM either way (FR-003: history is never
-           silently rewritten). #}
-        <details{% if row.is_low_stock %} open{% endif %}>
-          <summary>History — {{ total }} movement(s); the sum of these quantities is the balance above</summary>
-          {% if history %}
-            <ol class="history">
-              {% for move in history %}
-                <li class="movement" data-movement-id="{{ move.id }}" data-type="{{ move.type }}">
-                  <span class="movement-type">{{ move.type }}</span>
-                  <span class="movement-quantity">{{ move.display_quantity_signed }} {{ move.display_unit }}</span>
-                  <span class="movement-cost">{% if move.price_unknown %}no price recorded{% else %}{{ move.unit_cost }} {{ currency }} at entry{% endif %}</span>
-                  <span class="movement-user">{{ move.user.display_name }}</span>
-                  <time class="movement-time">{{ move.created_at }}</time>
-                  {% if move.source_ref %}<span class="movement-ref">{{ move.source_ref }}</span>{% endif %}
-                </li>
-              {% endfor %}
-            </ol>
-            {% if total > history | length %}
-              <p class="older">…and {{ total - (history | length) }} older movement(s): <a href="/api/ingredients/{{ row.id }}/movements">full ledger</a></p>
-            {% endif %}
-          {% else %}
-            <p class="empty">No movements recorded yet — every receipt, waste or correction will appear here with who entered it and when.</p>
-          {% endif %}
-        </details>
-      </article>
-    {% endfor %}
+    {# One global log, not a panel per ingredient (feature 007, FR-001..FR-004):
+       the newest movements across every ingredient, newest first, each printed
+       exactly once. Rows come from `services/stock.py::global_movements`,
+       formatted by the same `movement_fields` the API and the details page use,
+       so the page cannot disagree with either (SC-003). Collapsed by default
+       (FR-002): every `<li>` stays in the DOM and expanding reveals them. Each
+       entry names its ingredient as a link to that ingredient's details page
+       (research R6), where its full ledger lives — the log is capped at the
+       newest 200 movements (research R1). #}
+    <h2>Movement log</h2>
+    <details>
+      <summary>{{ movements | length }} movement(s), newest first across every ingredient</summary>
+      {% if movements %}
+        <ol class="history">
+          {% for move in movements %}
+            <li class="movement" data-movement-id="{{ move.id }}" data-type="{{ move.type }}">
+              <span class="movement-item"><a href="/ingredients/{{ move.ingredient_id }}">{{ move.name }}</a></span>
+              <span class="movement-type">{{ move.type }}</span>
+              <span class="movement-quantity">{{ move.display_quantity_signed }} {{ move.display_unit }}</span>
+              <span class="movement-cost">{% if move.price_unknown %}no price recorded{% else %}{{ move.unit_cost }} {{ currency }} at entry{% endif %}</span>
+              <span class="movement-user">{{ move.user.display_name }}</span>
+              <time class="movement-time">{{ move.created_at }}</time>
+              {% if move.source_ref %}<span class="movement-ref">{{ move.source_ref }}</span>{% endif %}
+            </li>
+          {% endfor %}
+        </ol>
+      {% else %}
+        {# FR-008: the empty state names the first action, like the no-ingredients
+           state below — the "Record a movement" card above is that action. #}
+        <p class="empty">No movements recorded yet — use the "Record a movement" card above to book a receipt, waste or correction: every entry will appear here, newest first, with who recorded it and when.</p>
+      {% endif %}
+    </details>
   {% else %}
     {# FR-021: the empty state names the first action rather than showing a
        blank table. The "Add an ingredient" form above is that action; it posts

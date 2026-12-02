@@ -434,7 +434,7 @@ def test_the_movement_log_is_collapsed_by_default(session: TestClient):
     tag = DETAILS_TAG_RE.search(page)
     assert tag, "the log is a <details> directly after <h2>Movement log</h2>"
     assert not re.search(r"\bopen\b", tag.group(1)), f"the log must be collapsed by default: <details{tag.group(1)}>"
-    assert MOVEMENT_LOG_RE.search(page).group(1).count("<details") == 1, "one disclosure for the whole log"
+    assert MOVEMENT_LOG_RE.search(page).group(0).count("<details") == 1, "one disclosure for the whole log"
     assert _log(page), "the rows stay in the markup so expanding reveals them"
 
 

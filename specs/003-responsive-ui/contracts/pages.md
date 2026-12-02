@@ -17,8 +17,11 @@ Origin rule, same cookie attributes. Everything below is additive to it.
 | `GET /recipes/{id}` | yes | as above, `next=/recipes/{id}`; unknown id → page states the dish is unknown | recipe editor |
 | `GET /production` | yes | as above, `next=/production` | production page |
 | `GET /reports` | yes | as above, `next=/reports` (query string preserved) | reports page |
+| `GET /ingredients/{ingredient_id}` | yes | as above, `next=/ingredients/{ingredient_id}`; unknown id → shared unknown-item page (`Accept` includes `text/html`) or `404` `NOT_FOUND` envelope (other Accepts) | ingredient details page |
 
 `GET /static/app.css` and `GET /static/app.js` need no session and are cacheable.
+
+`GET /ingredients/{id}` takes a `before` cursor: `?before=<positive integer movement id>` names the last movement already shown, and the page renders strictly older movements. Absent ⇒ newest page. A malformed value (non-numeric, ≤ 0) degrades to the newest page rather than erroring: rendered links only ever contain valid ids, and a consult-only ledger must never dead-end on a hand-typed URL. The API endpoint's strict `VALIDATION_ERROR` response is untouched (different surface).
 
 The `Accept` negotiation is the whole change to auth behaviour (research R2): a request
 that does not ask for HTML — including every API client and every existing test request,
@@ -65,10 +68,13 @@ presentation-only.
 | stock | `tr.stock-row` (+ `is-low` on the row), `td.name`, `td.quantity`, `td.minimum`, `td.status`, `.badge.low` / `.badge.ok` | one balance row per ingredient, low items first |
 | stock | `form.movement-picker[data-kind="movement"]` with a nameless `.ingredient-picker` (options carry `data-unit`) and a `.movement-type-picker` (`receipts`, `waste`, `corrections`), plus `.movement-fields[data-type]` groups whose input names are exactly that endpoint's fields | one movement card, not one per ingredient: `app.js` builds `POST /api/ingredients/{id}/{kind}` from the chosen ingredient and kind, so the page still writes through the API and never a page-only route |
 | stock | `form.edit-picker[data-method="PATCH"][data-kind="edit"]` with a nameless `.ingredient-picker` (options carry `data-min`) carrying only `input[name=min_stock_quantity]` | the reorder level is editable after the ingredient exists; `app.js` builds `PATCH /api/ingredients/{id}` from the chosen ingredient and fills the field with its stored minimum; a PATCH writes no movement |
-| stock | `form.display[action="/api/ingredients/{id}"][data-method="PATCH"]` carrying only `select[name=display_unit]`, behind `.display-toggle`/`.display-forms` | the preferred display unit (a sub-unit of the registered unit) is editable from the shelf; a PATCH changes only rendering, writes no movement and moves no stock |
+| ingredient details | `form.display[action="/api/ingredients/{id}"][data-method="PATCH"][data-kind="display"]` carrying only `select[name=display_unit]` and `.display-status[role="status"]` | the preferred display unit (a sub-unit of the registered unit) is editable on the ingredient's details page — its sole home; a PATCH changes only rendering, writes no movement and moves no stock |
 | stock | `form.new-ingredient[action="/api/ingredients"]` with `input[name=name]`, `select[name=unit_of_measure]`, `input[name=min_stock_quantity]` | ingredient creation from the page, posting to the API |
 | stock | `article.item[data-ingredient-id]` holding `details` (+ `open` only when the item is below minimum), `ol.history`, `li.movement[data-movement-id][data-type]` with `span.movement-type`, `span.movement-quantity`, `span.movement-cost`, `span.movement-user`, `time.movement-time`, `span.movement-ref` | the ledger behind the balance, one history panel per ingredient, newest 20, rest linked |
 | stock | text `"{n} item(s) on file, {m} item(s) below minimum"` | server-computed counts, never recomputed client-side |
+| stock | `td.name` wraps the ingredient name in exactly one `<a href="/ingredients/{id}">` | one click from any stock row to its details page (FR-006); all other row markup unchanged |
+| ingredient details | `article.item[data-ingredient-id]` wrapper; ledger rows with the same classes as `/stock`'s movement `<li>`s (`li.movement[data-movement-id][data-type]`, `span.movement-type`, `span.movement-quantity`, `span.movement-cost`, `span.movement-user`, `time.movement-time`, `span.movement-ref`) | shared row semantics, so the page and the shelf print identical figures (SC-003) |
+| ingredient details | `.load-older` link (the only pagination control); its `href` is `/ingredients/{id}?before=<last shown id>` | paging affordance; present only when a further row exists, gone at the terminus (FR-002) |
 | recipes | `tr.dish[data-recipe-id]`, `td.count`, `td.money`; `article.version.is-current[data-version]`; `form.recipe[action][data-method]`; `div.line` with `select[name=ingredient]` and `input[name=quantity]`; the picker's `optgroup[data-kind]` ∈ `ingredient`, `recipe` | catalogue, current version, editor, one row per line — a line may nest a dish, whose `<optgroup>` tells `app.js` to send `recipe_id` instead of `ingredient_id` (feature 004) |
 | production | `form.production[action="/api/production"][data-method="POST"]`, `select[name=recipe_id][data-batch]`, `input[name=plates]`, `ul.shortfall`; `tr.balance-row[data-ingredient-id]`; `article.run[data-entry-id]` with `tr.run-line` cells and `a[href="/api/production"]` | run form, deduction preview, shortfall list, balances, recent runs |
 | reports | `tr.dish-row[data-recipe-id]` with `td.money` and `td.negative`; `form.window[method=get][action=/reports]` with `input[name=from|to][type=date]`; preset links `/reports?from=…&to=…`; `tr.production-row[data-dish]`, `tr.waste-row[data-item]`, `div.figure[data-type]`, `tr.stock-value-row[data-item]`, `span.badge.unpriced`, `time.movement-time` | dish costs, window, period figures, stock value |
@@ -128,3 +134,27 @@ A successful submission clears any stored entry for that page.
   handles credentials beyond posting the sign-in form.
 - `GET /stock` stays under 500 ms p95 at 10 concurrent staff sessions
   (`tests/integration/test_performance.py:600-603`).
+
+## 9. Ingredient details page contract (`GET /ingredients/{id}`)
+
+| Item | Contract |
+|---|---|
+| Shell | exactly the shared shell (§2): viewport meta, one stylesheet `/static/app.css`, one deferred `/static/app.js`, marked nav, one `<h1>` (the ingredient name), page title `Ingredient — crePOS`, message region `role="status"` |
+| Balance line | name + current stored balance as `get_ingredient_row` formats it (same string `/stock` prints for the row) — no computed figure appears on this page (FR-003/SC-002) |
+| Ledger rows | each movement exactly as `movement_row` renders it today: type, signed quantity with sign cue, who entered it, when (local time), cost or price-unknown marker, source ref; newest first, 50 per page (`DETAILS_PAGE_SIZE = 50`) |
+| Older affordance | single link **`Load older movements`** → `/ingredients/{id}?before=<id of last rendered row>` iff the probe fetch returned a further row; it disappears at the terminus — checked per fetch, never from a stored count (FR-002) |
+| Empty ledger | `p.empty` naming the first action: record a movement for this ingredient in the shared card on `/stock`, with a link there (shared empty-state convention, FR-002) |
+| Display form | one always-visible `<form class="display" action="/api/ingredients/{id}" data-method="PATCH" data-kind="display">`: select `name="display_unit"` whose options are the applicable sub-units of the ingredient's registered unit (same option set and order as the relocated `/stock` markup), selected option = stored `display_unit` (registered unit when unset), submit, and `.display-status[role="status"]` |
+| Writes | no page-only write route (INV-1): the form is the only writer on this page and posts to the existing endpoint with body `{"display_unit": <str>}`; on refusal the status line carries the endpoint's message and the select keeps its previous value after reload |
+
+## 10. Unknown-item page
+
+The unknown-item page is a shared surface: an unknown id answers with a page that
+states the item is unknown and links back, instead of a raw 404 (parity with
+`GET /recipes/{id}`, which uses `recipe_unknown.html`).
+
+| Item | Contract |
+|---|---|
+| Shell/nav | identical shell (§2), same navigation, title states the id is unknown |
+| Body | states that ingredient `{id}` is not known; links back to `/stock` |
+| Status | `404` for HTML requests on an unknown id; other Accepts get the standard `NOT_FOUND` envelope |

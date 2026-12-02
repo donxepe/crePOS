@@ -914,20 +914,6 @@
     sync();
   }
 
-  // Display-unit disclosure: the display unit is a per-ingredient rendering
-  // preference, so it stays a collapsed toggle on each history panel. The server
-  // starts it closed; this only flips `hidden` and `aria-expanded`. No figure is
-  // computed or re-read here.
-  for (const button of document.querySelectorAll(".display-toggle")) {
-    const forms = button.nextElementSibling;
-    if (!forms || !forms.classList.contains("display-forms")) continue;
-    button.addEventListener("click", () => {
-      const expanded = button.getAttribute("aria-expanded") === "true";
-      button.setAttribute("aria-expanded", expanded ? "false" : "true");
-      forms.hidden = expanded;
-    });
-  }
-
   // Deduction preview: show only the selected dish's lines (FR-014, FR-012).
   // Presentation only — every figure is server-rendered; this only toggles `hidden`
   // on the `article.preview[data-recipe-id]` blocks when the dish picker changes.

@@ -74,6 +74,7 @@ The pages:
 | `/` | dashboard: links to the four screens (no session required; the Backup status section below the links is a placeholder — the backup feature is not wired up yet) |
 | `/signin` | the sign-in form; every other page sends you here when you are not signed in |
 | `/stock` | balances, the low-stock badge, add/edit forms, and the receipt / waste / correction forms |
+| `/ingredients/{id}` | one ingredient's details page: its full movement ledger (50 per page, with a "Load older movements" link), the balance, and the display-unit change form |
 | `/recipes` | the dish catalog, the new-dish form, one dish's editor and version history |
 | `/production` | log a run, see what previous runs took out of stock |
 | `/reports` | dish costs and margins, the period summary, the value of the shelf |
@@ -182,7 +183,7 @@ curl -b cookies.txt -X PATCH http://127.0.0.1:8000/api/ingredients/5 \
 
 ### Change the display unit
 
-Every item on `/stock` has a **Change display unit** toggle. An ingredient is
+On the ingredient's details page (`/ingredients/{id}`) there is a **Change display unit** form. An ingredient is
 registered in one fixed unit (kg, L or pieces) that never changes — it is what
 stock is stored and priced in — but you can choose a smaller unit to *show* its
 quantities in: grams for a kg item, millilitres for an L item. This is rendering
@@ -202,10 +203,11 @@ curl -b cookies.txt -X PATCH http://127.0.0.1:8000/api/ingredients/5 \
 #    "display_min_stock_quantity":"2000" (the registered "quantity":"0.800 kg" is unchanged)
 ```
 
-`PATCH /api/ingredients/{id}` edits `name` and `min_stock_quantity` only — the unit
-of measure is fixed for the ingredient's lifetime, because balances are stored in
-that unit's minor units, and the balance itself moves only through a receipt, waste
-or correction.
+`PATCH /api/ingredients/{id}` edits `name`, `min_stock_quantity` and `display_unit` —
+the unit of measure (`unit_of_measure`) is fixed for the ingredient's lifetime, because
+balances are stored in that unit's minor units, and the balance itself moves only
+through a receipt, waste or correction. `display_unit` is rendering-only: it changes
+how the balance, minimum and history print, never what is stored.
 
 ### Record a movement
 

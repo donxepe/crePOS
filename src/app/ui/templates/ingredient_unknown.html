@@ -1,0 +1,23 @@
+<!doctype html>
+{#
+  The unknown-ingredient page (feature 006 US1; contracts/pages.md §4): the
+  sibling of `recipe_unknown.html` on the same shell (research R5 — no second
+  shell, and no reuse of the recipe wording). Rendered at 404 when `Accept`
+  contains `text/html` and the id has no stored ingredient; every other caller
+  keeps the `NOT_FOUND` envelope of http-api.md unchanged (research R1). The
+  page states the refusal in words and returns to the shelf; it prints no
+  figures, so there is nothing here that could disagree with the API.
+#}
+{% extends "base.html" %}
+
+{% block title %}Unknown ingredient{% endblock %}
+
+{% block content %}
+  <h1>Unknown ingredient</h1>
+  <p>
+    Ingredient {{ ingredient_id }} is unknown — no ingredient with that id is stored in this kitchen.
+  </p>
+  <p>
+    <a href="/stock">Back to the stock overview</a>
+  </p>
+{% endblock %}

@@ -24,7 +24,9 @@
   `td.name|quantity|minimum|status`, `form.movement-picker`/`form.edit-picker` with
   input names exactly the endpoint payload keys, `article.item[data-ingredient-id]`
   carrying the history, `details`/`ol.history`/`li.movement` with its span/time cells,
-  and the server-computed counts line. `data-label` on the cells is presentation-only
+  and the server-computed counts line. The item head's `<a href="/ingredients/{id}">`
+  is feature 006's one click into the ledger page (FR-006) — the only markup this
+  feature adds to `/stock`. `data-label` on the cells is presentation-only
   metadata for the restacked phone layout (research R5); tests never assert on it.
 
   Changes pinned by T010 (research R6, R11):
@@ -181,27 +183,7 @@
     <h2>Movement history</h2>
     {% for row in rows %}
       <article class="item" data-ingredient-id="{{ row.id }}">
-        <h3>{{ row.name }} <span class="balance">{{ row.display_quantity }} {{ row.display_unit }} on hand</span></h3>
-
-        {# The display unit is a rendering preference, not a movement or a stored
-           figure: it changes only how the quantity is shown, never the balance or
-           the price. It posts `PATCH /api/ingredients/{id}` — the same call a script
-           uses (INV-1, no page-only write route) — carrying only `display_unit`, a
-           sub-unit of the ingredient's fixed registered unit. #}
-        <button type="button" class="display-toggle" aria-expanded="false">Change display unit</button>
-        <div class="display-forms" hidden>
-          <form class="display" action="/api/ingredients/{{ row.id }}" data-method="PATCH" data-kind="display">
-            <label>Show quantities in
-              <select name="display_unit">
-                {% for option in display_options[row.unit_of_measure] %}
-                  <option value="{{ option }}"{% if option == row.display_unit %} selected{% endif %}>{{ option }}</option>
-                {% endfor %}
-              </select>
-            </label>
-            <button type="submit">Save display unit</button>
-            <p class="display-status" role="status" hidden></p>
-          </form>
-        </div>
+        <h3><a href="/ingredients/{{ row.id }}">{{ row.name }}</a> <span class="balance">{{ row.display_quantity }} {{ row.display_unit }} on hand</span></h3>
 
         {% set history = movements.get(row.id, []) %}
         {% set total = totals.get(row.id, 0) %}

@@ -31,14 +31,20 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, StrictStr
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session
 
 from app.api.parsing import parse_money, parse_quantity
 from app.auth import current_user, get_session
 from app.db import begin_immediate
 from app.errors import NOT_FOUND, VALIDATION_ERROR, DomainError
-from app.models import Ingredient, IngredientStock, MovementType, StockMovement, User
-from app.services.stock import apply_movement, ingredient_row, list_stock, movement_row
+from app.models import Ingredient, IngredientStock, MovementType, User
+from app.services.stock import (
+    apply_movement,
+    ingredient_row,
+    list_stock,
+    movement_row,
+    movements_for,
+)
 from app.units import DISPLAY_UNITS, UNIT_SCALE, round_half_up
 
 # The three filter values the contract admits (contracts/http-api.md).
@@ -466,21 +472,6 @@ def create_ingredients_router() -> APIRouter:
         cursor = _history_cursor(before) if before is not None else None
         page = _history_limit(limit) if limit is not None else None
 
-        # Read in the ingredient first: an unknown id is a 404, not an empty list.
-        if session.get(Ingredient, ingredient_id) is None:
-            raise DomainError(NOT_FOUND, f"ingredient {ingredient_id} does not exist")
-
-        query = (
-            select(StockMovement)
-            .options(joinedload(StockMovement.ingredient), joinedload(StockMovement.user))
-            .where(StockMovement.ingredient_id == ingredient_id)
-            .order_by(StockMovement.id.desc())
-        )
-        if cursor is not None:
-            query = query.where(StockMovement.id < cursor)
-        if page is not None:
-            query = query.limit(page)
-
-        return [movement_row(movement) for movement in session.execute(query).scalars()]
+        return movements_for(session, ingredient_id, before=cursor, limit=page)
 
     return router

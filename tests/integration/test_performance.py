@@ -655,3 +655,23 @@ def test_30_day_summary_stays_under_500_ms_p95(sessions):
     )
     samples = _burst(sessions, "GET", window, None, 200)
     _assert_under_limit("GET /api/summaries/period (30 days)", samples)
+
+
+def test_ingredient_details_page_stays_under_500_ms_p95(sessions, busy_db):
+    """FR-010 (feature 006): the details page inherits the same gate as the pages above.
+
+    Flour carries a year of movements in this fixture, so every request renders a
+    full `DETAILS_PAGE_SIZE` ledger page plus its probe row — the read the page
+    exists to serve.
+    """
+    engine = build_engine(busy_db)
+    try:
+        with session_factory(engine)() as session:
+            ingredient_id = session.scalar(select(Ingredient.id).where(Ingredient.name == "Flour"))
+    finally:
+        engine.dispose()
+    assert ingredient_id is not None, "the fixture must carry the quickstart's Flour"
+
+    samples = _burst(sessions, "GET", f"/ingredients/{ingredient_id}", None, 200)
+    assert len(samples) == STAFF_SESSIONS * REQUESTS_PER_SESSION
+    _assert_under_limit("GET /ingredients/{id}", samples)

@@ -576,43 +576,12 @@ def test_a_refused_minimum_edit_changes_nothing(session: TestClient):
 # `PATCH /api/ingredients/{id}` — the same call a script uses (INV-1) — and writes
 # no movement and moves no stock. With no preference set the page reads exactly as
 # before this feature (the assertions above already pin that).
-
-DISPLAY_FORM_RE = re.compile(
-    r'<form class="display" action="(/api/ingredients/(\d+))" data-method="PATCH" data-kind="display">(.*?)</form>',
-    re.DOTALL,
-)
-DISPLAY_TOGGLE_RE = re.compile(r'<button type="button" class="display-toggle" aria-expanded="false">Change display unit</button>')
-
-
-def _display_forms(page: str) -> dict[int, tuple[str, str]]:
-    return {int(ingredient_id): (action, body) for action, ingredient_id, body in DISPLAY_FORM_RE.findall(page)}
-
-
-def test_every_ingredient_carries_a_display_unit_form(session: TestClient):
-    """The shelf offers a way to change the display unit, posting only `display_unit` to the API."""
-    api_items = session.get("/api/ingredients?low_stock=all").json()
-    page = session.get("/stock").text
-    forms = _display_forms(page)
-
-    assert set(forms) == {item["id"] for item in api_items}, "one display-unit form per ingredient on file"
-    assert len(DISPLAY_TOGGLE_RE.findall(page)) == len(api_items), "each display form sits behind its own toggle"
-    expected_options = {"kg": {"kg", "g"}, "L": {"L", "mL"}, "pieces": {"pieces"}}
-    for item in api_items:
-        action, body = forms[item["id"]]
-        assert action == f"/api/ingredients/{item['id']}", f"{item['name']}: action {action}"
-        assert set(re.findall(r'<select name="([a-z_]+)"', body)) == {"display_unit"}, (
-            f"{item['name']}: the display form must send only display_unit"
-        )
-        # The options are exactly the registered unit plus its sub-units, and the
-        # stored value is selected so the cook sees the current choice.
-        offered = set(re.findall(r'<option value="([^"]+)"', body))
-        assert offered == expected_options[item["unit_of_measure"]], (
-            f"{item['name']}: offered {offered}, expected {expected_options[item['unit_of_measure']]}"
-        )
-        assert f'value="{item["display_unit"]}" selected' in body, (
-            f"{item['name']}: the current display unit must be selected"
-        )
-
+#
+# Feature 006 (T009, research R6): the display-unit FORM markup moved out of the
+# `/stock` rows to its sole home on the ingredient details page; the form-markup
+# assertion migrated to `tests/integration/test_ingredient_details_ui.py`. What
+# stays here pins the endpoint behavior and that `/stock` keeps RENDERING balances
+# and history in the preferred unit — both independent of where the form lives.
 
 def test_choosing_a_display_unit_shows_the_balance_in_that_unit(session: TestClient):
     """A kg item shown in grams prints the same stored balance, divided exactly."""
@@ -682,3 +651,23 @@ def test_setting_the_display_unit_back_to_the_registered_unit_clears_the_prefere
     back = session.patch(f"/api/ingredients/{flour_id}", json={"display_unit": "kg"}, headers=ORIGIN)
     assert back.json()["display_quantity"] == "10.000"
     assert "10.000 kg" in session.get("/stock").text
+
+
+# --- One click into the ingredient details page (feature 006 US3) ---
+#
+# FR-006: the row head is the affordance from the shelf into the ledger page.
+# Exactly one link per item, pointing at that item's own details route and
+# naming the ingredient; every other pinned hook on the page stays as it is.
+
+def test_each_item_head_links_its_ingredient_to_the_details_page(session: TestClient):
+    """Each `article.item[data-ingredient-id]` head carries exactly one details link naming it."""
+    api_items = session.get("/api/ingredients?low_stock=all").json()
+    items = _items(session.get("/stock").text)
+    assert set(items) == {item["id"] for item in api_items}, "one item panel per ingredient on file"
+
+    for item in api_items:
+        head = items[item["id"]].split("<details")[0]
+        links = re.findall(rf'<a href="/ingredients/{item["id"]}">(.*?)</a>', head)
+        assert links == [item["name"]], (
+            f"{item['name']}: the item head must carry exactly one link to its details page naming it, got {links}"
+        )

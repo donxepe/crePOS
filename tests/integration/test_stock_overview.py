@@ -775,3 +775,110 @@ def test_setting_the_display_unit_back_to_the_registered_unit_clears_the_prefere
     back = session.patch(f"/api/ingredients/{flour_id}", json={"display_unit": "kg"}, headers=ORIGIN)
     assert back.json()["display_quantity"] == "10.000"
     assert "10.000 kg" in session.get("/stock").text
+
+
+# --- T008: US2 — the balance-table name is the link to the details page (FR-006) ---
+#
+# The per-ingredient history panels removed by T006 carried the details link in
+# their item head; US2 moves that link into the balance table, where the ingredient
+# name in every `tr.stock-row` `td.name` becomes exactly one anchor pointing at that
+# ingredient's details route (the same route the movement log's `a.movement-item`
+# already uses, research R6). RED until stock.html wraps `{{ row.name }}` in the
+# link: today `td.name` prints the bare name, so no anchor is found.
+
+HTML_ACCEPT = {"Accept": "text/html"}
+H1_RE = re.compile(r"<h1[^>]*>(.*?)</h1>", re.DOTALL)
+BALANCE_RE = re.compile(r'<p class="balance">(.*?)</p>', re.DOTALL)
+# The balance row's opening tag with its `data-ingredient-id` captured (the id the
+# name link must point at) and the row's cells; attribute-order agnostic like ROW_RE.
+STOCK_ROW_RE = re.compile(r'<tr class="stock-row[^"]*"([^>]*)>(.*?)</tr>', re.DOTALL)
+ROW_ID_RE = re.compile(r'data-ingredient-id="(\d+)"')
+NAME_CELL_RE = re.compile(r'<td[^>]*class="name"[^>]*>(.*?)</td>', re.DOTALL)
+NAME_LINK_RE = re.compile(r'<a\b[^>]*href="/ingredients/(\d+)"[^>]*>(.*?)</a>', re.DOTALL)
+
+
+def _stock_figure(page: str, ingredient_id: int) -> str:
+    """The /stock row's quantity cell for one id — the only figure a page may print."""
+    for row_attrs, cells in STOCK_ROW_RE.findall(page):
+        match = ROW_ID_RE.search(row_attrs)
+        if match is None or int(match.group(1)) != ingredient_id:
+            continue
+        cell = re.search(r'<td[^>]*class="quantity"[^>]*>(.*?)</td>', cells, re.DOTALL)
+        assert cell is not None, f"/stock row for {ingredient_id} has no quantity cell"
+        return " ".join(cell.group(1).split())
+    raise AssertionError(f"no /stock row for ingredient {ingredient_id}")
+
+
+def _name_links(page: str) -> list[tuple[int, str, str]]:
+    """(ingredient id, href, link text) for every balance-table name cell, in printed order.
+
+    US2 (T008): each `td.name` wraps the stored name in exactly one link to that
+    ingredient's details page; the href must point at the row's own
+    `data-ingredient-id`. A name cell with no single such anchor is a contract
+    violation, so this helper asserts rather than skipping it.
+    """
+    links: list[tuple[int, str, str]] = []
+    for row_attrs, cells in STOCK_ROW_RE.findall(page):
+        match = ROW_ID_RE.search(row_attrs)
+        assert match is not None, f"stock row carries no data-ingredient-id: {row_attrs!r}"
+        ingredient_id = int(match.group(1))
+        name_cell = NAME_CELL_RE.search(cells)
+        assert name_cell is not None, f"stock row {ingredient_id} has no td.name cell"
+        anchors = NAME_LINK_RE.findall(name_cell.group(1))
+        assert len(anchors) == 1, (
+            f"td.name for ingredient {ingredient_id} must wrap the name in exactly one "
+            f"details link, found {len(anchors)}: {name_cell.group(1)!r}"
+        )
+        linked_id, text = anchors[0]
+        assert linked_id == str(ingredient_id), (
+            f"the name link for row {ingredient_id} points at /ingredients/{linked_id}, "
+            f"not /ingredients/{ingredient_id}"
+        )
+        links.append((ingredient_id, f"/ingredients/{linked_id}", " ".join(text.split())))
+    return links
+
+
+def test_every_balance_row_links_its_name_to_the_details_page(session: TestClient):
+    """US2 / FR-006: every `tr.stock-row` `td.name` is exactly one link to that ingredient's details page, with the stored name as its text."""
+    stored = {int(item["id"]): item["name"] for item in session.get("/api/ingredients?low_stock=all").json()}
+    links = _name_links(session.get("/stock").text)
+    assert links, "the balance table printed no rows to link"
+    assert {ingredient_id for ingredient_id, _, _ in links} == set(stored), (
+        "every ingredient row must carry a name link to its details page"
+    )
+    for ingredient_id, href, text in links:
+        assert href == f"/ingredients/{ingredient_id}", f"name link for {ingredient_id} is {href}"
+        assert text == stored[ingredient_id], (
+            f"the name link text must be the stored name {stored[ingredient_id]!r}, got {text!r}"
+        )
+
+
+def test_following_a_balance_row_name_link_opens_that_ingredient(session: TestClient):
+    """US2 / FR-006: the name link lands on the details page naming the ingredient, its balance, and its ledger."""
+    flour_id = next(int(i["id"]) for i in session.get("/api/ingredients?low_stock=all").json() if i["name"] == "Flour")
+    receipt = session.post(
+        f"/api/ingredients/{flour_id}/receipts",
+        json={"quantity": "2.000", "unit_cost": "1.50"},
+        headers=ORIGIN,
+    )
+    assert receipt.status_code == 201, receipt.text
+    movement_id = int(receipt.json()["id"])
+
+    stock_page = session.get("/stock").text
+    href = next(link for ingredient_id, link, _ in _name_links(stock_page) if ingredient_id == flour_id)
+    details = session.get(href, headers=HTML_ACCEPT)
+    assert details.status_code == 200, f"following the name link {href}: {details.status_code} {details.text}"
+
+    h1 = H1_RE.search(details.text)
+    assert h1 is not None and h1.group(1).strip() == "Flour", f"details <h1> is not the ingredient name: {h1 and h1.group(1)!r}"
+
+    figure = _stock_figure(stock_page, flour_id)
+    balance = BALANCE_RE.search(details.text)
+    assert balance is not None, "the details page prints no balance line"
+    assert figure in balance.group(1), (
+        f"the balance line {balance.group(1)!r} must print the /stock figure {figure!r}"
+    )
+
+    ledger = re.search(r'<ol class="history">.*?</ol>', details.text, re.DOTALL)
+    assert ledger is not None, "the details page renders no ledger for an ingredient with movements"
+    assert f'data-movement-id="{movement_id}"' in ledger.group(0), "the recorded movement is missing from the ledger"

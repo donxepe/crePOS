@@ -63,7 +63,7 @@
 
 ### Tests for User Story 2 ⚠️ (write FIRST, must FAIL against current code)
 
-- [ ] T008 [US2] Add a failing integration test to `tests/integration/test_stock_overview.py` (converting the deleted item-head assertion): for every `tr.stock-row`, `td.name` wraps the ingredient name in exactly one `<a href="/ingredients/{id}">` with the stored name as its text; follow one link and assert the details page renders that ingredient's name, balance, and ledger. Run the file and confirm it FAILS
+- [x] T008 [US2] Add a failing integration test to `tests/integration/test_stock_overview.py` (converting the deleted item-head assertion): for every `tr.stock-row`, `td.name` wraps the ingredient name in exactly one `<a href="/ingredients/{id}">` with the stored name as its text; follow one link and assert the details page renders that ingredient's name, balance, and ledger. Run the file and confirm it FAILS
 
 ### Implementation for User Story 2
 

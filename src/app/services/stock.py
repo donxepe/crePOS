@@ -157,9 +157,10 @@ def movement_fields(
 
     The single formatter behind both movement views: `movement_row` for the ORM
     entities the write and history routes already hold, and the stock page's
-    ledger, which reads the same columns as plain rows so rendering a page does
-    not construct an entity per movement (T053). Every client of either door
-    prints the same keys and the same formatted values (SC-002).
+    global movement log (`global_movements`), which reads the same columns as
+    plain rows so rendering a page does not construct an entity per movement
+    (T053). Every client of either door prints the same keys and the same
+    formatted values (SC-002).
 
     `quantity_signed` stays the contract's registered-unit string; `display_unit`
     and `display_quantity_signed` render the same stored integer in the ingredient's
@@ -189,8 +190,8 @@ def movement_row(movement: StockMovement) -> dict[str, object]:
 
     Shared by the three movement POST routes and the history endpoint (T024):
     the row that was written and the row the API returns are built by the same
-    formatter as the stock page's ledger, so the ledger can never read two
-    different ways (FR-003: history is never silently rewritten).
+    formatter as the stock page's global movement log, so a movement can never
+    read two different ways (FR-003: history is never silently rewritten).
     """
     return movement_fields(
         id=movement.id,
@@ -239,6 +240,77 @@ def movements_for(
         query = query.limit(limit)
 
     return [movement_row(movement) for movement in session.execute(query).scalars()]
+
+def global_movements(session: Session, limit: int = 200) -> list[dict[str, object]]:
+    """The newest `limit` movements across every ingredient, newest first (research R2/R3).
+
+    The stock page's global movement log reads this: one indexed
+    `ORDER BY id DESC LIMIT` seek, not a per-ingredient scan. Plain columns, not
+    `StockMovement` entities — constructing an ORM object per movement was the
+    stock page's dominant cost at seed scale (T053). Rows are formatted by the
+    same `movement_fields` the details page and the API use, so the log cannot
+    disagree with them (SC-003/SC-004 parity); `name` and `ingredient_id` are
+    added here, and only here, so the template can link each row to the
+    ingredient it moved.
+    """
+    query = (
+        select(
+            StockMovement.id,
+            StockMovement.type,
+            StockMovement.quantity_signed,
+            Ingredient.unit_of_measure,
+            Ingredient.display_unit,
+            Ingredient.name,
+            StockMovement.unit_cost_cents,
+            User.id,
+            User.login_name,
+            User.display_name,
+            StockMovement.created_at,
+            StockMovement.source_ref,
+            StockMovement.price_unknown,
+            StockMovement.ingredient_id,
+        )
+        .join(Ingredient, Ingredient.id == StockMovement.ingredient_id)
+        .join(User, User.id == StockMovement.user_id)
+        .order_by(StockMovement.id.desc())
+        .limit(limit)
+    )
+
+    movements = []
+    for (
+        movement_id,
+        movement_type,
+        quantity_signed,
+        unit_of_measure,
+        display_unit,
+        name,
+        unit_cost_cents,
+        user_id,
+        login_name,
+        display_name,
+        created_at,
+        source_ref,
+        price_unknown,
+        ingredient_id,
+    ) in session.execute(query):
+        fields = movement_fields(
+            id=movement_id,
+            type_name=movement_type.name,
+            quantity_signed=quantity_signed,
+            unit_of_measure=unit_of_measure,
+            display_unit=display_unit,
+            unit_cost_cents=unit_cost_cents,
+            user_id=user_id,
+            login_name=login_name,
+            display_name=display_name,
+            created_at=created_at,
+            source_ref=source_ref,
+            price_unknown=price_unknown,
+        )
+        fields["name"] = name
+        fields["ingredient_id"] = ingredient_id
+        movements.append(fields)
+    return movements
 
 def _movement_type(value: object) -> MovementType:
     if isinstance(value, MovementType):

@@ -281,7 +281,6 @@ td::before {
 /* Long names wrap inside the column instead of pushing the table wide. */
 td.name,
 td .name,
-.item h3,
 article.run h3 {
   overflow-wrap: anywhere;
   min-width: 0;
@@ -363,7 +362,6 @@ select {
 }
 
 /* ------------------------------------------------------------------ cards */
-.item,
 .entry,
 .editor,
 article.run,
@@ -379,11 +377,6 @@ article.version,
 
 article.version.is-current {
   border-color: var(--success);
-}
-
-.item h3 .balance {
-  color: var(--strong);
-  font-weight: 600;
 }
 
 article.run p.meta,

@@ -170,3 +170,7 @@ Task: "Update stock.html header docstring"                                     #
 - Commit after each story checkpoint
 - FR-009: this feature adds NO write path — do not touch the POST routes or `movements_for`
 - The details page (`ingredient.html`) is out of scope; its pre-existing contract discrepancy (`article.item` wording) is NOT fixed here (contracts/pages.md note)
+
+## Phase 7: Convergence
+
+- [X] T017 Update the docstrings that still describe the removed per-ingredient history: the module docstring of `src/app/ui/stock.py` (the feature-003 passage "history opens only for items below minimum (research R6)") and the `movement_fields` docstring of `src/app/services/stock.py` (which calls the stock page's read "the stock page's ledger") to describe the single collapsed global movement log per Constitution IV (partial)

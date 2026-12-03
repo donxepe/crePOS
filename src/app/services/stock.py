@@ -157,9 +157,10 @@ def movement_fields(
 
     The single formatter behind both movement views: `movement_row` for the ORM
     entities the write and history routes already hold, and the stock page's
-    ledger, which reads the same columns as plain rows so rendering a page does
-    not construct an entity per movement (T053). Every client of either door
-    prints the same keys and the same formatted values (SC-002).
+    global movement log (`global_movements`), which reads the same columns as
+    plain rows so rendering a page does not construct an entity per movement
+    (T053). Every client of either door prints the same keys and the same
+    formatted values (SC-002).
 
     `quantity_signed` stays the contract's registered-unit string; `display_unit`
     and `display_quantity_signed` render the same stored integer in the ingredient's
@@ -189,8 +190,8 @@ def movement_row(movement: StockMovement) -> dict[str, object]:
 
     Shared by the three movement POST routes and the history endpoint (T024):
     the row that was written and the row the API returns are built by the same
-    formatter as the stock page's ledger, so the ledger can never read two
-    different ways (FR-003: history is never silently rewritten).
+    formatter as the stock page's global movement log, so a movement can never
+    read two different ways (FR-003: history is never silently rewritten).
     """
     return movement_fields(
         id=movement.id,

@@ -30,10 +30,10 @@ T011 (feature 003) wires the route through `layout.render_page` — the shell's
 `layout.require_session`, so a browser navigation without a session gets the
 `303 → /signin?next=/stock` the page contract promises (contracts/pages.md §1,
 research R2) while every API client still gets the `401` envelope untouched.
-The template now extends `base.html`: history opens only for below-minimum
-items (research R6), the page carries a client-side name filter (R11), and the
-empty state names the first action (FR-021). The context and the figures are
-unchanged.
+The template now extends `base.html`: the movement log is one collapsed-by-default
+global list (feature 007 — the per-item `<details open>` panels are gone), the page
+carries a client-side name filter (R11), and the empty state names the first action
+(FR-021). The context and the figures are unchanged.
 
 Feature 006 adds `GET /ingredients/{id}` to this router (research R1): the
 details page prints one ingredient's stored balance and its whole ledger,

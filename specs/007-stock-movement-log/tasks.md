@@ -85,7 +85,7 @@
 
 ### Implementation for User Story 3
 
-- [ ] T011 [US3] Dead-code removal per research R5: in `src/app/ui/static/app.js` delete the `article.item[data-ingredient-id]` selectors from `unitOf` (line ~181), `highlightSelector` (lines ~688–697), and `applyStockVisibility` (line ~779) — keep every `tr.stock-row`/`tr.balance-row` selector — and update the header docstring (line ~62) that documents `article.item`; in `src/app/ui/static/app.css` delete the now-dead rules `.item` (line ~366), `.item h3` (line ~284), `.item h3 .balance` (line ~384), and `.badge.older` (line ~415) after confirming no template or JS still references them (verified: `stock.html` was the only template use)
+- [x] T011 [US3] Dead-code removal per research R5: in `src/app/ui/static/app.js` delete the `article.item[data-ingredient-id]` selectors from `unitOf` (line ~181), `highlightSelector` (lines ~688–697), and `applyStockVisibility` (line ~779) — keep every `tr.stock-row`/`tr.balance-row` selector — and update the header docstring (line ~62) that documents `article.item`; in `src/app/ui/static/app.css` delete the now-dead rules `.item` (line ~366), `.item h3` (line ~284), `.item h3 .balance` (line ~384), and `.badge.older` (line ~415) after confirming no template or JS still references them (verified: `stock.html` was the only template use)
 - [X] T012 [US3] Re-measure `/stock`'s rendered document height at the same seed scale as T001 and confirm it is ≤ the recorded SC-003 baseline (quickstart.md)
 
 **Checkpoint**: All three user stories independently functional; overview visually unchanged with the log collapsed.
@@ -96,8 +96,8 @@
 
 - [x] T013 [P] Merge the entries in `specs/007-stock-movement-log/contracts/pages.md` into the live contract `specs/003-responsive-ui/contracts/pages.md` §4: replace the `article.item[data-ingredient-id]` stock row with the new collapsed global-log row, and confirm the `td.name` row matches the shipped code (Principle IV — contract updated alongside the code)
 - [x] T014 [P] Documentation (Principle V Definition of Done): add a changelog entry to `docs/changelog.md` describing the movement log and the table links; rewrite the per-item history prose in `docs/user-guide.md` (the "Under each form the page prints that item's history…" passage around lines 214–254 and the `/stock` descriptions at lines ~76/141) to describe the collapsed global movement log and the ingredient-name links
-- [ ] T015 Run the quickstart validation set in order: `mise run lint`, `python -m pytest -q tests/contract/test_stock_contract.py tests/integration/test_stock_flow.py`, `python -m pytest -q tests/integration/test_performance.py` (FR-010 inherited gate, ~55k-movement seed), then `python -m pytest -q tests` full suite last, once
-- [ ] T016 Manual walkthrough of `specs/007-stock-movement-log/quickstart.md` in a browser: expand/collapse the log, verify entry fields, follow a row link to the details page, check the empty state and the 200 cap
+- [x] T015 Run the quickstart validation set in order: `mise run lint`, `python -m pytest -q tests/contract/test_stock_contract.py tests/integration/test_stock_flow.py`, `python -m pytest -q tests/integration/test_performance.py` (FR-010 inherited gate, ~55k-movement seed), then `python -m pytest -q tests` full suite last, once
+- [x] T016 Manual walkthrough of `specs/007-stock-movement-log/quickstart.md` in a browser: expand/collapse the log, verify entry fields, follow a row link to the details page, check the empty state and the 200 cap
 
 ---
 

@@ -32,7 +32,7 @@
  *    the explicit reset also covers the sales cart and any browser that restores
  *    form state across a reload.
  * 5. Stock filter (research R11). `#stock-filter` toggles the `hidden` attribute on the
- *    item panels and balance rows whose ingredient name does not match. It reports match
+ *    balance rows whose ingredient name does not match. It reports match
  *    counts only and never touches the server-computed "N item(s) on file, M item(s)
  *    below minimum" line.
  * 6. Sales cart (feature 005). `button.dish[data-recipe-id][data-price][data-name]`
@@ -59,8 +59,8 @@
  *     reads to send `recipe_id` instead of `ingredient_id` (feature 004)
  *   - a `[role="status"]` element inside the form, else the page's `#page-status`
  *   - `ul.shortfall` inside the production form
- *   - `tr.balance-row[data-ingredient-id] .quantity` / `article.item[data-ingredient-id] .balance`
- *     for the unit a shortfall row is quoted in (text only — never a recomputed figure)
+ *   - `tr.balance-row[data-ingredient-id] .quantity` for the unit a shortfall row
+ *     is quoted in (text only — never a recomputed figure)
  *   - `#stock-filter` (or `input[data-stock-filter]`) on the stock page
  *
  * The `HttpOnly` session cookie is never read here (§8); the only credential this
@@ -173,12 +173,11 @@
 
   /** The unit an ingredient is counted in, read from the text the page printed. */
   function unitOf(ingredientId) {
-    // The production page's balance table, or the stock page's item heading. The
-    // balance-row class matters: recent-run lines carry the same data-ingredient-id
-    // and quote a consumed quantity, not the on-hand figure.
+    // The production page's balance table. The balance-row class matters:
+    // recent-run lines carry the same data-ingredient-id and quote a consumed
+    // quantity, not the on-hand figure.
     const row = document.querySelector(
-      `tr.balance-row[data-ingredient-id="${ingredientId}"] td.quantity,` +
-        ` article.item[data-ingredient-id="${ingredientId}"] .balance`,
+      `tr.balance-row[data-ingredient-id="${ingredientId}"] td.quantity`,
     );
     if (!row) return "";
     const match = /\d\s+(\S.*)$/.exec(row.textContent.trim());
@@ -681,20 +680,16 @@
 
   const HIGHLIGHT_PREFIX = "crepos-highlight:";
 
-  /** The CSS selector of the row/item a successful write just changed, or null. */
+  /** The CSS selector of the row a successful write just changed, or null. */
   function highlightSelector(form, saved) {
     const path = endpointOf(form);
     if (path === "/api/ingredients" && saved && saved.id !== undefined) {
-      return `article.item[data-ingredient-id="${saved.id}"], tr.stock-row[data-ingredient-id="${saved.id}"]`;
-    }
-    if (/^\/api\/ingredients\/\d+\/(receipts|waste|corrections)$/.test(path)) {
-      const id = ingredientIdOf(form);
-      return id ? `article.item[data-ingredient-id="${id}"]` : null;
+      return `tr.stock-row[data-ingredient-id="${saved.id}"]`;
     }
     if (/^\/api\/ingredients\/\d+$/.test(path) && saved && saved.id !== undefined) {
-      // A minimum edit (`PATCH`) changes the badge and the row order as well as the
-      // panel, so both the balance row and the entry panel are marked.
-      return `tr.stock-row[data-ingredient-id="${saved.id}"], article.item[data-ingredient-id="${saved.id}"]`;
+      // A minimum edit (`PATCH`) changes the badge and the row order as well as
+      // the quantity, so the balance row is marked.
+      return `tr.stock-row[data-ingredient-id="${saved.id}"]`;
     }
     if (path === "/api/production" && saved && saved.id !== undefined) {
       return `article.run[data-entry-id="${saved.id}"]`;
@@ -764,9 +759,9 @@
 
   /**
    * Apply the name filter and the "show only low stock" tick together (research R11).
-   * Both are presentation only: they toggle `hidden` on the item panels and balance
-   * rows and never touch a write path or the server-computed "N item(s) on file,
-   * M item(s) below minimum" line. An item is visible when its name matches AND it
+   * Both are presentation only: they toggle `hidden` on the balance rows and
+   * never touch a write path or the server-computed "N item(s) on file,
+   * M item(s) below minimum" line. A row is visible when its name matches AND it
    * is low stock (if the tick is on). Low status is read from the server-printed
    * `is-low` class on the balance row, never recomputed here.
    */
@@ -776,7 +771,7 @@
     const lowIds = new Set(
       [...document.querySelectorAll("tr.stock-row.is-low[data-ingredient-id]")].map((row) => row.dataset.ingredientId),
     );
-    const items = document.querySelectorAll("article.item[data-ingredient-id], tr.stock-row[data-ingredient-id]");
+    const items = document.querySelectorAll("tr.stock-row[data-ingredient-id]");
     const shown = new Set();
     for (const item of items) {
       const matchesName = query === "" || nameOf(item).toLowerCase().includes(query);

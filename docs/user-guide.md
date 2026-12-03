@@ -73,7 +73,7 @@ The pages:
 |---|---|
 | `/` | dashboard: links to the four screens (no session required; the Backup status section below the links is a placeholder — the backup feature is not wired up yet) |
 | `/signin` | the sign-in form; every other page sends you here when you are not signed in |
-| `/stock` | balances, the low-stock badge, add/edit forms, and the receipt / waste / correction forms |
+| `/stock` | balances, the low-stock badge, the add ingredient form, the record-a-movement and set-a-minimum cards, and the collapsed movement log; each ingredient's name links to its details page |
 | `/ingredients/{id}` | one ingredient's details page: its full movement ledger (50 per page, with a "Load older movements" link), the balance, and the display-unit change form |
 | `/recipes` | the dish catalog, the new-dish form, one dish's editor and version history |
 | `/production` | log a run, see what previous runs took out of stock |
@@ -140,7 +140,11 @@ Accounts come from `crepos init --admin <name> --password <pw>` (prompted if
 
 `GET /stock` is the one screen a manager opens: every ingredient's **balance, unit,
 minimum and status badge**, with items below their minimum listed first and tinted.
-The comparison against the minimum is made by the server, so nobody does arithmetic.
+Each ingredient's name is a link to its details page (`/ingredients/{id}`), where
+its full ledger lives. Below the table and the entry cards the page carries the
+**Movement log** — the newest 200 movements across the whole kitchen, newest first —
+collapsed by default, so the overview opens on the table. The comparison against the
+minimum is made by the server, so nobody does arithmetic.
 On the freshly seeded demo the line reads `4 item(s) on file, 0 item(s) below
 minimum`; the badge appears the moment an item drops under its minimum. Note the
 comparison is strict — an item sitting exactly at its minimum is not flagged:
@@ -211,7 +215,8 @@ how the balance, minimum and history print, never what is stored.
 
 ### Record a movement
 
-Three forms under each item on `/stock`:
+One **Record a movement** card on `/stock`: pick the ingredient and the kind, and
+the card shows that kind's fields:
 
 | form | fields | effect |
 |---|---|---|
@@ -249,12 +254,17 @@ newest-first, and nothing in the app edits or deletes a price.
 
 ### The ledger behind a balance
 
-Under each form the page prints that item's history: the signed quantity, the price
-in force at entry (or `no price recorded`), who entered it, and the timestamp. The
-balance **is** the sum of those rows — the history's summary line says so, and the
-API guarantees it (`quantity == Σ quantity_signed`; every balance row starts at
-0.000 when the ingredient is created, and every movement adds to it). Only the newest
-20 rows are printed; the rest are linked, never dropped:
+The balance **is** the sum of the movements — the API guarantees it (`quantity ==
+Σ quantity_signed`; every balance row starts at 0.000 when the ingredient is created,
+and every movement adds to it). The page shows that ledger in two places. The
+**Movement log** under the entry cards prints the newest 200 movements across every
+ingredient, newest first, collapsed until you expand it; each entry names its
+ingredient (a link to that ingredient's details page), the type, the signed quantity
+in the display unit, the price in force at entry (or `no price recorded`), who
+entered it, the timestamp, and the source reference when one exists. An ingredient's
+full ledger — every movement, not just the newest 200 — is on its details page, 50
+per page with a **Load older movements** link. Nothing is dropped: the same rows a
+script can page through:
 
 ```bash
 curl -b cookies.txt 'http://127.0.0.1:8000/api/ingredients/1/movements?limit=2'

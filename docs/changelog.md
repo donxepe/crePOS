@@ -2,6 +2,48 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## One collapsed movement log on the stock overview (feature 007)
+
+The stock page ended with a per-ingredient "Movement history" section that
+repeated the ingredient list sitting above it and showed one ingredient's
+movements at a time. It is gone. The overview now ends with a single
+**Movement log** — the kitchen's recent activity in one chronological feed —
+and each ingredient's name in the balance table links straight to its details
+page.
+
+- **One log, not a panel per ingredient.** The log lists the newest 200
+  movements across every ingredient, newest first, each exactly once: the
+  ingredient (as a link to its details page), the type, the signed quantity in
+  the display unit, the unit cost at entry (or `no price recorded`), who
+  recorded it, the timestamp, and the source reference when one exists (a
+  production run, say). Rows go through the same `movement_fields` formatter
+  the API and the details page use, so the three surfaces cannot disagree
+  (SC-003/SC-004 parity).
+- **Collapsed by default.** The log starts closed, so the overview's initial
+  view is still the balance table, the filter and the entry cards; expanding
+  reveals the list and collapsing hides it again. At the performance seed
+  scale the collapsed page measures 2,504 px against the 5,614 px baseline
+  recorded before the change (SC-003).
+- **Older movements are not lost.** The log is capped at the newest 200; an
+  ingredient's full ledger stays on its details page — 50 per page with a
+  **Load older movements** link.
+- **The details link moved into the table.** Each balance row's ingredient
+  name is now a link to `/ingredients/{id}`, exactly one per row, so the
+  details page is one click from the shelf without scrolling to a history
+  section (SC-002).
+- **No movements yet says what to do first.** With nothing recorded the log's
+  empty state points at the "Record a movement" card instead of showing a
+  blank list.
+- **Nothing else moved.** The balance table's columns and low-stock badges,
+  the filter controls, and the movement-entry and minimum cards are unchanged
+  by this feature (FR-007); recording a movement still posts to the same three
+  endpoints (FR-009).
+
+Coverage: `tests/integration/test_stock_overview.py` (the log's ordering and
+parity with stored rows, the collapsed default, the empty state, the table
+name links, and the unchanged-layout regressions). The live page contract
+`specs/003-responsive-ui/contracts/pages.md` §4 carries the new markup hooks.
+
 ## The stock page now fetches one global movement log (route wiring)
 
 `GET /stock` no longer builds a per-ingredient history map. The route calls the new
@@ -13,10 +55,6 @@ and their constants) is deleted; nothing outside the module referenced it.
 - **The log reads identically everywhere.** Rows go through the same `movement_fields`
   formatter the API and the details page use, so the page cannot disagree with them
   (SC-003/SC-004 parity).
-- **Markup lands next.** The page template still renders the old per-ingredient
-  history and is updated by T006; until that lands, `/stock` tests fail on the
-  template's `movements.get(...)` — the designed intermediate state between the
-  route swap (T005) and the template rewrite (T006).
 
 ## An ingredient's details page with its full movement ledger
 

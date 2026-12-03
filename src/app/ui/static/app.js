@@ -405,10 +405,14 @@
     const emptyNote = document.getElementById("sales-cart-empty");
     body.replaceChildren();
     let total = 0;
-    for (const entry of cart.values()) {
+    // Iterating the cart Map emits first-tap order: it is keyed by recipe id in
+    // insertion order, so editing a line's plates never reorders the others (§4).
+    for (const [recipeId, entry] of cart.entries()) {
       const lineTotal = entry.priceCents * entry.plates;
       total += lineTotal;
       const row = document.createElement("tr");
+      row.className = "cart-line";
+      row.dataset.recipeId = recipeId;
       const name = document.createElement("td");
       name.className = "name";
       name.textContent = entry.name;

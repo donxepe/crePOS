@@ -94,7 +94,7 @@
 
 ## Phase 6: Polish & Cross-Cutting Concerns
 
-- [ ] T013 [P] Merge the entries in `specs/007-stock-movement-log/contracts/pages.md` into the live contract `specs/003-responsive-ui/contracts/pages.md` §4: replace the `article.item[data-ingredient-id]` stock row with the new collapsed global-log row, and confirm the `td.name` row matches the shipped code (Principle IV — contract updated alongside the code)
+- [x] T013 [P] Merge the entries in `specs/007-stock-movement-log/contracts/pages.md` into the live contract `specs/003-responsive-ui/contracts/pages.md` §4: replace the `article.item[data-ingredient-id]` stock row with the new collapsed global-log row, and confirm the `td.name` row matches the shipped code (Principle IV — contract updated alongside the code)
 - [ ] T014 [P] Documentation (Principle V Definition of Done): add a changelog entry to `docs/changelog.md` describing the movement log and the table links; rewrite the per-item history prose in `docs/user-guide.md` (the "Under each form the page prints that item's history…" passage around lines 214–254 and the `/stock` descriptions at lines ~76/141) to describe the collapsed global movement log and the ingredient-name links
 - [ ] T015 Run the quickstart validation set in order: `mise run lint`, `python -m pytest -q tests/contract/test_stock_contract.py tests/integration/test_stock_flow.py`, `python -m pytest -q tests/integration/test_performance.py` (FR-010 inherited gate, ~55k-movement seed), then `python -m pytest -q tests` full suite last, once
 - [ ] T016 Manual walkthrough of `specs/007-stock-movement-log/quickstart.md` in a browser: expand/collapse the log, verify entry fields, follow a row link to the details page, check the empty state and the 200 cap

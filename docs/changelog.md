@@ -2,6 +2,29 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## RED foundational tests for the editable pending order (T002)
+
+`tests/integration/test_sales_ui.py` now pins the feature 008 foundational
+hooks at the shipped-asset boundary (the `test_ui_feedback.py` style —
+`TestClient` runs no JavaScript), before any markup or script change lands:
+
+- §4 row hook: every pending line renders as `tr.cart-line[data-recipe-id]`,
+  emitted by iterating the cart `Map` (insertion order = first-tap order) with
+  no sorting — edits never reorder lines.
+- §7 pending-cart store: the script writes the snapshot
+  `{lines: [{recipe_id, name, price_cents, plates}], payment_method}` to
+  `sessionStorage` under `crepos-cart:/sales` after a tap and after a
+  payment-method change, and deletes the entry when the cart becomes empty
+  (`cart.size === 0`).
+- The cart edit controls (`cart-dec`, `cart-inc`, `cart-remove`, `cart-clear`)
+  carry the 44 px tap-target rule (`min-height`/`min-width: 2.75rem`, feature
+  003 research R13).
+
+**RED by design**: 7 of the 8 new tests fail against the current shipped
+assets; they go green when T003/T005 (and T009/T013 for the CSS rule)
+implement the pinned interface. The assertions were proven satisfiable against
+a throwaway stub before committing.
+
 ## One collapsed movement log on the stock overview (feature 007)
 
 The stock page ended with a per-ingredient "Movement history" section that

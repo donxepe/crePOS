@@ -16,8 +16,32 @@ boundary against `contracts/pages.md` conventions this app already follows:
   timestamp, and refuses an unknown sale with the `NOT_FOUND` envelope;
 * the nav marks Sales as the current page and the ticket page carries the
   print hook the shared script acts on.
+
+Feature 008 (edit order before recording sale) adds the foundational hooks,
+pinned the established asset way: `TestClient` runs no JavaScript, so the
+behaviours that live in the shipped `/static/app.js` and `/static/app.css` are
+pinned by the asset text the server ships, exactly the way the flash and the
+clear-after-submit are pinned in `tests/integration/test_ui_feedback.py`. The
+rules quoted verbatim from `specs/008-edit-sale-order/contracts/pages.md`:
+
+* §4: "each cart row rendered by `renderCart()` is a `tr.cart-line[data-recipe-id]`"
+  and "row order = first-tap order, preserved across edits";
+* §7: "After **every** change to the sales cart (tap, `cart-inc`, `cart-dec`,
+  `cart-remove`, `cart-clear`, payment-method change) the page writes
+  `{lines: [{recipe_id, name, price_cents, plates}], payment_method}` to
+  `sessionStorage` under `crepos-cart:/sales`; when the cart becomes empty the
+  entry is deleted";
+* the cart edit controls are native `<button>`s "at the 44 px tap-target rule
+  (003 research R13)".
+
+RED until the foundational implementation lands (T003/T005): `renderCart()` must
+emit one `tr.cart-line[data-recipe-id]` per pending line in first-tap order, and
+`persistCart()` must write the snapshot above to `sessionStorage` under
+`crepos-cart:/sales` after every cart change and delete the entry when the cart
+becomes empty.
 """
 
+import re
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -165,3 +189,92 @@ class TestTicketPage:
         response = session.get("/sales/4242/ticket", headers={"Accept": "text/html"})
         assert response.status_code == 404, response.text
         assert response.json()["error"]["code"] == "NOT_FOUND"
+
+
+# --- feature 008 foundational: cart row hook, pending-cart store, tap targets --
+
+CART_KEY = "crepos-cart:/sales"
+
+
+def function_body(script: str, name: str) -> str:
+    """The shipped script's text of one 2-space-indented top-level function."""
+    marker = f"function {name}("
+    assert marker in script, f"the shipped script must define {name}()"
+    start = script.index(marker)
+    end = script.find("\n  function ", start + 1)
+    return script[start:] if end == -1 else script[start:end]
+
+
+class TestCartRowHook:
+    """§4: every pending line is a `tr.cart-line[data-recipe-id]`, in first-tap order."""
+
+    def test_cart_rows_carry_the_recipe_hook(self, client):
+        script = client.get("/static/app.js").text
+        body = function_body(script, "renderCart")
+        assert "cart-line" in body, "renderCart must tag each row with the cart-line hook"
+        assert re.search(r'dataset\.recipeId\s*=|setAttribute\(\s*"data-recipe-id"', body), (
+            "each row must carry its recipe id as data-recipe-id"
+        )
+
+    def test_rows_keep_first_tap_order(self, client):
+        """The cart `Map` is keyed by recipe id in insertion order, so iterating it
+        emits first-tap order; edits must never reorder the lines (§4)."""
+        script = client.get("/static/app.js").text
+        body = function_body(script, "renderCart")
+        assert re.search(r"cart\.(values|entries)\(\)", body), (
+            "rows must be emitted by iterating the cart Map (insertion = first-tap order)"
+        )
+        assert "sort" not in body, "renderCart must never reorder the lines"
+
+
+class TestPendingCartStore:
+    """§7: one pending-order store — write after every change, delete when empty."""
+
+    def test_the_script_names_the_contract_key(self, client):
+        script = client.get("/static/app.js").text
+        assert f'"{CART_KEY}"' in script, f"the store key must be {CART_KEY}"
+
+    def test_the_snapshot_uses_the_contract_shape(self, client):
+        script = client.get("/static/app.js").text
+        body = function_body(script, "persistCart")
+        for field in ("recipe_id", "name", "price_cents", "plates", "payment_method"):
+            assert f"{field}:" in body, f"the snapshot must carry {field}"
+
+    def test_the_entry_is_written_after_a_tap(self, client):
+        script = client.get("/static/app.js").text
+        assert re.search(r'setItem\(\s*"crepos-cart:/sales"', script), (
+            "the snapshot must be written to sessionStorage under the contract key"
+        )
+        assert "persistCart(" in function_body(script, "addPlate"), (
+            "tapping a dish is a cart change: it must persist"
+        )
+
+    def test_the_payment_method_change_persists(self, client):
+        script = client.get("/static/app.js").text
+        match = re.search(r'addEventListener\(\s*"change"\s*,\s*[^;]*persistCart\b', script)
+        assert match, "a payment-method change is a cart change: it must persist"
+        line_start = script.rfind("\n", 0, match.start())
+        target = script[line_start : match.start()]
+        assert "payment" in target or "sales" in target, (
+            "the persisting change listener must be bound to the payment select or the sales form"
+        )
+
+    def test_the_entry_is_deleted_when_the_cart_becomes_empty(self, client):
+        script = client.get("/static/app.js").text
+        body = function_body(script, "persistCart")
+        assert re.search(r'removeItem\(\s*"crepos-cart:/sales"', body), (
+            "an emptied cart must delete the persisted entry"
+        )
+        assert "cart.size === 0" in body, "the delete must be keyed to the cart becoming empty"
+
+
+class TestCartEditTapTarget:
+    """The edit controls live on a phone: 44 px at every width (003 research R13)."""
+
+    def test_the_cart_edit_controls_get_the_tap_target_rule(self, client):
+        css = client.get("/static/app.css").text
+        match = re.search(r"(?:button\.)?\.cart-(?:dec|inc|remove|clear)[^{}]*\{([^}]*)\}", css)
+        assert match, "app.css must carry a tap-target rule naming the cart edit controls"
+        body = match.group(1)
+        assert "min-height: 2.75rem" in body, "the controls need the 44 px tap height"
+        assert "min-width: 2.75rem" in body, "the controls need the 44 px tap width"

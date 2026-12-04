@@ -105,7 +105,7 @@
 - [x] T015 [P] Merge this feature's contract rows into the live page contract: the §4 extension (cart-row edit controls) and the §7 replacement (pending-cart contract) from `specs/008-edit-sale-order/contracts/pages.md` into `specs/003-responsive-ui/contracts/pages.md`, replacing/extending the existing sales rows so the live contract states the shipped behavior (clean cutover, Principle IV).
 - [x] T016 [P] Document the user-visible change: the stepper / remove / "Clear order" controls and reload + expired-session recovery in the Sales section of `docs/user-guide.md`, and a `docs/changelog.md` entry (Principle V Definition of Done).
 - [x] T017 Run the focused suite `python -m pytest -q tests/integration/test_sales_ui.py tests/integration/test_sales_flow.py tests/integration/test_ui_feedback.py`, then `mise run test` and `mise run lint`; everything green except the failures recorded in T001.
-- [ ] T018 Walk `specs/008-edit-sale-order/quickstart.md` steps 1–7 in a browser against a `seed-demo` database: miscount correction, line removal, keyboard-only operation, reload recovery, expired-session recovery, clear-at-once, and the vanished-dish edge case.
+- [x] T018 Walk `specs/008-edit-sale-order/quickstart.md` steps 1–7 in a browser against a `seed-demo` database: miscount correction, line removal, keyboard-only operation, reload recovery, expired-session recovery, clear-at-once, and the vanished-dish edge case.
 
 ---
 

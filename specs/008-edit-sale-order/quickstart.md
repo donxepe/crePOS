@@ -72,9 +72,18 @@ unchanged refusals (empty order, unknown dish, dish without a saved version).
    and the stored sale matches the edited lines.
 6. **Clear at once (FR-010).** With a pending order, press "Clear order" →
    cart empties immediately; reload → nothing is restored.
-7. **Vanished dish (edge case).** With a pending order, delete one of its
-   dishes on the recipes page, reload `/sales` → the line is still shown;
-   "Record sale" is refused with the existing refusal naming the dish.
+7. **Vanished dish (edge case).** The app has no delete-dish action (saved
+   versions are never deleted, INV-3; every dish is created with version 1), so
+   the state is written straight to the database — the row shape
+   `add_versionless_recipe` in `tests/contract/test_sales_contract.py` writes,
+   since no API path produces it. With a pending order, strip one of its dishes'
+   saved version (`UPDATE recipe SET current_version_id = NULL WHERE id = …`),
+   reload `/sales` → the line is still shown (its dish button becomes the
+   disabled "no saved version yet" one) and "Record sale" is refused with the
+   existing refusal naming the dish. Deleting the dish's rows outright
+   (`recipe_line` → `recipe_version` → `recipe`, in that order; safe while the
+   dish was never sold) leaves the line shown with no dish button at all, and
+   recording is refused with the existing "recipe … does not exist" refusal.
 
 ## Done when
 

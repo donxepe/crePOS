@@ -23,6 +23,9 @@
  *    expired-session message with a `/signin?next=<path>` link, and refills the matching
  *    form when the page loads after a successful sign-in, then clears the entry. A
  *    successful submission clears the entry too.
+ *    `form.sales` is the exception (feature 008): its cart entry (item 6)
+ *    already holds the order at 401 time, so nothing is stored here and the
+ *    load-time restore is the recovery path.
  * 4. No duplicate submit (FR-024). While a request is in flight the form's submit
  *    controls are disabled, the `role="status"` region states the entry is being
  *    recorded, and a second submit is refused.
@@ -609,21 +612,6 @@
     }
   }
 
-  /** Restore a pending order after a 401 refill (feature 005, §7). */
-  function refillCart(fields) {
-    cart.clear();
-    for (const line of fields.lines || []) {
-      const button = document.querySelector(`button.dish[data-recipe-id="${line.recipe_id}"]`);
-      if (!button) continue; // the dish no longer exists on this page: drop the line
-      cart.set(String(line.recipe_id), {
-        name: button.dataset.name,
-        priceCents: centsOf(button.dataset.price),
-        plates: line.plates,
-      });
-    }
-    renderCart();
-  }
-
   /* --------------------------------------------------------- in-flight (FR-024) */
 
   function submitControls(form) {
@@ -719,7 +707,10 @@
 
       if (response.status === 401 && !auth) {
         // §7: keep what was typed, point at sign-in, refill after it succeeds.
-        savePending(form, payload);
+        // `form.sales` is the exception (feature 008): its cart entry
+        // (`crepos-cart:/sales`) already holds the order at 401 time, so the
+        // ordinary load-time restore is the recovery — no second store.
+        if (kindOf(form) !== "sales") savePending(form, payload);
         const link = document.createElement("a");
         link.href = `/signin?next=${encodeURIComponent(window.location.pathname + window.location.search)}`;
         link.textContent = "Sign in again";
@@ -825,16 +816,6 @@
     );
     if (!form) return false;
     const fields = entry.fields || {};
-    // A pending sale is the cart, not scalar fields: rebuild the taps instead (§7).
-    if (entry.kind === "sales") {
-      refillCart(fields);
-      const payment = form.elements.payment_method;
-      if (payment && fields.payment_method) payment.value = fields.payment_method;
-      show(statusRegion(form), [
-        "The order you tapped before your session expired is back in the cart. Submit it again.",
-      ], null, "ok");
-      return true;
-    }
     for (const [name, value] of Object.entries(fields)) {
       if (name === "lines" || Array.isArray(value)) continue;
       const element = form.elements[name];

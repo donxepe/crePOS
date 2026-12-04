@@ -3,6 +3,25 @@
 User-visible changes, newest first (constitution: Definition of Done).
 
 
+## The §7 sales branch is gone — one store for the pending order (T014)
+
+On `/sales` an expired session no longer keeps a second copy of the order:
+the recovery after signing back in is the ordinary load-time restore, exactly
+as T012's deletion pins required (feature 008, research R2):
+
+- A 401 while recording a sale no longer writes the `{kind, ingredient_id,
+  fields}` pending entry — the cart entry (`crepos-cart:/sales`) already
+  holds the order at that moment, so the sign-in round-trip lands on the
+  cart's own load-time restore and the order comes back exactly as left
+  (FR-008).
+- `refillCart` and the `entry.kind === "sales"` branch of `refill()` are
+  deleted as a clean cutover (Principle IV): no dead symbol, no second
+  restore path, no double-restore on sign-in.
+- The §7 envelope keeps its exact behaviour for every other form kind —
+  production, recipe, and the stock pickers still store on 401 and refill
+  after sign-in — and the expired-session message with the "Sign in again"
+  link is unchanged for all forms.
+
 ## The explicit "Clear order" control (T013)
 
 The sales page now ships the one-tap discard that FR-011's reload recovery

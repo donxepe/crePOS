@@ -463,8 +463,8 @@
       // (contract §4): native <button>s — keyboard-operable and focusable for
       // free (FR-012) — with type="button", because the row lives inside
       // form.sales and a bare button would submit the order on every tap.
-      // The ±1 wiring lands with T008's handlers through the shared edit core;
-      // the render carries the hooks, the labels, and the accessible names.
+      // The buttons are rebuilt on every edit, so their handlers delegate from
+      // the form and route through the shared edit core (changePlates, T004).
       const dec = document.createElement("button");
       dec.type = "button";
       dec.className = "cart-dec";
@@ -1093,6 +1093,24 @@
     for (const button of salesForm.querySelectorAll("button.dish:not([disabled])")) {
       button.addEventListener("click", () => addPlate(button));
     }
+    // Stepper wiring (feature 008, T008): the ±1 buttons are re-rendered by
+    // renderCart() on every edit, so the handlers delegate from the form — the
+    // pattern the ingredient rows already use for `.remove-line` — and route
+    // through the shared edit core (T004): increase adds a plate, decrease
+    // takes one off, and a decrease at 1 plate removes the line (FR-007: a
+    // zero-plate row never exists). Re-tapping a dish still increments the
+    // single existing line via `addPlate` (FR-003 — existing, not forked).
+    salesForm.addEventListener("click", (event) => {
+      const dec = event.target.closest("button.cart-dec");
+      if (dec) {
+        changePlates(dec.closest("tr.cart-line").dataset.recipeId, -1);
+        return;
+      }
+      const inc = event.target.closest("button.cart-inc");
+      if (inc) {
+        changePlates(inc.closest("tr.cart-line").dataset.recipeId, 1);
+      }
+    });
     // A payment-method change is a cart change: persist the snapshot with it (T005).
     const payment = salesForm.elements.payment_method;
     if (payment) payment.addEventListener("change", () => persistCart());

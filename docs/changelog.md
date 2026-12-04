@@ -2,6 +2,21 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Plate steppers wired through the shared edit core (T008)
+
+The steppers rendered on every cart row now act on the order (`/sales`,
+feature 008 US1):
+
+- `button.cart-inc` adds a plate, `button.cart-dec` takes one off, routed
+  through the shared edit core (`changePlates`, T004): every step re-renders
+  the rows, recomputes `#sales-total` immediately (FR-004), and persists the
+  pending-order snapshot, so a reload restores the edited count (FR-011).
+- A decrease at 1 plate removes the line from the cart — no zero-plate row
+  ever exists (FR-007).
+- The handlers delegate from `form.sales`, because `renderCart()` rebuilds
+  the buttons on every edit; re-tapping a dish still increments the single
+  existing line (`addPlate`, FR-003 — existing behavior, not forked).
+
 ## Plate steppers on every cart row (T007)
 
 Every pending line on `/sales` now carries its two edit steppers, as the page

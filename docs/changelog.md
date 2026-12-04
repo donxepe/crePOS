@@ -2,6 +2,22 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Plate steppers on every cart row (T007)
+
+Every pending line on `/sales` now carries its two edit steppers, as the page
+contract §4 promises:
+
+- `renderCart()` renders `button.cart-dec` and `button.cart-inc` inside each
+  `tr.cart-line`, in the Plates cell beside the count they adjust — native
+  `<button>`s, keyboard-operable and focusable for free (FR-012), carrying
+  `type="button"` so a stepper tap can never submit `form.sales`, and
+  `aria-label="Decrease plates of {name}"` / `"Increase plates of {name}"` so
+  a screen reader announces the dish and the action (§4).
+- The `sales.html` markup-hook comment block documents both hooks.
+
+The ±1 behaviour arrives with T008's handler wiring through the shared edit
+core; T009 owns the 44 px tap-target CSS rule.
+
 ## RED steppers for the editable pending order (T006)
 
 User Story 1 of feature 008 now has its failing tests before any client code

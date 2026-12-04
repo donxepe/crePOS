@@ -459,7 +459,25 @@
       name.textContent = entry.name;
       const plates = document.createElement("td");
       plates.className = "quantity";
-      plates.textContent = String(entry.plates);
+      // The ±1 steppers ride in the Plates cell beside the count they adjust
+      // (contract §4): native <button>s — keyboard-operable and focusable for
+      // free (FR-012) — with type="button", because the row lives inside
+      // form.sales and a bare button would submit the order on every tap.
+      // The ±1 wiring lands with T008's handlers through the shared edit core;
+      // the render carries the hooks, the labels, and the accessible names.
+      const dec = document.createElement("button");
+      dec.type = "button";
+      dec.className = "cart-dec";
+      dec.textContent = "−";
+      dec.setAttribute("aria-label", `Decrease plates of ${entry.name}`);
+      const count = document.createElement("span");
+      count.textContent = String(entry.plates);
+      const inc = document.createElement("button");
+      inc.type = "button";
+      inc.className = "cart-inc";
+      inc.textContent = "+";
+      inc.setAttribute("aria-label", `Increase plates of ${entry.name}`);
+      plates.append(dec, count, inc);
       const cost = document.createElement("td");
       cost.className = "money";
       cost.textContent = moneyText(lineTotal);

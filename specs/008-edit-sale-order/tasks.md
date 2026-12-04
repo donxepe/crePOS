@@ -55,7 +55,7 @@
 
 ### Implementation for User Story 1
 
-- [ ] T007 [US1] Render `button.cart-dec` and `button.cart-inc` inside each cart row in `renderCart()` in `src/app/ui/static/app.js` — native `<button type="button">` elements carrying `aria-label="Decrease plates of {name}"` and `aria-label="Increase plates of {name}"` (FR-012: native buttons are keyboard-operable and focusable for free) — and document both hooks in the markup-hook comment block of `src/app/ui/templates/sales.html`.
+- [X] T007 [US1] Render `button.cart-dec` and `button.cart-inc` inside each cart row in `renderCart()` in `src/app/ui/static/app.js` — native `<button type="button">` elements carrying `aria-label="Decrease plates of {name}"` and `aria-label="Increase plates of {name}"` (FR-012: native buttons are keyboard-operable and focusable for free) — and document both hooks in the markup-hook comment block of `src/app/ui/templates/sales.html`.
 - [ ] T008 [US1] Wire the stepper handlers in `src/app/ui/static/app.js` through the shared edit core (T004): increase → `plates + 1`; decrease → `plates − 1`, and when `plates` was 1 the line is removed from the `cart` `Map` so no zero-plate row exists (FR-007). Re-tapping a dish already in the order keeps incrementing the single existing line (FR-003, existing behavior — do not fork it).
 - [ ] T009 [P] [US1] Give the cart edit controls the app's tap-target bar in `src/app/ui/static/app.css`: `min-height: 2.75rem` and `min-width: 2.75rem` (44 px at every width, feature 003 research R13), matching the rule already used for the dish buttons.
 

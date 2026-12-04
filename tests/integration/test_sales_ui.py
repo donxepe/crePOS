@@ -51,6 +51,24 @@ the edited lines and total, charged at the server's snapshot (FR-005/FR-009).
 
 RED until T007/T008 land: the stepper buttons and their ±1 wiring do not exist
 in the shipped assets yet.
+
+User Story 2 (remove a line, T010) pins the same way: every `tr.cart-line`
+carries `button.cart-remove` — native, `type="button"`, and
+`aria-label="Remove {name} from the order"` (§4, FR-012) — wired through the
+shared `removeLine` core so exactly the named line is deleted while the other
+line and its count survive; an emptied cart shows `#sales-cart-empty`
+("Nothing tapped yet") and hides the cart table; and the on-screen empty-order
+refusal ("Tap at least one dish…") stands with nothing sent — FR-006: "System
+MUST refuse to record an order that has been edited down to nothing, with the
+existing on-screen refusal and no submission".
+`tests/integration/test_sales_flow.py` pins the recorded half: a payload with
+one of two lines removed records only the remaining dish at its tapped count,
+and an order edited down to nothing is still refused (FR-002/FR-005/FR-006).
+
+RED until T011 lands: the `cart-remove` button and its wiring through
+`removeLine` do not exist in the shipped assets yet. The flow-side pins are
+green by design — research R5: the write contract already accepts exactly what
+an edited order produces, and every refusal is server-side today.
 """
 
 import re
@@ -357,3 +375,107 @@ class TestPlateSteppers:
         assert "<input" not in response.text, (
             "a free-text quantity control would allow a zero, negative, or fractional count (FR-007)"
         )
+
+
+# --- feature 008 US2: line removal on the cart rows (T010, tests first) -----
+
+
+class TestLineRemoval:
+    """§4 + FR-002/FR-006: every cart row carries a remove control routed
+    through the shared edit core; an emptied order still shows the empty state
+    and is still refused."""
+
+    def test_cart_rows_carry_the_remove_button(self, client):
+        """§4: each row rendered by `renderCart()` carries `button.cart-remove`
+        — a native `<button>` (FR-012: keyboard-operable for free) with
+        `type="button"`, because the cart lives inside `form.sales` and a
+        remove button without it would submit the order on every tap."""
+        script = client.get("/static/app.js").text
+        body = function_body(script, "renderCart")
+        assert "cart-remove" in body, "each cart row must carry the remove control (button.cart-remove, §4)"
+        assert re.search(r"""createElement\(\s*["']button["']\s*\)|<button[\s>]""", body), (
+            "the remove control must be a native <button> element (FR-012)"
+        )
+        assert re.search(
+            r"""\btype\s*=\s*["']button["']|setAttribute\(\s*["']type["']\s*,\s*["']button["']""",
+            body,
+        ), 'the remove control must carry type="button": the cart is inside form.sales'
+
+    def test_the_remove_button_labels_the_dish_and_the_action(self, client):
+        """§4: `aria-label="Remove {name} from the order"` — the screen reader
+        announces the dish and the action (FR-012). The dish name must follow
+        the verb phrase: a static label, or a comment quoting the contract,
+        does not satisfy it."""
+        script = client.get("/static/app.js").text
+        body = function_body(script, "renderCart")
+        match = re.search(r'setAttribute\(\s*"aria-label"\s*,\s*[^;]*Remove[^;]*\)', body)
+        assert match, 'the remove button must carry an aria-label naming the dish and the action (FR-012)'
+        label = match.group(0)
+        assert re.search(
+            r"""Remove\s*(?:\$\{[^}]*\bname\b|["']?\s*\+\s*[\w.]*\bname\b)""",
+            label,
+        ), 'the label must read "Remove {name} from the order" — the dish name follows the verb'
+        assert "from the order" in label, "the label must name the action: removing the dish from the order (§4)"
+
+    def test_removing_one_line_deletes_only_that_line(self, client):
+        """US2 scenario 1: the remove control deletes exactly the line it names —
+        the other line and its count survive — through the shared edit core
+        (T004), never a whole-cart clear."""
+        script = client.get("/static/app.js").text
+        body = function_body(script, "removeLine")
+        assert re.search(r"cart\.delete\(\s*recipeId\s*\)", body), (
+            "removeLine must delete exactly the line it names — the other line and its count survive"
+        )
+        assert "cart.clear(" not in body, "removing one line must not empty the whole order (FR-002)"
+        assert "renderCart(" in body and "persistCart(" in body, (
+            "removal re-renders (the amount recomputes, FR-004) and persists the edited snapshot (§7)"
+        )
+
+    def test_the_remove_button_is_wired_through_the_shared_edit_core(self, client):
+        """The remove button is rebuilt by `renderCart()` on every edit, so its
+        handler delegates from `form.sales` — the pattern the steppers use —
+        and routes through `removeLine()` (T004): no story carries its own
+        mutation path."""
+        script = client.get("/static/app.js").text
+        assert re.search(r'\.closest\(\s*"button\.cart-remove"\s*\)', script), (
+            "the remove button must be wired by delegation from form.sales"
+        )
+        assert re.search(r"(?<!function )removeLine\(", script), (
+            "the remove wiring must call the shared edit core removeLine() — not mutate the cart itself"
+        )
+
+    def test_removing_the_last_line_shows_the_empty_state_and_hides_the_table(self, client, session):
+        """US2 scenario 2: an order edited down to nothing shows the "nothing
+        tapped yet" state — `#sales-cart-empty` reappears and the cart table is
+        hidden — and the page carries the note's text."""
+        script = client.get("/static/app.js").text
+        body = function_body(script, "renderCart")
+        assert re.search(r'getElementById\(\s*"sales-cart-empty"\s*\)', body), (
+            "the empty state must be the page's #sales-cart-empty note"
+        )
+        assert re.search(r"emptyNote\.hidden\s*=\s*cart\.size\s*>\s*0", body), (
+            "the empty note must show again when the cart becomes empty"
+        )
+        assert re.search(r"table\.hidden\s*=\s*cart\.size\s*===\s*0", body), (
+            "the cart table must be hidden when the cart becomes empty"
+        )
+        page = session.get("/sales", headers={"Accept": "text/html"})
+        assert page.status_code == 200, page.text
+        assert 'id="sales-cart-empty"' in page.text
+        assert "Nothing tapped yet" in page.text, "the empty state names itself: nothing tapped yet"
+
+    def test_the_empty_order_refusal_stands_with_nothing_sent(self, client):
+        """FR-006 + US2 scenario 3: an order edited down to nothing is refused
+        on screen with the existing message, and the refusal returns before any
+        request is sent — nothing goes to the server."""
+        script = client.get("/static/app.js").text
+        body = function_body(script, "localProblem")
+        assert re.search(r'form\.classList\.contains\(\s*"sales"\s*\)\s*&&\s*cart\.size\s*===\s*0', body), (
+            "the sales form must still be refused while its cart is empty (FR-006)"
+        )
+        assert "Tap at least one dish" in body, "the refusal must keep the existing on-screen message"
+        submit_body = function_body(script, "submit")
+        assert re.search(r"if \(problem\) \{[^}]*?return;", submit_body), (
+            "the refusal must return before any fetch — nothing is sent"
+        )
+

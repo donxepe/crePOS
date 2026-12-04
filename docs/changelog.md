@@ -2,6 +2,38 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## RED line-removal tests for the editable pending order (T010)
+
+User Story 2 of feature 008 now has its failing tests before any client code
+exists (Constitution II):
+
+- `tests/integration/test_sales_ui.py::TestLineRemoval` pins, against the
+  shipped `/static/app.js` and `/sales` page: every `tr.cart-line` carries
+  native `button.cart-remove` — `type="button"`, because the cart lives inside
+  `form.sales` — with `aria-label="Remove {name} from the order"` (§4,
+  FR-012); the wiring delegates from `form.sales` and routes through the
+  shared `removeLine` core, which deletes exactly the named line — the other
+  line and its count survive — re-renders the amount (FR-004) and persists the
+  edited snapshot (§7); an emptied cart shows `#sales-cart-empty` ("Nothing
+  tapped yet") and hides the cart table; and the on-screen empty-order refusal
+  ("Tap at least one dish…") stands, returning before any request is sent
+  (FR-006).
+- `tests/integration/test_sales_flow.py::TestRemovedLineRecordedVerbatim`
+  pins the recorded half at the HTTP boundary: a payload with one of two lines
+  removed records only the remaining dish at its tapped count (FR-002/FR-005/FR-009),
+  and an order edited down to nothing is still refused with `VALIDATION_ERROR`
+  and nothing stored (FR-006).
+
+**RED by design**: the three failing tests are the `cart-remove` button, its
+label, and its wiring — they do not exist in the shipped assets until T011
+lands them. The rest are green pins on behavior that already ships: the
+shared `removeLine` core and the empty-state toggles exist since T004/T005,
+and the write contract already accepts exactly what an edited order produces
+and still refuses an empty order (research R5), which is why the task's scope
+guard needs no server change. The assertions were proven satisfiable against a
+throwaway stub — a `cart-remove` button in `renderCart()` plus its delegation
+wiring — with all 6 `TestLineRemoval` cases passing, then reverted.
+
 ## Tap-target bar for the cart edit controls (T009)
 
 The plate steppers on every cart row now carry the app's tap-target bar as an

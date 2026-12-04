@@ -11,6 +11,9 @@ service call, no SQL — in the order the story happens:
   payload, and a price change while the order waits is charged at the
   snapshot in force at recording — the tapped price never dictates it
   (feature 008 US1, FR-005/FR-009);
+* an order edited down by removing a line records only the remaining dish, at
+  its tapped count, and an order edited down to nothing is still refused
+  (feature 008 US2, FR-002/FR-005/FR-006);
 * the kitchen ticket for that sale lists exactly the dishes and plate counts
   ordered, and carries no prices — it is what the kitchen works from (US2);
 * a price change after the sale cannot rewrite what was charged: the old sale
@@ -255,3 +258,63 @@ class TestEditedOrderRecordedVerbatim:
         assert sale["lines"][0]["plates"] == 2
         assert sale["lines"][0]["unit_price"] == "4.50"
         assert sale["lines"][0]["line_total"] == "9.00"
+
+
+class TestRemovedLineRecordedVerbatim:
+    """FR-002/FR-005/FR-006 (feature 008 US2): the recorded sale is exactly the
+    edited order after a line removal — the removed dish is gone, the remaining
+    dish keeps its tapped count — and an order edited down to nothing is still
+    refused."""
+
+    def test_an_order_with_one_of_two_lines_removed_records_only_the_remaining_dish(self, session):
+        """US2's independent test at the API boundary: the order was tapped with
+        two dishes; the clerk removed the galette line, so the posted payload is
+        exactly the edited order — the crepe at its tapped count, nothing else
+        (FR-009: the client never dictates the amount)."""
+        crepe = recipe_id(session, CREPE_NAME)
+        flour = next(row["id"] for row in session.get("/api/ingredients").json() if row["name"] == "Flour")
+        galette = session.post(
+            "/api/recipes",
+            json={
+                "name": "Lemon galette",
+                "plates_per_batch": "8",
+                "selling_price": "4.50",
+                "lines": [{"ingredient_id": flour, "quantity_per_batch": "0.250"}],
+            },
+            headers=ORIGIN,
+        )
+        assert galette.status_code == 201, galette.text
+        # The tapped order was {crepe x2, galette x1}; the removal leaves the
+        # crepe at its tapped count, and that one line is the whole payload.
+        response = session.post(
+            "/api/sales",
+            json={"lines": [{"recipe_id": crepe, "plates": 2}], "payment_method": "CASH"},
+            headers=ORIGIN,
+        )
+        assert response.status_code == 201, response.text
+        sale = response.json()
+        assert len(sale["lines"]) == 1, "the removed line is gone from the recorded sale"
+        line = sale["lines"][0]
+        assert line["recipe_id"] == crepe
+        assert line["recipe_name"] == CREPE_NAME
+        assert line["plates"] == 2  # the remaining dish at its tapped count
+        assert line["unit_price"] == "3.00"
+        assert line["line_total"] == "6.00"
+        assert sale["total"] == "6.00"
+        # The stored sale reads back exactly as the edited order showed it (FR-005).
+        stored = session.get(f"/api/sales/{sale['id']}").json()
+        assert [(row["recipe_id"], row["plates"]) for row in stored["lines"]] == [(crepe, 2)]
+
+    def test_an_order_edited_down_to_nothing_is_still_refused(self, session):
+        """FR-006 + US2 scenario 3 at the API boundary: removing the last line
+        leaves an empty order, and recording it is refused — the unchanged
+        server-side half of the on-screen refusal, storing nothing."""
+        response = session.post(
+            "/api/sales",
+            json={"lines": [], "payment_method": "CASH"},
+            headers=ORIGIN,
+        )
+        assert response.status_code == 400, response.text
+        assert response.json()["error"]["code"] == "VALIDATION_ERROR"
+        assert session.get("/api/sales").json() == [], "the refused order stores nothing"
+

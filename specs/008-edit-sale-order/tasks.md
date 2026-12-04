@@ -71,7 +71,7 @@
 
 ### Tests for User Story 2 ⚠️
 
-- [ ] T010 [P] [US2] Write the RED tests: in `tests/integration/test_sales_ui.py` assert the shipped page's cart rows carry `button.cart-remove` with `aria-label="Remove {name} from the order"`, and that the shipped `/static/app.js` deletes only that line (the other line and its count survive), shows `#sales-cart-empty` ("Nothing tapped yet") and hides the cart table when the last line is removed, and keeps the existing on-screen empty-order refusal ("Tap at least one dish…") with nothing sent; in `tests/integration/test_sales_flow.py` post an edited payload with one of two lines removed and assert the stored sale contains only the remaining dish at its tapped count, and re-assert the unchanged empty-order refusal (FR-006). Confirm they FAIL.
+- [x] T010 [P] [US2] Write the RED tests: in `tests/integration/test_sales_ui.py` assert the shipped page's cart rows carry `button.cart-remove` with `aria-label="Remove {name} from the order"`, and that the shipped `/static/app.js` deletes only that line (the other line and its count survive), shows `#sales-cart-empty` ("Nothing tapped yet") and hides the cart table when the last line is removed, and keeps the existing on-screen empty-order refusal ("Tap at least one dish…") with nothing sent; in `tests/integration/test_sales_flow.py` post an edited payload with one of two lines removed and assert the stored sale contains only the remaining dish at its tapped count, and re-assert the unchanged empty-order refusal (FR-006). Confirm they FAIL.
 
 ### Implementation for User Story 2
 

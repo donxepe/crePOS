@@ -3,6 +3,32 @@
 User-visible changes, newest first (constitution: Definition of Done).
 
 
+## Edit the pending order on `/sales` before recording it (feature 008, T016)
+
+The Definition of Done record (Principle V) for feature 008: the counter can
+now correct a pending order instead of discarding it, and the order survives
+the interruptions that used to lose it.
+
+- Every cart row carries its ±1 steppers and remove control; **Amount to
+  charge** recomputes after every edit, a decrease at 1 plate removes the
+  line, and an emptied order still shows the empty state and the on-screen
+  refusal with nothing sent (FR-004, FR-006, FR-007).
+- **Clear order** discards the whole order at once — the discard path the
+  reload recovery made necessary (FR-010).
+- A reload and an expired-session sign-in restore the edited order exactly as
+  left — counts, removals, payment method — from the single `sessionStorage`
+  entry; a recorded or cleared order is never restored, and closing the tab
+  ends recovery (FR-008, FR-011).
+- Nothing moved server-side: the posted payload stays
+  `{lines: [{recipe_id, plates}], payment_method}`, the charged amount stays
+  the server's price snapshot at recording, and every existing refusal stands
+  (FR-005, FR-009).
+
+Docs: `docs/user-guide.md` §6 (Sales) gains the **Edit the pending order**
+subsection — the steppers, remove, clear, and both recovery paths, quoting
+the shipped status messages. Coverage: the T002/T006/T010/T012 pins in
+`tests/integration/test_sales_ui.py` and `tests/integration/test_sales_flow.py`.
+
 ## The §7 sales branch is gone — one store for the pending order (T014)
 
 On `/sales` an expired session no longer keeps a second copy of the order:

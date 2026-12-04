@@ -436,6 +436,50 @@ so a receipt never lists the same dish twice. A dish with no saved version is
 shown but disabled — a dish nobody has costed has no price to charge, and selling
 it is refused naming the dish.
 
+### Edit the pending order
+
+Nothing is sent to the server until **Record sale** is pressed, so the order on
+screen can be corrected while it waits:
+
+- **±1 steppers on every line.** Each row of the order list carries a `−` and
+  a `+` beside its plate count: `−` takes one plate off, `+` adds one, and
+  **Amount to charge** recomputes at once. A decrease at 1 plate removes the
+  line — there is no zero-plate row, and no control can reach a zero, negative
+  or fractional count. Re-tapping a dish whose count you edited still merges
+  into that one line, and editing never reorders the other lines.
+- **Remove a line.** The `×` on each row drops exactly that dish; the
+  remaining lines and the amount update immediately. Removing the last line
+  returns the order to its empty state — "Nothing tapped yet — tap a dish
+  above to start the order." — and recording an emptied order is still
+  refused on screen, "Tap at least one dish before recording the sale.",
+  with nothing sent.
+- **Clear order.** The **Clear order** button below the order discards the
+  whole pending order at once. It is the discard path a reload recovery made
+  necessary: since a refresh now *restores* the order, clearing is the only
+  way to throw it away.
+
+**The order survives a reload.** The pending order — every edited count, every
+removal, and the chosen payment method — is kept on the device and rebuilt
+when the page loads again: an accidental refresh restores the edited order
+exactly as left, and the form states it — "Your pending order was recovered —
+the cart holds the order you left before the reload." Recovery covers the
+page's lifetime: a recorded or cleared order is never restored, and closing
+the browser tab ends it for good. A dish deleted while the order waits keeps
+its line, and recording it is refused naming the dish.
+
+**The order survives an expired session.** If the session expires while you
+record, the refusal points at **Sign in again**; after signing in you land
+back on `/sales` and the same restore brings the edited order back, exactly
+as left. Recording then stores the edited order: the posted payload is the
+same `{lines: [{recipe_id, plates}], payment_method}` a tapped order posts,
+and the amount charged remains the server's price snapshot at the moment of
+recording — editing never lets the screen dictate the price.
+
+Every edit control is a native button: operable with the keyboard alone, and
+labelled so a screen reader announces the dish and the action ("Decrease
+plates of Crêpe Classique", "Remove Crêpe Classique from the order", "Clear
+the whole order").
+
 **A sale never touches stock.** Plates leave the shelf when they are *made*
 (Production, §5); a sale is a revenue record. Recording a sale changes no balance
 and writes no movement — the kitchen works from the printed ticket, and logging

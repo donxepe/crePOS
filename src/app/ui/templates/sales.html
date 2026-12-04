@@ -31,6 +31,11 @@
     `aria-label="Remove {name} from the order"` (FR-012: keyboard-operable
     and focusable for free; `type="button"` because the row lives inside
     `form.sales` and a bare button would submit the order);
+  - `button.cart-clear[type="button"][aria-label="Clear the whole order"]` —
+    the "Clear order" control inside `form.sales` (FR-010): a native button
+    that never submits, wired to the shared edit core `clearOrder()`;
+    FR-011 makes a reload restore the order, so this is the only way to
+    discard a pending order;
   - `article.sale[data-sale-id]` with its `a.ticket[href="/sales/{id}/ticket"]`
     print link, and the `<a href="/api/sales">full list</a>`.
 #}
@@ -83,6 +88,7 @@
           </tfoot>
         </table>
         <p class="cart-empty" id="sales-cart-empty">Nothing tapped yet — tap a dish above to start the order.</p>
+        <button type="button" class="cart-clear" aria-label="Clear the whole order">Clear order</button>
 
         <label>Payment method
           <select name="payment_method" required>

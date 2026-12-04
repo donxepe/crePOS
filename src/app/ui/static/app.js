@@ -1129,6 +1129,12 @@
         removeLine(remove.closest("tr.cart-line").dataset.recipeId);
       }
     });
+    // The "Clear order" control (feature 008, T013): static markup inside the
+    // form — not a re-rendered row button — so it is wired directly, like the
+    // dish taps, to the shared edit core's third edit. FR-010: with FR-011
+    // restoring the order on reload, clearing is the only way to discard it.
+    const clearButton = salesForm.querySelector("button.cart-clear");
+    if (clearButton) clearButton.addEventListener("click", () => clearOrder());
     // A payment-method change is a cart change: persist the snapshot with it (T005).
     const payment = salesForm.elements.payment_method;
     if (payment) payment.addEventListener("change", () => persistCart());

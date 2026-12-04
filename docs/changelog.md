@@ -2,6 +2,24 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+
+## The explicit "Clear order" control (T013)
+
+The sales page now ships the one-tap discard that FR-011's reload recovery
+made necessary — a reload restores the order, so clearing is the only way to
+discard it:
+
+- `form.sales` carries `button.cart-clear[type="button"]`, labelled
+  `aria-label="Clear the whole order"` (§4, FR-010/FR-012) — a native button
+  that never submits the order.
+- Pressing it routes through the shared edit core (`clearOrder`, T004): the
+  whole cart empties at once, the rows re-render, `#sales-total` recomputes
+  (FR-004), and the persisted entry is deleted — a cleared order is never
+  restored after a reload (FR-011 scenario 4).
+- `button.cart-clear` joins the 44 px tap-target rule beside `cart-dec` /
+  `cart-inc` / `cart-remove` (003 research R13) — the seat T009 left it.
+- The hook is documented in the `sales.html` markup-hook comment block.
+
 ## RED recovery tests for the pending order, and the clear-order control (T012)
 
 User Story 3 of feature 008 now has its failing tests before any client code

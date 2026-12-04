@@ -702,7 +702,8 @@ button.dish.unavailable {
    at every width the dish buttons get (003 research R13). */
 button.cart-dec,
 button.cart-inc,
-button.cart-remove {
+button.cart-remove,
+button.cart-clear {
   min-height: 2.75rem;
   min-width: 2.75rem;
 }

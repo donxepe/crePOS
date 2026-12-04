@@ -93,7 +93,7 @@
 
 ### Implementation for User Story 3
 
-- [ ] T013 [US3] Add the explicit clear control: `button.cart-clear[type="button"][aria-label="Clear the whole order"]` inside `form.sales` in `src/app/ui/templates/sales.html` (it must never submit — FR-010 exists because FR-011 makes a reload *restore* the order, so reload is no longer a way to discard it), wire it in `src/app/ui/static/app.js` to `clearOrder()` (empties the `cart` `Map`, re-renders, deletes the persisted entry), and give it the 44 px tap-target rule in `src/app/ui/static/app.css`.
+- [x] T013 [US3] Add the explicit clear control: `button.cart-clear[type="button"][aria-label="Clear the whole order"]` inside `form.sales` in `src/app/ui/templates/sales.html` (it must never submit — FR-010 exists because FR-011 makes a reload *restore* the order, so reload is no longer a way to discard it), wire it in `src/app/ui/static/app.js` to `clearOrder()` (empties the `cart` `Map`, re-renders, deletes the persisted entry), and give it the 44 px tap-target rule in `src/app/ui/static/app.css`.
 - [ ] T014 [US3] Delete the §7 sales branch in `src/app/ui/static/app.js` as a clean cutover (Principle IV): `refillCart`, the `entry.kind === "sales"` branch of `refill()`, and the sales-form 401 `savePending` call — the continuous cart entry already holds the order at 401 time, so the expired-session outcome (FR-008) is now the ordinary load-time restore. Keep the §7 envelope exactly as it behaves for every other form kind, and leave no dead symbol behind.
 
 **Checkpoint**: all three stories independently functional; the pending order has exactly one store.

@@ -6,6 +6,11 @@ service call, no SQL — in the order the story happens:
 * tap two dishes into an order and record it with a payment method: the sale is
   written, the amount charged is the sum of the snapshot line prices, and the
   payment method is stored (US1);
+* an edited order records exactly as the order list showed it: the stored
+  lines, plate counts, and total are the server's arithmetic over the edited
+  payload, and a price change while the order waits is charged at the
+  snapshot in force at recording — the tapped price never dictates it
+  (feature 008 US1, FR-005/FR-009);
 * the kitchen ticket for that sale lists exactly the dishes and plate counts
   ordered, and carries no prices — it is what the kitchen works from (US2);
 * a price change after the sale cannot rewrite what was charged: the old sale
@@ -185,3 +190,68 @@ class TestSaleStory:
         ]
         rows = session.get("/api/sales").json()
         assert [row["id"] for row in rows] == sorted(ids, reverse=True)
+
+
+class TestEditedOrderRecordedVerbatim:
+    """FR-005/FR-009 (feature 008 US1): the recorded sale is exactly the edited
+    order — the stored lines, plate counts, and total are the server's
+    arithmetic over the edited payload, and no client value dictates the
+    charged amount."""
+
+    def test_an_edited_order_records_exactly_the_edited_lines_and_total(self, session):
+        """US1's independent test at the API boundary: the order list showed the
+        dish at 2 plates (tapped 3, corrected with the stepper), and the posted
+        payload is exactly that edited order — `{recipe_id, plates}`, nothing
+        else (FR-009: the client never dictates the amount)."""
+        crepe = recipe_id(session, CREPE_NAME)
+        response = session.post(
+            "/api/sales",
+            json={"lines": [{"recipe_id": crepe, "plates": 2}], "payment_method": "CASH"},
+            headers=ORIGIN,
+        )
+        assert response.status_code == 201, response.text
+        sale = response.json()
+        assert sale["total"] == "6.00"  # 2 plates x 3.00 — the server's arithmetic over the edit
+        assert len(sale["lines"]) == 1, "the edited order records exactly its lines"
+        line = sale["lines"][0]
+        assert line["recipe_id"] == crepe
+        assert line["recipe_name"] == CREPE_NAME
+        assert line["plates"] == 2
+        assert line["unit_price"] == "3.00"
+        assert line["line_total"] == "6.00"
+        # The stored sale reads back exactly as the edited order showed it (FR-005).
+        stored = session.get(f"/api/sales/{sale['id']}").json()
+        assert stored["total"] == "6.00"
+        assert [(row["recipe_id"], row["plates"], row["line_total"]) for row in stored["lines"]] == [
+            (crepe, 2, "6.00")
+        ]
+
+    def test_the_charge_is_the_snapshot_at_recording_not_the_tapped_price(self, session):
+        """FR-009 + the spec edge case: a dish whose price changes while the
+        edited order waits is charged at the server's snapshot at the moment of
+        recording — the price the line showed when the dish was tapped never
+        dictates the amount."""
+        crepe = recipe_id(session, CREPE_NAME)
+        catalog = session.get("/api/recipes").json()
+        header = next(row for row in catalog if row["id"] == crepe)
+        lines = [
+            {"ingredient_id": line["ingredient_id"], "quantity_per_batch": line["quantity_per_batch"]}
+            for line in header["lines"]
+        ]
+        saved = session.put(
+            f"/api/recipes/{crepe}",
+            json={"plates_per_batch": header["plates_per_batch"], "selling_price": "4.50", "lines": lines},
+            headers=ORIGIN,
+        )
+        assert saved.status_code == 201, saved.text
+        # The line showed 3.00 when the dish was tapped; the order is edited to
+        # 2 plates; recording charges the snapshot in force now: 2 x 4.50.
+        sale = session.post(
+            "/api/sales",
+            json={"lines": [{"recipe_id": crepe, "plates": 2}], "payment_method": "CARD"},
+            headers=ORIGIN,
+        ).json()
+        assert sale["total"] == "9.00"
+        assert sale["lines"][0]["plates"] == 2
+        assert sale["lines"][0]["unit_price"] == "4.50"
+        assert sale["lines"][0]["line_total"] == "9.00"

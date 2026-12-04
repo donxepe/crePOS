@@ -39,6 +39,18 @@ emit one `tr.cart-line[data-recipe-id]` per pending line in first-tap order, and
 `persistCart()` must write the snapshot above to `sessionStorage` under
 `crepos-cart:/sales` after every cart change and delete the entry when the cart
 becomes empty.
+
+User Story 1 (correct a plate count, T006) pins the steppers the same way:
+every `tr.cart-line` carries native `button.cart-dec` / `button.cart-inc` with
+`aria-label="Decrease plates of {name}"` / `"Increase plates of {name}"` (§4,
+FR-012), both steppers move one plate through the shared `changePlates` core,
+a decrease at 1 plate removes the line, and no control on the page can carry a
+zero, negative, or fractional count (FR-007). `tests/integration/
+test_sales_flow.py` pins the recorded half: an edited payload records exactly
+the edited lines and total, charged at the server's snapshot (FR-005/FR-009).
+
+RED until T007/T008 land: the stepper buttons and their ±1 wiring do not exist
+in the shipped assets yet.
 """
 
 import re
@@ -278,3 +290,70 @@ class TestCartEditTapTarget:
         body = match.group(1)
         assert "min-height: 2.75rem" in body, "the controls need the 44 px tap height"
         assert "min-width: 2.75rem" in body, "the controls need the 44 px tap width"
+
+
+# --- feature 008 US1: plate steppers on the cart rows (T006, tests first) -----
+
+
+class TestPlateSteppers:
+    """§4 + FR-007: every cart row carries native steppers; a count stays whole
+    and at least 1, and a decrease at 1 plate removes the line."""
+
+    def test_cart_rows_carry_the_native_stepper_buttons(self, client):
+        """§4: each row rendered by `renderCart()` carries `button.cart-dec` and
+        `button.cart-inc` — native `<button>`s (FR-012: keyboard-operable for
+        free), `type="button"` because the cart lives inside `form.sales` and a
+        stepper without it would submit the order on every tap."""
+        script = client.get("/static/app.js").text
+        body = function_body(script, "renderCart")
+        assert "cart-dec" in body, "each cart row must carry the decrease stepper (button.cart-dec)"
+        assert "cart-inc" in body, "each cart row must carry the increase stepper (button.cart-inc)"
+        assert re.search(r"""createElement\(\s*["']button["']\s*\)|<button[\s>]""", body), (
+            "the steppers must be native <button> elements (FR-012)"
+        )
+        assert re.search(
+            r"""\btype\s*=\s*["']button["']|setAttribute\(\s*["']type["']\s*,\s*["']button["']""",
+            body,
+        ), 'each stepper must carry type="button": the cart is inside form.sales'
+
+    def test_the_stepper_labels_name_the_dish_and_the_action(self, client):
+        """§4: `aria-label="Decrease plates of {name}"` / `"Increase plates of
+        {name}"` — the screen reader announces the dish and the action (FR-012).
+        The dish name must follow the verb phrase: a static label, or a comment
+        quoting the contract, does not satisfy it."""
+        script = client.get("/static/app.js").text
+        body = function_body(script, "renderCart")
+        for verb in ("Decrease plates of", "Increase plates of"):
+            assert re.search(
+                re.escape(verb) + r"""\s*(?:\$\{[^}]*\bname\b|["']?\s*\+\s*[\w.]*\bname\b)""",
+                body,
+            ), f'the stepper label must read "{verb} {{name}}" — dish and action (FR-012)'
+
+    def test_the_steppers_keep_the_count_whole_and_at_least_one(self, client):
+        """FR-007: decrease lowers the line by 1 and at 1 plate removes it,
+        increase raises it by 1 — both through the shared edit core (T004), so
+        no path produces a zero, negative, or fractional count."""
+        script = client.get("/static/app.js").text
+        assert re.search(r"changePlates\([^;]{0,80}?,\s*-\s*1\s*\)", script), (
+            "the decrease stepper must call changePlates with -1: one plate down"
+        )
+        assert re.search(r"changePlates\([^;]{0,80}?,\s*(?:\+\s*)?1\s*\)", script), (
+            "the increase stepper must call changePlates with +1: one plate up"
+        )
+        body = function_body(script, "changePlates")
+        assert re.search(r"<\s*=\s*0|<\s*1\b", body), (
+            "changePlates must guard the count: a decrease below one plate is refused (FR-007)"
+        )
+        assert "cart.delete(" in body or "removeLine(" in body, (
+            "decreasing a 1-plate line must remove it — a zero-plate row never exists (FR-007)"
+        )
+
+    def test_the_sales_page_offers_no_free_text_count_control(self, session):
+        """FR-007 + the spec assumption (no free-text at the counter): plate
+        counts change only by the ±1 steppers — the page carries no quantity
+        field that could hold a zero, negative, or fractional count."""
+        response = session.get("/sales", headers={"Accept": "text/html"})
+        assert response.status_code == 200, response.text
+        assert "<input" not in response.text, (
+            "a free-text quantity control would allow a zero, negative, or fractional count (FR-007)"
+        )

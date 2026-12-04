@@ -51,7 +51,7 @@
 
 ### Tests for User Story 1 ⚠️
 
-- [ ] T006 [P] [US1] Write the RED tests: in `tests/integration/test_sales_ui.py` assert the shipped page's cart rows carry `button.cart-dec` with `aria-label="Decrease plates of {name}"` and `button.cart-inc` with `aria-label="Increase plates of {name}"` as native `<button>`s, and that the shipped `/static/app.js` decreases a line by 1, removes the line when it was at 1 plate, and never produces a zero, negative, or fractional count (FR-007); in `tests/integration/test_sales_flow.py` post an edited payload with `plates` lowered from 3 to 2 through `POST /api/sales` and assert the stored lines, plate counts, and total are exactly that edited order (the server's arithmetic over it, FR-005/FR-009). Confirm they FAIL.
+- [X] T006 [P] [US1] Write the RED tests: in `tests/integration/test_sales_ui.py` assert the shipped page's cart rows carry `button.cart-dec` with `aria-label="Decrease plates of {name}"` and `button.cart-inc` with `aria-label="Increase plates of {name}"` as native `<button>`s, and that the shipped `/static/app.js` decreases a line by 1, removes the line when it was at 1 plate, and never produces a zero, negative, or fractional count (FR-007); in `tests/integration/test_sales_flow.py` post an edited payload with `plates` lowered from 3 to 2 through `POST /api/sales` and assert the stored lines, plate counts, and total are exactly that edited order (the server's arithmetic over it, FR-005/FR-009). Confirm they FAIL.
 
 ### Implementation for User Story 1
 

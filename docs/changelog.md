@@ -2,6 +2,34 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## RED steppers for the editable pending order (T006)
+
+User Story 1 of feature 008 now has its failing tests before any client code
+exists (Constitution II):
+
+- `tests/integration/test_sales_ui.py::TestPlateSteppers` pins, against the
+  shipped `/static/app.js` and `/sales` page: every `tr.cart-line` carries
+  native `button.cart-dec` / `button.cart-inc` with `type="button"` (the cart
+  sits inside `form.sales` — a stepper without it would submit the order) and
+  `aria-label="Decrease plates of {name}"` / `"Increase plates of {name}"`
+  (§4, FR-012); both steppers move one plate through the shared `changePlates`
+  core, a decrease at 1 plate removes the line, and no control on the page can
+  carry a zero, negative, or fractional count (FR-007).
+- `tests/integration/test_sales_flow.py::TestEditedOrderRecordedVerbatim`
+  pins the recorded half at the HTTP boundary: an edited payload (`plates`
+  lowered 3 → 2) records exactly the edited lines and total — the server's
+  arithmetic over it — and a price change while the order waits is charged at
+  the snapshot in force at recording, never the tapped price (FR-005/FR-009).
+
+**RED by design**: 3 of the 6 new tests fail against the current shipped assets
+(the stepper buttons and their ±1 wiring do not exist yet) and go green when
+T007/T008 land; T009 still owns the pre-existing tap-target CSS failure. The
+other 3 are green pins against already-shipped behavior: no free-text count
+control on the page, and the write contract already accepting exactly what an
+edited order produces (research R5) — which is why the T006 scope guard needs
+no server change. The assertions were proven satisfiable against a throwaway
+stub before committing.
+
 ## RED foundational tests for the editable pending order (T002)
 
 `tests/integration/test_sales_ui.py` now pins the feature 008 foundational

@@ -2,6 +2,18 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Tap-target bar for the cart edit controls (T009)
+
+The plate steppers on every cart row now carry the app's tap-target bar as an
+explicit rule (feature 008 US1, closing the contract pin T002 left RED):
+
+- `button.cart-dec` and `button.cart-inc` name `min-height: 2.75rem` and
+  `min-width: 2.75rem` — the 44 px bar at every width (feature 003 research
+  R13), the same values the dish buttons already get.
+- The steppers already inherited the bar from the generic `button` rule; the
+  explicit rule keeps the guarantee if that shared rule ever changes. The
+  US2/US3 controls (`cart-remove`, `cart-clear`) join the family when they ship.
+
 ## Plate steppers wired through the shared edit core (T008)
 
 The steppers rendered on every cart row now act on the order (`/sales`,

@@ -698,6 +698,14 @@ button.dish.unavailable {
   font-weight: 400;
 }
 
+/* Feature 008: the cart edit controls are phone taps too — the same 44 px bar
+   at every width the dish buttons get (003 research R13). */
+button.cart-dec,
+button.cart-inc {
+  min-height: 2.75rem;
+  min-width: 2.75rem;
+}
+
 .cart {
   margin: 0.5rem 0 1rem;
 }

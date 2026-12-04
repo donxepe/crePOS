@@ -69,6 +69,31 @@ RED until T011 lands: the `cart-remove` button and its wiring through
 `removeLine` do not exist in the shipped assets yet. The flow-side pins are
 green by design — research R5: the write contract already accepts exactly what
 an edited order produces, and every refusal is server-side today.
+
+User Story 3 (keep an edited order through a reload or session expiry, T012)
+pins the recovery half of FR-011 and the clear control of FR-010 the same way.
+FR-011: "System MUST restore an edited pending order after a page reload: the
+cart shows the edited lines and counts as left, not the original taps and not
+empty. ... a recorded (or cleared) order is never restored" — and §7's
+replacement spells out the mechanism: "On page load the entry is read and the
+cart is rebuilt from the stored snapshot **without** requiring the dish's
+button to exist ... A successful `POST /api/sales` and a `cart-clear` both
+delete the entry ... An entry that fails to parse, or whose `plates` is not a
+whole number ≥ 1, is discarded on read. A non-empty restored cart states in
+the form's `role="status"` region that the pending order was recovered." §4
+adds the control: `button.cart-clear` (in `form.sales`, `type="button"`)
+"empties the whole order and deletes its persisted entry (FR-010);
+`aria-label="Clear the whole order"`; never submits".
+
+RED until T013/T014 land: the `cart-clear` control, its wiring to
+`clearOrder()`, and the deletion of the §7 sales refill branch (`refillCart`,
+the `entry.kind === "sales"` path) do not exist in the shipped assets yet.
+The restore/discard/status/recorded-delete pins are green by design — the
+T005 foundation already landed the load-time restore; they pin that the
+T013/T014 cutover keeps it, recovery now being the load-time restore alone.
+`tests/integration/test_sales_flow.py` pins the recorded half: the order read
+back from the persisted shape records exactly the snapshot's order
+(FR-005/FR-009, FR-011 scenario 3).
 """
 
 import re
@@ -477,5 +502,177 @@ class TestLineRemoval:
         submit_body = function_body(script, "submit")
         assert re.search(r"if \(problem\) \{[^}]*?return;", submit_body), (
             "the refusal must return before any fetch — nothing is sent"
+        )
+
+
+# --- feature 008 US3: recovery, clear control, §7 branch deletion (T012, tests first) -----
+
+
+class TestPendingOrderRestoredOnLoad:
+    """FR-011 + §7: the persisted snapshot is the order as left — the edited
+    counts, not the original taps, and not empty. Once the §7 sales branch is
+    deleted (T014) this load-time restore is the only recovery path, so the
+    pins below guard that cutover."""
+
+    def test_the_load_time_restore_rebuilds_the_cart_from_the_snapshot(self, client):
+        """US3 scenario 1 / FR-011: on page load the entry is read and the cart
+        is rebuilt from the stored snapshot — the snapshot's counts (the edited
+        ones), never the original taps, and not empty."""
+        script = client.get("/static/app.js").text
+        body = function_body(script, "restoreCart")
+        assert 'getItem("crepos-cart:/sales"' in body, (
+            "the restore must read the pending-order entry under the contract key (§7)"
+        )
+        assert re.search(r"plates:\s*line\.plates", body), (
+            "a restored line must carry the snapshot's plate count — the edited "
+            "count, not the original taps (FR-011)"
+        )
+        assert re.search(r"(?<!function )restoreCart\(", script), (
+            "the restore must run on page load, wired from the sales-form setup"
+        )
+
+    def test_the_restore_needs_no_dish_button(self, client):
+        """§7 edge case: a dish deleted while the order waited keeps its line —
+        the restore rebuilds from the snapshot's own name/price/plates and
+        never queries the page's dish buttons (recording is then refused
+        server-side, naming the dish)."""
+        script = client.get("/static/app.js").text
+        body = function_body(script, "restoreCart")
+        assert "button.dish" not in body, (
+            "the restore must not require the dish's button to exist — a vanished dish keeps its line (§7)"
+        )
+        assert re.search(r"name:\s*String\(line\.name", body), (
+            "the restored line's name comes from the snapshot, not from the page"
+        )
+        assert "price_cents" in body, (
+            "the restored line's price comes from the snapshot's price_cents (§7 shape)"
+        )
+
+    def test_a_corrupt_entry_is_discarded(self, client):
+        """§7: an entry that fails to parse, or whose `plates` is not a whole
+        number ≥ 1, is discarded on read — deleted, cart starts empty; a
+        corrupt store must never record a wrong order."""
+        script = client.get("/static/app.js").text
+        body = function_body(script, "restoreCart")
+        assert re.search(r"JSON\.parse", body), "the entry is parsed on read (§7)"
+        assert re.search(r"Number\.isInteger\(\s*line\.plates\s*\)", body), (
+            "the restored count must be a whole number (§7)"
+        )
+        assert re.search(r"line\.plates\s*<\s*1", body), "the restored count must be at least 1 (§7)"
+        assert re.search(r'removeItem\(\s*"crepos-cart:/sales"', body), (
+            "the discard deletes the entry — the cart starts empty (§7)"
+        )
+
+    def test_a_restored_order_states_the_recovery(self, client, session):
+        """§7: a non-empty restored cart states the recovery in the form's
+        `role="status"` region — the page carries the region, and the script
+        announces the recovered order through it."""
+        script = client.get("/static/app.js").text
+        body = function_body(script, "restoreCart")
+        assert re.search(r"show\(\s*statusRegion\(\s*form\s*\)", body), (
+            "a non-empty restore must state itself in the form's status region (§7)"
+        )
+        assert re.search(r"cart\.size\s*>\s*0", body), (
+            "only a non-empty restore states anything — an empty cart stays silent"
+        )
+        assert re.search(r"recover", body, re.IGNORECASE), (
+            "the status must state the recovery: the pending order was recovered"
+        )
+        page = session.get("/sales", headers={"Accept": "text/html"})
+        assert page.status_code == 200, page.text
+        assert 'role="status"' in page.text, (
+            "the sales form carries the role=status region the recovery states itself in"
+        )
+
+
+class TestRecordedOrClearedOrderNeverRestored:
+    """FR-011 scenario 4: a recorded (or cleared) order is never restored — a
+    successful `POST /api/sales` and a `cart-clear` both delete the entry."""
+
+    def test_a_recorded_sale_deletes_the_persisted_entry(self, client):
+        """FR-011 scenario 4 / §7: the success path of `submit()` empties the
+        sales cart before the reload, and the emptied cart deletes its entry —
+        the reload restores nothing."""
+        script = client.get("/static/app.js").text
+        submit_body = function_body(script, "submit")
+        assert "clearForm(" in submit_body, (
+            "a successful write empties the form before the reload — the cart with it"
+        )
+        body = function_body(script, "clearForm")
+        assert re.search(r'contains\(\s*"sales"\s*\)', body), (
+            "the sales cart is JS state form.reset() cannot touch: it is emptied here too"
+        )
+        assert "cart.clear(" in body and "persistCart(" in body, (
+            "the recorded order leaves the cart, and the emptied cart deletes its entry (§7)"
+        )
+
+    def test_clearing_empties_the_order_and_deletes_the_entry(self, client):
+        """FR-010 + FR-011 scenario 4: clearing empties the whole order at once
+        through the shared edit core — the emptied cart deletes the persisted
+        entry, so a cleared order is never restored."""
+        script = client.get("/static/app.js").text
+        body = function_body(script, "clearOrder")
+        assert "cart.clear(" in body, "clearing empties the whole order at once (FR-010)"
+        assert "renderCart(" in body, "the emptied order re-renders — the empty state shows (FR-004)"
+        assert "persistCart(" in body, (
+            "the emptied cart deletes the persisted entry — a cleared order is never restored (§7)"
+        )
+
+
+class TestClearOrderControl:
+    """§4 + FR-010: `form.sales` ships `button.cart-clear[type="button"]`,
+    labelled "Clear the whole order", wired to the shared edit core — with
+    FR-011 making a reload restore the order, reload is no longer a way to
+    discard it, so the clear control is."""
+
+    def test_the_sales_form_ships_the_clear_control(self, session):
+        """§4: `button.cart-clear` (in `form.sales`, `type="button"`) — a native
+        button that never submits — labelled "Clear the whole order" (FR-010,
+        FR-012)."""
+        page = session.get("/sales", headers={"Accept": "text/html"})
+        assert page.status_code == 200, page.text
+        form_start = page.text.index('<form class="sales"')
+        form_html = page.text[form_start : page.text.index("</form>", form_start)]
+        match = re.search(r"<button\b[^>]*cart-clear[^>]*>", form_html)
+        assert match, "form.sales must ship the clear control (button.cart-clear, §4)"
+        tag = match.group(0)
+        assert re.search(r'\btype\s*=\s*"button"', tag), (
+            'the clear control must never submit: type="button" (§4)'
+        )
+        assert re.search(r'aria-label\s*=\s*"Clear the whole order"', tag), (
+            'the clear control must be labelled "Clear the whole order" (§4, FR-010/FR-012)'
+        )
+
+    def test_the_clear_control_is_wired_to_the_shared_edit_core(self, client):
+        """§4/T013: pressing the clear control calls `clearOrder()` (T004) —
+        the shared edit core's third edit; no story carries its own mutation
+        path."""
+        script = client.get("/static/app.js").text
+        assert re.search(r"(?<!function )clearOrder\(", script), (
+            "the clear control must be wired to the shared edit core clearOrder() — not empty the cart itself"
+        )
+
+
+class TestSection7SalesBranchDeleted:
+    """§7 (T014, clean cutover — Principle IV): the sales kind leaves the
+    `{kind, ingredient_id, fields}` pending-entry mechanism. The continuous
+    cart entry already holds the order at 401 time, so the expired-session
+    outcome (FR-008) is the ordinary load-time restore — no second store of
+    the pending order survives, and no dead symbol is left behind."""
+
+    def test_the_sales_refill_function_is_gone(self, client):
+        """§7: `refillCart` is deleted — the load-time restore is the only
+        recovery path."""
+        script = client.get("/static/app.js").text
+        assert "refillCart" not in script, (
+            "the §7 sales refill branch must be deleted as a clean cutover — no refillCart left"
+        )
+
+    def test_the_refill_no_longer_branches_on_the_sales_kind(self, client):
+        """§7: the `entry.kind === "sales"` path of `refill()` is gone — the
+        §7 envelope keeps its behavior for every other form kind only."""
+        script = client.get("/static/app.js").text
+        assert not re.search(r"""entry\.kind\s*===\s*["']sales["']""", script), (
+            'the refill() sales branch must be deleted: no entry.kind === "sales" path left'
         )
 

@@ -2,6 +2,38 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## RED recovery tests for the pending order, and the clear-order control (T012)
+
+User Story 3 of feature 008 now has its failing tests before any client code
+exists (Constitution II):
+
+- `tests/integration/test_sales_ui.py` pins, against the shipped
+  `/static/app.js` and the `/sales` page: on page load the persisted snapshot
+  is restored — the edited counts, not the original taps, and not empty
+  (FR-011); a line whose dish button no longer exists is restored from the
+  snapshot's own fields (§7); an entry that fails to parse, or whose `plates`
+  is not a whole number ≥ 1, is discarded on read; recovery states itself in
+  the form's `role="status"` region; and a recorded (or cleared) order is
+  never restored — a successful `POST /api/sales` and a `cart-clear` both
+  delete the persisted entry (FR-011 scenario 4).
+- The same file pins that `form.sales` ships
+  `button.cart-clear[type="button"]` with `aria-label="Clear the whole order"`
+  (§4, FR-010), wired to the shared edit core `clearOrder()`, and that the §7
+  sales refill branch is gone as a clean cutover — `refillCart` and the
+  `entry.kind === "sales"` path deleted (T014's scope).
+- `tests/integration/test_sales_flow.py::TestRestoredOrderRecordsVerbatim`
+  pins the recorded half at the HTTP boundary: the order read back from the
+  persisted shape records exactly it — the payload carries `{recipe_id,
+  plates}` per line, never the display-only fields (FR-009), and the stored
+  sale is the server's arithmetic over it (FR-005, FR-011 scenario 3).
+
+RED by design: the four failing pins (`TestClearOrderControl`,
+`TestSection7SalesBranchDeleted`) are exactly the T013/T014 implementation
+scope. The restore/discard/status/recorded-delete pins are green regression
+nets — the T005 foundation already landed the load-time restore, and they pin
+that the cutover keeps it — and the flow pin is green per research R5 (the
+write contract already accepts the edited payload).
+
 ## Line removal on the editable pending order (T011)
 
 Every cart row on `/sales` now carries its remove control (feature 008 US2,

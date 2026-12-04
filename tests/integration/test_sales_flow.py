@@ -14,6 +14,10 @@ service call, no SQL — in the order the story happens:
 * an order edited down by removing a line records only the remaining dish, at
   its tapped count, and an order edited down to nothing is still refused
   (feature 008 US2, FR-002/FR-005/FR-006);
+* the order restored from the persisted snapshot records exactly the snapshot's
+  order — the payload read back from the store carries `{recipe_id, plates}`,
+  never the display-only fields, and the stored sale is the server's arithmetic
+  over it (feature 008 US3, FR-005/FR-009/FR-011 scenario 3);
 * the kitchen ticket for that sale lists exactly the dishes and plate counts
   ordered, and carries no prices — it is what the kitchen works from (US2);
 * a price change after the sale cannot rewrite what was charged: the old sale
@@ -317,4 +321,54 @@ class TestRemovedLineRecordedVerbatim:
         assert response.status_code == 400, response.text
         assert response.json()["error"]["code"] == "VALIDATION_ERROR"
         assert session.get("/api/sales").json() == [], "the refused order stores nothing"
+
+
+class TestRestoredOrderRecordsVerbatim:
+    """FR-005/FR-009/FR-011 (feature 008 US3): the order restored from the
+    persisted snapshot records exactly as the snapshot described it — the
+    payload read back from the store carries `{recipe_id, plates}` per line,
+    never the display-only `name`/`price_cents`, and the stored sale is the
+    server's arithmetic over it."""
+
+    def test_an_order_read_back_from_the_persisted_shape_records_exactly_it(self, session):
+        """US3's independent test at the API boundary: the order was edited (the
+        crepe corrected 3 → 2 with the stepper) and the reload restored it from
+        the §7 snapshot; recording reads the order back from that persisted
+        shape and posts exactly it — the display-only fields never leave the
+        device (FR-009) — and the stored sale matches the snapshot's order."""
+        crepe = recipe_id(session, CREPE_NAME)
+        # The §7 snapshot as written after every change: the edited order in the
+        # persisted shape, display-only `name`/`price_cents` included.
+        snapshot = {
+            "lines": [
+                {"recipe_id": crepe, "name": CREPE_NAME, "price_cents": 300, "plates": 2},
+            ],
+            "payment_method": "CARD",
+        }
+        # Recording reads the order back from the persisted shape: the payload
+        # carries {recipe_id, plates} per line — the display-only fields never
+        # leave the device (FR-009) — plus the payment method as chosen.
+        payload = {
+            "lines": [
+                {"recipe_id": line["recipe_id"], "plates": line["plates"]} for line in snapshot["lines"]
+            ],
+            "payment_method": snapshot["payment_method"],
+        }
+        response = session.post("/api/sales", json=payload, headers=ORIGIN)
+        assert response.status_code == 201, response.text
+        sale = response.json()
+        assert sale["payment_method"] == "CARD", "the restored payment method records as chosen"
+        assert len(sale["lines"]) == 1, "the restored order records exactly its lines"
+        line = sale["lines"][0]
+        assert line["recipe_id"] == crepe
+        assert line["recipe_name"] == CREPE_NAME
+        assert line["plates"] == 2, "the edited count the snapshot carried — not the original taps"
+        assert line["unit_price"] == "3.00"
+        assert line["line_total"] == "6.00"
+        assert sale["total"] == "6.00", "the server's arithmetic over the edited order (FR-005)"
+        # The stored sale reads back exactly as the restored order showed it (FR-005).
+        stored = session.get(f"/api/sales/{sale['id']}").json()
+        assert [(row["recipe_id"], row["plates"], row["line_total"]) for row in stored["lines"]] == [
+            (crepe, 2, "6.00")
+        ]
 

@@ -481,6 +481,17 @@
       const cost = document.createElement("td");
       cost.className = "money";
       cost.textContent = moneyText(lineTotal);
+      // The per-line remove control rides in the Line total cell (contract
+      // §4): a native <button type="button"> — the cart lives inside
+      // form.sales, so a bare button would submit the order — labelled with
+      // the dish and the action (FR-012), routed through the shared edit core
+      // (removeLine, T004) by the form's delegated click handler.
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "cart-remove";
+      remove.textContent = "×";
+      remove.setAttribute("aria-label", `Remove ${entry.name} from the order`);
+      cost.append(remove);
       row.append(name, plates, cost);
       body.append(row);
     }
@@ -1093,13 +1104,15 @@
     for (const button of salesForm.querySelectorAll("button.dish:not([disabled])")) {
       button.addEventListener("click", () => addPlate(button));
     }
-    // Stepper wiring (feature 008, T008): the ±1 buttons are re-rendered by
-    // renderCart() on every edit, so the handlers delegate from the form — the
-    // pattern the ingredient rows already use for `.remove-line` — and route
-    // through the shared edit core (T004): increase adds a plate, decrease
-    // takes one off, and a decrease at 1 plate removes the line (FR-007: a
-    // zero-plate row never exists). Re-tapping a dish still increments the
-    // single existing line via `addPlate` (FR-003 — existing, not forked).
+    // Edit-control wiring (feature 008, T008/T011): the stepper and remove
+    // buttons are re-rendered by renderCart() on every edit, so the handlers
+    // delegate from the form — the pattern the ingredient rows already use
+    // for `.remove-line` — and route through the shared edit core (T004):
+    // increase adds a plate, decrease takes one off, and a decrease at 1
+    // plate removes the line (FR-007: a zero-plate row never exists);
+    // `cart-remove` deletes exactly the line it names (FR-002). Re-tapping
+    // a dish still increments the single existing line via `addPlate`
+    // (FR-003 — existing, not forked).
     salesForm.addEventListener("click", (event) => {
       const dec = event.target.closest("button.cart-dec");
       if (dec) {
@@ -1109,6 +1122,11 @@
       const inc = event.target.closest("button.cart-inc");
       if (inc) {
         changePlates(inc.closest("tr.cart-line").dataset.recipeId, 1);
+        return;
+      }
+      const remove = event.target.closest("button.cart-remove");
+      if (remove) {
+        removeLine(remove.closest("tr.cart-line").dataset.recipeId);
       }
     });
     // A payment-method change is a cart change: persist the snapshot with it (T005).

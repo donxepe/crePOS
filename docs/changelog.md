@@ -2,6 +2,23 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Line removal on the editable pending order (T011)
+
+Every cart row on `/sales` now carries its remove control (feature 008 US2,
+closing the RED pins T010 wrote):
+
+- `renderCart()` renders `button.cart-remove` in the row's Line total cell —
+  a native `type="button"`, because the cart lives inside `form.sales` —
+  labelled `aria-label="Remove {name} from the order"` (§4, FR-012).
+- The button delegates from `form.sales` like the steppers and routes through
+  the shared edit core (`removeLine`, T004): exactly the named line is
+  deleted, the rows re-render, `#sales-total` recomputes at once (FR-004),
+  and the edited snapshot persists (§7). The empty-state toggles —
+  `#sales-cart-empty` back, cart table hidden — and the on-screen empty-order
+  refusal ship from T004/T005; the button is what reaches them.
+- `button.cart-remove` joins the 44 px tap-target rule beside `cart-dec` /
+  `cart-inc` (003 research R13) — the family T009 left it a seat in.
+
 ## RED line-removal tests for the editable pending order (T010)
 
 User Story 2 of feature 008 now has its failing tests before any client code

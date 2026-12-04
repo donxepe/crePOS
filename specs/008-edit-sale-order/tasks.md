@@ -75,7 +75,7 @@
 
 ### Implementation for User Story 2
 
-- [ ] T011 [US2] Render `button.cart-remove` in each cart row in `renderCart()` in `src/app/ui/static/app.js` with `aria-label="Remove {name} from the order"`, wire its handler through `removeLine()` (T004) so the line is deleted, the cart re-renders, the amount recomputes, and the entry persists — an emptied cart shows `#sales-cart-empty` and hides `#sales-cart` — and document the hook in the markup-hook comment block of `src/app/ui/templates/sales.html`.
+- [x] T011 [US2] Render `button.cart-remove` in each cart row in `renderCart()` in `src/app/ui/static/app.js` with `aria-label="Remove {name} from the order"`, wire its handler through `removeLine()` (T004) so the line is deleted, the cart re-renders, the amount recomputes, and the entry persists — an emptied cart shows `#sales-cart-empty` and hides `#sales-cart` — and document the hook in the markup-hook comment block of `src/app/ui/templates/sales.html`.
 
 **Checkpoint**: US1 and US2 both work independently.
 

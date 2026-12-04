@@ -26,9 +26,11 @@
     the hook the cart edit controls attach to — `button.cart-dec` and
     `button.cart-inc`, native `type="button"` steppers rendered in the row's
     Plates cell, labelled `aria-label="Decrease plates of {name}"` /
-    `"Increase plates of {name}"` (FR-012: keyboard-operable and focusable
-    for free; `type="button"` because the row lives inside `form.sales` and
-    a bare button would submit the order);
+    `"Increase plates of {name}"`, and `button.cart-remove`, the line's
+    remove control rendered in its Line total cell, labelled
+    `aria-label="Remove {name} from the order"` (FR-012: keyboard-operable
+    and focusable for free; `type="button"` because the row lives inside
+    `form.sales` and a bare button would submit the order);
   - `article.sale[data-sale-id]` with its `a.ticket[href="/sales/{id}/ticket"]`
     print link, and the `<a href="/api/sales">full list</a>`.
 #}

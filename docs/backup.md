@@ -1,7 +1,7 @@
 # Backup — crePOS (kitchen.db)
 
 **Status**: restore runbook + host carve-out for `specs/002-db-backup`
-(Option B per `.specify/assessments/db-backup/decision.md`)
+(Option B per `docs/assessments/db-backup/decision.md`)
 **Last updated**: 2026-11-10
 
 Scheduling, snapshotting, verification, pruning and offsite sync are **platform

@@ -33,7 +33,7 @@
 
 - Validation passed on the first iteration; no revisions required.
 - Source of the feature description is the GO handoff in
-  `.specify/assessments/db-backup/decision.md`. The carried-forward questions are
+  `docs/assessments/db-backup/decision.md`. The carried-forward questions are
   now resolved with stated defaults rather than deferred: cadence (daily,
   FR-008), retention rule (Assumptions), offsite as one fixed destination
   mirroring the pruned set (FR-003), backup state stored outside the kitchen

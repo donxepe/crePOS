@@ -44,7 +44,7 @@
 - [ ] CHK026 Are SC-001's "100% of days contain at least one verified good backup" and FR-008's hourly cadence option consistent — does the criterion change when cadence changes? [Consistency — Spec §SC-001, §FR-008]
 - [ ] CHK027 Are the retention numbers stated identically as a requirement in Assumptions, data-model, and tasks (7/4/12), or does one carry a different authority as a "config default"? [Consistency — Spec Assumptions]
 - [ ] CHK028 Do spec and plan state the same scale bound ("documented business scale" vs "≤ 100 MB database over several years")? [Consistency — Spec Edge Cases vs plan §Scale/Scope]
-- [ ] CHK029 Is the constitution version cited consistently across plan.md, tasks.md, and `.specify/memory/constitution.md` (plan/tasks say v1.0.0; the constitution file says 1.1.0)? [Conflict — Constitution §Governance]
+- [ ] CHK029 Is the constitution version cited consistently across plan.md, tasks.md, and `docs/constitution.md` (plan/tasks say v1.0.0; the constitution file says 1.1.0)? [Conflict — Constitution §Governance]
 - [ ] CHK030 Are timestamps declared UTC in the data model and contract while the spec states no timezone requirement for user-facing display? [Consistency, Gap — data-model.md]
 - [ ] CHK031 Do the spec's access assumption ("all logged-in staff can view; no role split") and the contract's CSRF rule for `PUT /api/backup/config` describe the same authorization requirement without contradiction? [Consistency — Spec Assumptions, backup-api.md]
 - [ ] CHK032 Is the "no manual run-backup action" assumption consistent everywhere, given the contract's `POST /api/backup/run-now` "out of scope" note and the CLI `backup-now` hook in tasks T009/T040? [Conflict — Spec Assumptions, backup-api.md]

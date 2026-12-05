@@ -6,7 +6,7 @@
 
 ## Users & Demand
 
-- The ask comes from the app owner, raised in chat on 2026-11-30: the stock page is "a long scroll that could be improved upon," the movement-history area is "visually busy," and the owner wants the UI to stay "efficient, but pleasant." This is a *stated* want; no tickets, interviews, or usage logs exist in the repo. — [source: `.specify/assessments/ingredient-details-page/intake.md` (captured user text)] (confidence: medium)
+- The ask comes from the app owner, raised in chat on 2026-11-30: the stock page is "a long scroll that could be improved upon," the movement-history area is "visually busy," and the owner wants the UI to stay "efficient, but pleasant." This is a *stated* want; no tickets, interviews, or usage logs exist in the repo. — [source: `docs/assessments/ingredient-details-page/intake.md` (captured user text)] (confidence: medium)
 - There is **no observed-behavior signal**: the local `kitchen.db` contains 1 ingredient and 0 stock movements; the demo seed (`seed-demo`) loads 4 ingredients. Nothing in the repo shows a kitchen with enough volume for a long scroll to actually occur yet. — [source: `kitchen.db` queried 2026-11-30 (ingredient=1, stock_movement=0); `src/app/cli.py` DEMO_INGREDIENTS] (confidence: high for "no local data"; the absence of production data is itself a fact)
 - The pain behind the idea *is* documented internally: spec 003 research R6 records that an always-open history "puts 20 movement rows between two entry forms, so on a phone a cook scrolls through history to reach the next item's receipt form." — [source: `specs/003-responsive-ui/research.md` R6] (confidence: high)
 - That documented pain already has a shipped mitigation: T010/T011 changed the panel to `<details open>` **only** for below-minimum items, collapsed otherwise (git `517175c`, `23ddc8f`). Today's inline history is therefore busy *only* on low-stock items. — [source: `specs/003-responsive-ui/research.md` R6 decision; `src/app/ui/templates/stock.html` lines 212–213] (confidence: high)
@@ -51,7 +51,7 @@
 
 ## Sources
 
-- `.specify/assessments/ingredient-details-page/intake.md` (local file, no fetch)
+- `docs/assessments/ingredient-details-page/intake.md` (local file, no fetch)
 - `specs/003-responsive-ui/spec.md`, `research.md` (R6), `contracts/pages.md`, `plan.md` (local files, no fetch)
 - `specs/001-dark-kitchen-management/spec.md`, `plan.md`, `research.md` (local files, no fetch)
 - `src/app/ui/stock.py`, `src/app/ui/templates/stock.html`, `src/app/ui/recipes.py` (local files, no fetch)

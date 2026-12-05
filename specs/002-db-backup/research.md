@@ -1,6 +1,6 @@
 # Research: In-Platform Database Backups
 
-**Feature**: `specs/002-db-backup` | **Date**: 2026-11-16 | **Prior**: `.specify/assessments/db-backup/decision.md` (verdict: go, Option B)
+**Feature**: `specs/002-db-backup` | **Date**: 2026-11-16 | **Prior**: `docs/assessments/db-backup/decision.md` (verdict: go, Option B)
 
 Every open question carried from `decision.md` → "Carried-forward open
 questions" is resolved below, and every decision is evaluated against the three

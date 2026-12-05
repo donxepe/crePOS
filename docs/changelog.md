@@ -3,6 +3,39 @@
 User-visible changes, newest first (constitution: Definition of Done).
 
 
+## Modifier group and option tables (`modifier_group`, `modifier_option`, `modifier_option_ingredient`) (1.1)
+
+- `src/app/models/modifier.py` adds the three entities the order-modifiers
+  spec and design D6 describe, so modifiers have a home before the recipe
+  save path (2.1) that snapshots them and the order lines (5.1) that select
+  them:
+  - `ModifierGroup`: `recipe_version_id` fk → `recipe_version` — the group is
+    part of that version's immutable snapshot and is never repointed (INV-3);
+    `name`, unique per version ("Onions" appears once).
+  - `ModifierOption`: `modifier_group_id` fk → `modifier_group`, `name`, and
+    `price_delta_cents` — whole cents, the price adjustment a line selecting
+    the option adds (0 for "No onions" leaves the price unchanged, +50 for
+    "Extra cheese" adds 50 cents); never a standalone sellable product.
+  - `ModifierOptionIngredient`: mirrors `RecipeLine` — `ingredient_id` fk
+    plus `quantity_per_batch` in the ingredient's minor unit (research R3),
+    with `CHECK (quantity_per_batch > 0)` as the second line of defence. The
+    rows are optional: an option with none ("No onions") has no stock effect,
+    and the rows that exist deduct through the production entry once it is
+    linked to an order line (5.2, INV-1).
+- `RecipeVersion.modifier_groups` exposes the snapshot; the entities are
+  registered in `app.models`, so `create_schema` builds the three tables
+  additively — an existing database gains them on the next run and a second
+  run changes nothing. No migration function is needed: nothing existing is
+  rewritten, the tables are pure additions.
+- Verified in `tests/unit/test_modifier_schema.py`: a fresh database gets the
+  three tables with the columns the spec names; an existing database gains
+  them without losing its rows; `create_schema` is idempotent; a group
+  attaches to a version with its delta and optional consumption rows; and a
+  zero-quantity consumption row is refused.
+- RED by design: nothing reads or writes these tables yet — the save path
+  (2.1), the order lines (5.1), and the production link (5.2) come later;
+  the full suite (526 tests) and `ruff check src tests` are green.
+
 ## Edit the pending order on `/sales` before recording it (feature 008, T016)
 
 The Definition of Done record (Principle V) for feature 008: the counter can

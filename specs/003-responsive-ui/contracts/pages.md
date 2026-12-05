@@ -78,6 +78,9 @@ presentation-only.
 | recipes | `tr.dish[data-recipe-id]`, `td.count`, `td.money`; `article.version.is-current[data-version]`; `form.recipe[action][data-method]`; `div.line` with `select[name=ingredient]` and `input[name=quantity]`; the picker's `optgroup[data-kind]` ∈ `ingredient`, `recipe` | catalogue, current version, editor, one row per line — a line may nest a dish, whose `<optgroup>` tells `app.js` to send `recipe_id` instead of `ingredient_id` (feature 004) |
 | production | `form.production[action="/api/production"][data-method="POST"]`, `select[name=recipe_id][data-batch]`, `input[name=plates]`, `ul.shortfall`; `tr.balance-row[data-ingredient-id]`; `article.run[data-entry-id]` with `tr.run-line` cells and `a[href="/api/production"]` | run form, deduction preview, shortfall list, balances, recent runs |
 | reports | `tr.dish-row[data-recipe-id]` with `td.money` and `td.negative`; `form.window[method=get][action=/reports]` with `input[name=from|to][type=date]`; preset links `/reports?from=…&to=…`; `tr.production-row[data-dish]`, `tr.waste-row[data-item]`, `div.figure[data-type]`, `tr.stock-value-row[data-item]`, `span.badge.unpriced`, `time.movement-time` | dish costs, window, period figures, stock value |
+| sales | `tr.cart-line[data-recipe-id]` with `button.cart-dec` and `button.cart-inc` in its Plates cell — native `type="button"`s labelled `aria-label="Decrease plates of {name}"` / `"Increase plates of {name}"` | one row per pending line, emitted by `renderCart()` in first-tap order and never reordered by an edit; a stepper adjusts that line's plate count by ±1, and a decrease at 1 plate removes the line — no zero-plate row exists (008 FR-007) |
+| sales | `button.cart-remove[type="button"][aria-label="Remove {name} from the order"]` in the row's Line total cell | removes exactly that line from the order; the remaining lines and `#sales-total` update at once (008 FR-002, FR-004) |
+| sales | `button.cart-clear[type="button"][aria-label="Clear the whole order"]` in `form.sales` | empties the whole order and deletes its persisted entry (§7); never submits — with a reload restoring the order, this is the only way to discard it (008 FR-010, FR-011) |
 | landing | `#backup-status` containing a paragraph (no empty child divs), the four destination links, the signed-in name, the low-stock count as a link to `/stock` | entry point |
 
 Form actions and field names stay exactly the JSON endpoint's payload keys
@@ -90,6 +93,12 @@ renders from the stored minor-unit integer (`app.units.format_display_quantity`)
 With no preference set these equal the registered unit, so the page reads exactly as
 before; the movement and minimum-entry forms still take input in the ingredient's
 fixed registered unit, because that is the unit the endpoints parse.
+
+The sales cart's edit controls are native `<button>`s at the 44 px tap-target rule
+(§5 Touch targets), keyboard-operable and labelled so a screen reader announces dish
+and action (008 FR-012). `#sales-total` is recomputed on every edit from the same
+whole-cents × whole-plates preview arithmetic (008 FR-004); the amount charged remains
+the server's snapshot re-read after the reload (005 FR-012, restated).
 
 ## 5. Responsive and accessibility contract
 
@@ -123,6 +132,30 @@ On a `401` from a form submission the page stores `{kind, ingredient_id, fields}
 page, shows the expired-session message, and links to sign-in. Reloading that page after a
 successful sign-in refills the matching form from the stored values and clears the entry.
 A successful submission clears any stored entry for that page.
+
+A `401` on `form.sales` stores no `{kind, ingredient_id, fields}` entry: the cart entry
+(`crepos-cart:/sales`, below) already holds the order at 401 time, so the ordinary
+load-time restore is the recovery — no second store of the pending order exists. The
+envelope above keeps its existing behavior for every other form kind.
+
+After **every** change to the sales cart (tap, `cart-inc`, `cart-dec`, `cart-remove`,
+`cart-clear`, payment-method change) the page writes
+`{lines: [{recipe_id, name, price_cents, plates}], payment_method}` to `sessionStorage`
+under `crepos-cart:/sales`; when the cart becomes empty the entry is deleted. On page
+load the entry is read and the cart is rebuilt from the stored snapshot **without**
+requiring the dish's button to exist (a dish deleted while the order waited keeps its
+line; recording is then refused server-side with the existing refusal naming the dish).
+A successful `POST /api/sales` and a `cart-clear` both delete the entry, so a recorded
+or cleared order is never restored (008 FR-011 scenario 4). An entry that fails to
+parse, or whose `plates` is not a whole number ≥ 1, is discarded on read. A non-empty
+restored cart states in the form's `role="status"` region that the pending order was
+recovered.
+
+`sessionStorage` lifetime is the requirement's lifetime: survives reload and the
+expired-session sign-in round-trip, dies with the browser tab (008 FR-008, FR-011).
+The snapshot's `name`/`price_cents` are display-only values that never leave the
+device — the posted payload stays `{lines: [{recipe_id, plates}], payment_method}`
+(008 FR-009).
 
 ## 8. Unchanged guarantees
 

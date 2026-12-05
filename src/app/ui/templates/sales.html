@@ -20,6 +20,22 @@
     has costed cannot be sold;
   - `#sales-cart` with `#sales-total`, `select[name=payment_method]` with the
     three contract payment methods, `p.sales-status[role=status]`;
+  - `tr.cart-line[data-recipe-id]` — one row per pending line, emitted by
+    `renderCart()` in first-tap order (the cart `Map` is keyed by recipe id in
+    insertion order, so editing a line never reorders the others); the row is
+    the hook the cart edit controls attach to — `button.cart-dec` and
+    `button.cart-inc`, native `type="button"` steppers rendered in the row's
+    Plates cell, labelled `aria-label="Decrease plates of {name}"` /
+    `"Increase plates of {name}"`, and `button.cart-remove`, the line's
+    remove control rendered in its Line total cell, labelled
+    `aria-label="Remove {name} from the order"` (FR-012: keyboard-operable
+    and focusable for free; `type="button"` because the row lives inside
+    `form.sales` and a bare button would submit the order);
+  - `button.cart-clear[type="button"][aria-label="Clear the whole order"]` —
+    the "Clear order" control inside `form.sales` (FR-010): a native button
+    that never submits, wired to the shared edit core `clearOrder()`;
+    FR-011 makes a reload restore the order, so this is the only way to
+    discard a pending order;
   - `article.sale[data-sale-id]` with its `a.ticket[href="/sales/{id}/ticket"]`
     print link, and the `<a href="/api/sales">full list</a>`.
 #}
@@ -72,6 +88,7 @@
           </tfoot>
         </table>
         <p class="cart-empty" id="sales-cart-empty">Nothing tapped yet — tap a dish above to start the order.</p>
+        <button type="button" class="cart-clear" aria-label="Clear the whole order">Clear order</button>
 
         <label>Payment method
           <select name="payment_method" required>

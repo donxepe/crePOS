@@ -2,6 +2,244 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+
+## Edit the pending order on `/sales` before recording it (feature 008, T016)
+
+The Definition of Done record (Principle V) for feature 008: the counter can
+now correct a pending order instead of discarding it, and the order survives
+the interruptions that used to lose it.
+
+- Every cart row carries its ±1 steppers and remove control; **Amount to
+  charge** recomputes after every edit, a decrease at 1 plate removes the
+  line, and an emptied order still shows the empty state and the on-screen
+  refusal with nothing sent (FR-004, FR-006, FR-007).
+- **Clear order** discards the whole order at once — the discard path the
+  reload recovery made necessary (FR-010).
+- A reload and an expired-session sign-in restore the edited order exactly as
+  left — counts, removals, payment method — from the single `sessionStorage`
+  entry; a recorded or cleared order is never restored, and closing the tab
+  ends recovery (FR-008, FR-011).
+- Nothing moved server-side: the posted payload stays
+  `{lines: [{recipe_id, plates}], payment_method}`, the charged amount stays
+  the server's price snapshot at recording, and every existing refusal stands
+  (FR-005, FR-009).
+
+Docs: `docs/user-guide.md` §6 (Sales) gains the **Edit the pending order**
+subsection — the steppers, remove, clear, and both recovery paths, quoting
+the shipped status messages. Coverage: the T002/T006/T010/T012 pins in
+`tests/integration/test_sales_ui.py` and `tests/integration/test_sales_flow.py`.
+
+## The §7 sales branch is gone — one store for the pending order (T014)
+
+On `/sales` an expired session no longer keeps a second copy of the order:
+the recovery after signing back in is the ordinary load-time restore, exactly
+as T012's deletion pins required (feature 008, research R2):
+
+- A 401 while recording a sale no longer writes the `{kind, ingredient_id,
+  fields}` pending entry — the cart entry (`crepos-cart:/sales`) already
+  holds the order at that moment, so the sign-in round-trip lands on the
+  cart's own load-time restore and the order comes back exactly as left
+  (FR-008).
+- `refillCart` and the `entry.kind === "sales"` branch of `refill()` are
+  deleted as a clean cutover (Principle IV): no dead symbol, no second
+  restore path, no double-restore on sign-in.
+- The §7 envelope keeps its exact behaviour for every other form kind —
+  production, recipe, and the stock pickers still store on 401 and refill
+  after sign-in — and the expired-session message with the "Sign in again"
+  link is unchanged for all forms.
+
+## The explicit "Clear order" control (T013)
+
+The sales page now ships the one-tap discard that FR-011's reload recovery
+made necessary — a reload restores the order, so clearing is the only way to
+discard it:
+
+- `form.sales` carries `button.cart-clear[type="button"]`, labelled
+  `aria-label="Clear the whole order"` (§4, FR-010/FR-012) — a native button
+  that never submits the order.
+- Pressing it routes through the shared edit core (`clearOrder`, T004): the
+  whole cart empties at once, the rows re-render, `#sales-total` recomputes
+  (FR-004), and the persisted entry is deleted — a cleared order is never
+  restored after a reload (FR-011 scenario 4).
+- `button.cart-clear` joins the 44 px tap-target rule beside `cart-dec` /
+  `cart-inc` / `cart-remove` (003 research R13) — the seat T009 left it.
+- The hook is documented in the `sales.html` markup-hook comment block.
+
+## RED recovery tests for the pending order, and the clear-order control (T012)
+
+User Story 3 of feature 008 now has its failing tests before any client code
+exists (Constitution II):
+
+- `tests/integration/test_sales_ui.py` pins, against the shipped
+  `/static/app.js` and the `/sales` page: on page load the persisted snapshot
+  is restored — the edited counts, not the original taps, and not empty
+  (FR-011); a line whose dish button no longer exists is restored from the
+  snapshot's own fields (§7); an entry that fails to parse, or whose `plates`
+  is not a whole number ≥ 1, is discarded on read; recovery states itself in
+  the form's `role="status"` region; and a recorded (or cleared) order is
+  never restored — a successful `POST /api/sales` and a `cart-clear` both
+  delete the persisted entry (FR-011 scenario 4).
+- The same file pins that `form.sales` ships
+  `button.cart-clear[type="button"]` with `aria-label="Clear the whole order"`
+  (§4, FR-010), wired to the shared edit core `clearOrder()`, and that the §7
+  sales refill branch is gone as a clean cutover — `refillCart` and the
+  `entry.kind === "sales"` path deleted (T014's scope).
+- `tests/integration/test_sales_flow.py::TestRestoredOrderRecordsVerbatim`
+  pins the recorded half at the HTTP boundary: the order read back from the
+  persisted shape records exactly it — the payload carries `{recipe_id,
+  plates}` per line, never the display-only fields (FR-009), and the stored
+  sale is the server's arithmetic over it (FR-005, FR-011 scenario 3).
+
+RED by design: the four failing pins (`TestClearOrderControl`,
+`TestSection7SalesBranchDeleted`) are exactly the T013/T014 implementation
+scope. The restore/discard/status/recorded-delete pins are green regression
+nets — the T005 foundation already landed the load-time restore, and they pin
+that the cutover keeps it — and the flow pin is green per research R5 (the
+write contract already accepts the edited payload).
+
+## Line removal on the editable pending order (T011)
+
+Every cart row on `/sales` now carries its remove control (feature 008 US2,
+closing the RED pins T010 wrote):
+
+- `renderCart()` renders `button.cart-remove` in the row's Line total cell —
+  a native `type="button"`, because the cart lives inside `form.sales` —
+  labelled `aria-label="Remove {name} from the order"` (§4, FR-012).
+- The button delegates from `form.sales` like the steppers and routes through
+  the shared edit core (`removeLine`, T004): exactly the named line is
+  deleted, the rows re-render, `#sales-total` recomputes at once (FR-004),
+  and the edited snapshot persists (§7). The empty-state toggles —
+  `#sales-cart-empty` back, cart table hidden — and the on-screen empty-order
+  refusal ship from T004/T005; the button is what reaches them.
+- `button.cart-remove` joins the 44 px tap-target rule beside `cart-dec` /
+  `cart-inc` (003 research R13) — the family T009 left it a seat in.
+
+## RED line-removal tests for the editable pending order (T010)
+
+User Story 2 of feature 008 now has its failing tests before any client code
+exists (Constitution II):
+
+- `tests/integration/test_sales_ui.py::TestLineRemoval` pins, against the
+  shipped `/static/app.js` and `/sales` page: every `tr.cart-line` carries
+  native `button.cart-remove` — `type="button"`, because the cart lives inside
+  `form.sales` — with `aria-label="Remove {name} from the order"` (§4,
+  FR-012); the wiring delegates from `form.sales` and routes through the
+  shared `removeLine` core, which deletes exactly the named line — the other
+  line and its count survive — re-renders the amount (FR-004) and persists the
+  edited snapshot (§7); an emptied cart shows `#sales-cart-empty` ("Nothing
+  tapped yet") and hides the cart table; and the on-screen empty-order refusal
+  ("Tap at least one dish…") stands, returning before any request is sent
+  (FR-006).
+- `tests/integration/test_sales_flow.py::TestRemovedLineRecordedVerbatim`
+  pins the recorded half at the HTTP boundary: a payload with one of two lines
+  removed records only the remaining dish at its tapped count (FR-002/FR-005/FR-009),
+  and an order edited down to nothing is still refused with `VALIDATION_ERROR`
+  and nothing stored (FR-006).
+
+**RED by design**: the three failing tests are the `cart-remove` button, its
+label, and its wiring — they do not exist in the shipped assets until T011
+lands them. The rest are green pins on behavior that already ships: the
+shared `removeLine` core and the empty-state toggles exist since T004/T005,
+and the write contract already accepts exactly what an edited order produces
+and still refuses an empty order (research R5), which is why the task's scope
+guard needs no server change. The assertions were proven satisfiable against a
+throwaway stub — a `cart-remove` button in `renderCart()` plus its delegation
+wiring — with all 6 `TestLineRemoval` cases passing, then reverted.
+
+## Tap-target bar for the cart edit controls (T009)
+
+The plate steppers on every cart row now carry the app's tap-target bar as an
+explicit rule (feature 008 US1, closing the contract pin T002 left RED):
+
+- `button.cart-dec` and `button.cart-inc` name `min-height: 2.75rem` and
+  `min-width: 2.75rem` — the 44 px bar at every width (feature 003 research
+  R13), the same values the dish buttons already get.
+- The steppers already inherited the bar from the generic `button` rule; the
+  explicit rule keeps the guarantee if that shared rule ever changes. The
+  US2/US3 controls (`cart-remove`, `cart-clear`) join the family when they ship.
+
+## Plate steppers wired through the shared edit core (T008)
+
+The steppers rendered on every cart row now act on the order (`/sales`,
+feature 008 US1):
+
+- `button.cart-inc` adds a plate, `button.cart-dec` takes one off, routed
+  through the shared edit core (`changePlates`, T004): every step re-renders
+  the rows, recomputes `#sales-total` immediately (FR-004), and persists the
+  pending-order snapshot, so a reload restores the edited count (FR-011).
+- A decrease at 1 plate removes the line from the cart — no zero-plate row
+  ever exists (FR-007).
+- The handlers delegate from `form.sales`, because `renderCart()` rebuilds
+  the buttons on every edit; re-tapping a dish still increments the single
+  existing line (`addPlate`, FR-003 — existing behavior, not forked).
+
+## Plate steppers on every cart row (T007)
+
+Every pending line on `/sales` now carries its two edit steppers, as the page
+contract §4 promises:
+
+- `renderCart()` renders `button.cart-dec` and `button.cart-inc` inside each
+  `tr.cart-line`, in the Plates cell beside the count they adjust — native
+  `<button>`s, keyboard-operable and focusable for free (FR-012), carrying
+  `type="button"` so a stepper tap can never submit `form.sales`, and
+  `aria-label="Decrease plates of {name}"` / `"Increase plates of {name}"` so
+  a screen reader announces the dish and the action (§4).
+- The `sales.html` markup-hook comment block documents both hooks.
+
+The ±1 behaviour arrives with T008's handler wiring through the shared edit
+core; T009 owns the 44 px tap-target CSS rule.
+
+## RED steppers for the editable pending order (T006)
+
+User Story 1 of feature 008 now has its failing tests before any client code
+exists (Constitution II):
+
+- `tests/integration/test_sales_ui.py::TestPlateSteppers` pins, against the
+  shipped `/static/app.js` and `/sales` page: every `tr.cart-line` carries
+  native `button.cart-dec` / `button.cart-inc` with `type="button"` (the cart
+  sits inside `form.sales` — a stepper without it would submit the order) and
+  `aria-label="Decrease plates of {name}"` / `"Increase plates of {name}"`
+  (§4, FR-012); both steppers move one plate through the shared `changePlates`
+  core, a decrease at 1 plate removes the line, and no control on the page can
+  carry a zero, negative, or fractional count (FR-007).
+- `tests/integration/test_sales_flow.py::TestEditedOrderRecordedVerbatim`
+  pins the recorded half at the HTTP boundary: an edited payload (`plates`
+  lowered 3 → 2) records exactly the edited lines and total — the server's
+  arithmetic over it — and a price change while the order waits is charged at
+  the snapshot in force at recording, never the tapped price (FR-005/FR-009).
+
+**RED by design**: 3 of the 6 new tests fail against the current shipped assets
+(the stepper buttons and their ±1 wiring do not exist yet) and go green when
+T007/T008 land; T009 still owns the pre-existing tap-target CSS failure. The
+other 3 are green pins against already-shipped behavior: no free-text count
+control on the page, and the write contract already accepting exactly what an
+edited order produces (research R5) — which is why the T006 scope guard needs
+no server change. The assertions were proven satisfiable against a throwaway
+stub before committing.
+
+## RED foundational tests for the editable pending order (T002)
+
+`tests/integration/test_sales_ui.py` now pins the feature 008 foundational
+hooks at the shipped-asset boundary (the `test_ui_feedback.py` style —
+`TestClient` runs no JavaScript), before any markup or script change lands:
+
+- §4 row hook: every pending line renders as `tr.cart-line[data-recipe-id]`,
+  emitted by iterating the cart `Map` (insertion order = first-tap order) with
+  no sorting — edits never reorder lines.
+- §7 pending-cart store: the script writes the snapshot
+  `{lines: [{recipe_id, name, price_cents, plates}], payment_method}` to
+  `sessionStorage` under `crepos-cart:/sales` after a tap and after a
+  payment-method change, and deletes the entry when the cart becomes empty
+  (`cart.size === 0`).
+- The cart edit controls (`cart-dec`, `cart-inc`, `cart-remove`, `cart-clear`)
+  carry the 44 px tap-target rule (`min-height`/`min-width: 2.75rem`, feature
+  003 research R13).
+
+**RED by design**: 7 of the 8 new tests fail against the current shipped
+assets; they go green when T003/T005 (and T009/T013 for the CSS rule)
+implement the pinned interface. The assertions were proven satisfiable against
+a throwaway stub before committing.
+
 ## One collapsed movement log on the stock overview (feature 007)
 
 The stock page ended with a per-ingredient "Movement history" section that

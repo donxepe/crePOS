@@ -23,6 +23,9 @@
  *    expired-session message with a `/signin?next=<path>` link, and refills the matching
  *    form when the page loads after a successful sign-in, then clears the entry. A
  *    successful submission clears the entry too.
+ *    `form.sales` is the exception (feature 008): its cart entry (item 6)
+ *    already holds the order at 401 time, so nothing is stored here and the
+ *    load-time restore is the recovery path.
  * 4. No duplicate submit (FR-024). While a request is in flight the form's submit
  *    controls are disabled, the `role="status"` region states the entry is being
  *    recorded, and a second submit is refused.
@@ -39,7 +42,13 @@
  *    taps a plate into the order; the cart rows and the preview total are built from
  *    the server-printed `data-price` strings (a preview only — the amount charged is
  *    the server's snapshot arithmetic, re-read after the reload, FR-012). Submitting
- *    `form.sales` posts `{lines, payment_method}` to `POST /api/sales`.
+ *    `form.sales` posts `{lines, payment_method}` to `POST /api/sales`. Every edit to
+ *    the pending order goes through the shared core — `changePlates`, `removeLine`,
+ *    `clearOrder` (feature 008) — so no story carries its own mutation path. After
+ *    every change the order is persisted to `sessionStorage` under
+ *    `crepos-cart:/sales` and restored on load, so a reload or the expired-session
+ *    sign-in round-trip shows the order exactly as left (feature 008 §7 replacement);
+ *    a recorded or cleared order deletes its entry and is never restored.
  * 7. Print (feature 005). `button[data-print]` opens the browser print dialog; the
  *    ticket's print layout is `@media print` in `app.css`.
  *
@@ -245,6 +254,9 @@
     if (form.classList.contains("sales")) {
       cart.clear();
       renderCart();
+      // The recorded order left the pending state: delete its persisted entry so a
+      // reload never restores a sale that was already recorded (FR-011 scenario 4).
+      persistCart();
     }
     clearShortfall(form);
   }
@@ -395,6 +407,38 @@
       cart.set(id, { name: button.dataset.name, priceCents: centsOf(button.dataset.price), plates: 1 });
     }
     renderCart();
+    persistCart();
+  }
+
+  /**
+   * The shared edit core (feature 008, T004): every edit path the stories add —
+   * steppers, per-line remove, "Clear order" — calls one of these three. No story
+   * mutates the `cart` `Map` itself.
+   *
+   * Each mutates the cart, re-renders (which recomputes `#sales-total` as the sum
+   * of each remaining line's whole-cents price × whole plates, FR-004), then
+   * persists the pending-order snapshot (`persistCart`, T005).
+   */
+  function changePlates(recipeId, delta) {
+    const entry = cart.get(recipeId);
+    if (!entry) return; // the line is already gone: nothing to edit
+    entry.plates += delta;
+    // Decreasing a 1-plate line removes it (FR-007): a zero-plate row never exists.
+    if (entry.plates <= 0) cart.delete(recipeId);
+    renderCart();
+    persistCart();
+  }
+
+  function removeLine(recipeId) {
+    cart.delete(recipeId); // deleting an already-gone line is a no-op
+    renderCart();
+    persistCart();
+  }
+
+  function clearOrder() {
+    cart.clear();
+    renderCart();
+    persistCart();
   }
 
   /** Rebuild the cart rows and the preview total from the cart state. */
@@ -405,19 +449,52 @@
     const emptyNote = document.getElementById("sales-cart-empty");
     body.replaceChildren();
     let total = 0;
-    for (const entry of cart.values()) {
+    // Iterating the cart Map emits first-tap order: it is keyed by recipe id in
+    // insertion order, so editing a line's plates never reorders the others (§4).
+    for (const [recipeId, entry] of cart.entries()) {
       const lineTotal = entry.priceCents * entry.plates;
       total += lineTotal;
       const row = document.createElement("tr");
+      row.className = "cart-line";
+      row.dataset.recipeId = recipeId;
       const name = document.createElement("td");
       name.className = "name";
       name.textContent = entry.name;
       const plates = document.createElement("td");
       plates.className = "quantity";
-      plates.textContent = String(entry.plates);
+      // The ±1 steppers ride in the Plates cell beside the count they adjust
+      // (contract §4): native <button>s — keyboard-operable and focusable for
+      // free (FR-012) — with type="button", because the row lives inside
+      // form.sales and a bare button would submit the order on every tap.
+      // The buttons are rebuilt on every edit, so their handlers delegate from
+      // the form and route through the shared edit core (changePlates, T004).
+      const dec = document.createElement("button");
+      dec.type = "button";
+      dec.className = "cart-dec";
+      dec.textContent = "−";
+      dec.setAttribute("aria-label", `Decrease plates of ${entry.name}`);
+      const count = document.createElement("span");
+      count.textContent = String(entry.plates);
+      const inc = document.createElement("button");
+      inc.type = "button";
+      inc.className = "cart-inc";
+      inc.textContent = "+";
+      inc.setAttribute("aria-label", `Increase plates of ${entry.name}`);
+      plates.append(dec, count, inc);
       const cost = document.createElement("td");
       cost.className = "money";
       cost.textContent = moneyText(lineTotal);
+      // The per-line remove control rides in the Line total cell (contract
+      // §4): a native <button type="button"> — the cart lives inside
+      // form.sales, so a bare button would submit the order — labelled with
+      // the dish and the action (FR-012), routed through the shared edit core
+      // (removeLine, T004) by the form's delegated click handler.
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "cart-remove";
+      remove.textContent = "×";
+      remove.setAttribute("aria-label", `Remove ${entry.name} from the order`);
+      cost.append(remove);
       row.append(name, plates, cost);
       body.append(row);
     }
@@ -438,19 +515,101 @@
     };
   }
 
-  /** Restore a pending order after a 401 refill (feature 005, §7). */
-  function refillCart(fields) {
+  /**
+   * Write the pending-order snapshot to `sessionStorage` after every cart change
+   * (tap, stepper, remove, clear, payment-method change) — the single store that
+   * replaces the §7 sales branch (feature 008 T005). The snapshot carries
+   * `{recipe_id, name, price_cents, plates}` per line plus the chosen
+   * `payment_method`: `name`/`price_cents` are display-only values that never
+   * leave the device (the posted payload stays `{recipe_id, plates}`), and they
+   * let a restore render a line whose dish has since been deleted from the menu.
+   * An emptied cart deletes the entry, so a recorded or cleared order is never
+   * restored (FR-011 scenario 4).
+   */
+  function persistCart() {
+    const store = storage();
+    if (!store) return; // private mode / storage disabled: the page still works
+    try {
+      if (cart.size === 0) {
+        store.removeItem("crepos-cart:/sales");
+        return;
+      }
+      const salesForm = document.querySelector("form.sales");
+      const payment = salesForm && salesForm.elements.payment_method ? salesForm.elements.payment_method.value : "";
+      store.setItem(
+        "crepos-cart:/sales",
+        JSON.stringify({
+          lines: [...cart.entries()].map(([recipeId, entry]) => ({
+            recipe_id: Number(recipeId),
+            name: entry.name,
+            price_cents: entry.priceCents,
+            plates: entry.plates,
+          })),
+          payment_method: payment,
+        }),
+      );
+    } catch {
+      /* storage full or unavailable: the order stays on screen */
+    }
+  }
+
+  /**
+   * Rebuild the cart from the persisted snapshot on page load (feature 008 T005).
+   * Lines are rendered from the snapshot **without** requiring the dish's button
+   * to exist: a dish deleted while the order waited keeps its line, and recording
+   * is then refused server-side with the existing refusal naming the dish. An
+   * entry that fails to parse, or whose `plates` is not a whole number ≥ 1, is
+   * discarded (deleted, cart starts empty) — a corrupt store must never record a
+   * wrong order. A non-empty restore states itself in the form's status region.
+   */
+  function restoreCart(form) {
+    const store = storage();
+    if (!store) return;
+    let raw = null;
+    try {
+      raw = store.getItem("crepos-cart:/sales");
+    } catch {
+      return;
+    }
+    if (!raw) return;
+    let snapshot = null;
+    try {
+      snapshot = JSON.parse(raw);
+    } catch {
+      snapshot = null;
+    }
+    const lines = snapshot && Array.isArray(snapshot.lines) ? snapshot.lines : null;
+    const corrupt =
+      !lines ||
+      lines.some(
+        (line) => !line || typeof line.plates !== "number" || !Number.isInteger(line.plates) || line.plates < 1,
+      );
+    if (corrupt) {
+      try {
+        store.removeItem("crepos-cart:/sales");
+      } catch {
+        /* ignored */
+      }
+      return;
+    }
     cart.clear();
-    for (const line of fields.lines || []) {
-      const button = document.querySelector(`button.dish[data-recipe-id="${line.recipe_id}"]`);
-      if (!button) continue; // the dish no longer exists on this page: drop the line
+    for (const line of lines) {
       cart.set(String(line.recipe_id), {
-        name: button.dataset.name,
-        priceCents: centsOf(button.dataset.price),
+        name: String(line.name ?? ""),
+        priceCents: Number(line.price_cents) || 0,
         plates: line.plates,
       });
     }
-    renderCart();
+    const payment = form.elements.payment_method;
+    if (payment && snapshot.payment_method) payment.value = snapshot.payment_method;
+    if (cart.size > 0) {
+      show(
+        statusRegion(form),
+        ["Your pending order was recovered — the cart holds the order you left before the reload."],
+        null,
+        "ok",
+      );
+    }
   }
 
   /* --------------------------------------------------------- in-flight (FR-024) */
@@ -548,7 +707,10 @@
 
       if (response.status === 401 && !auth) {
         // §7: keep what was typed, point at sign-in, refill after it succeeds.
-        savePending(form, payload);
+        // `form.sales` is the exception (feature 008): its cart entry
+        // (`crepos-cart:/sales`) already holds the order at 401 time, so the
+        // ordinary load-time restore is the recovery — no second store.
+        if (kindOf(form) !== "sales") savePending(form, payload);
         const link = document.createElement("a");
         link.href = `/signin?next=${encodeURIComponent(window.location.pathname + window.location.search)}`;
         link.textContent = "Sign in again";
@@ -654,16 +816,6 @@
     );
     if (!form) return false;
     const fields = entry.fields || {};
-    // A pending sale is the cart, not scalar fields: rebuild the taps instead (§7).
-    if (entry.kind === "sales") {
-      refillCart(fields);
-      const payment = form.elements.payment_method;
-      if (payment && fields.payment_method) payment.value = fields.payment_method;
-      show(statusRegion(form), [
-        "The order you tapped before your session expired is back in the cart. Submit it again.",
-      ], null, "ok");
-      return true;
-    }
     for (const [name, value] of Object.entries(fields)) {
       if (name === "lines" || Array.isArray(value)) continue;
       const element = form.elements[name];
@@ -933,6 +1085,43 @@
     for (const button of salesForm.querySelectorAll("button.dish:not([disabled])")) {
       button.addEventListener("click", () => addPlate(button));
     }
+    // Edit-control wiring (feature 008, T008/T011): the stepper and remove
+    // buttons are re-rendered by renderCart() on every edit, so the handlers
+    // delegate from the form — the pattern the ingredient rows already use
+    // for `.remove-line` — and route through the shared edit core (T004):
+    // increase adds a plate, decrease takes one off, and a decrease at 1
+    // plate removes the line (FR-007: a zero-plate row never exists);
+    // `cart-remove` deletes exactly the line it names (FR-002). Re-tapping
+    // a dish still increments the single existing line via `addPlate`
+    // (FR-003 — existing, not forked).
+    salesForm.addEventListener("click", (event) => {
+      const dec = event.target.closest("button.cart-dec");
+      if (dec) {
+        changePlates(dec.closest("tr.cart-line").dataset.recipeId, -1);
+        return;
+      }
+      const inc = event.target.closest("button.cart-inc");
+      if (inc) {
+        changePlates(inc.closest("tr.cart-line").dataset.recipeId, 1);
+        return;
+      }
+      const remove = event.target.closest("button.cart-remove");
+      if (remove) {
+        removeLine(remove.closest("tr.cart-line").dataset.recipeId);
+      }
+    });
+    // The "Clear order" control (feature 008, T013): static markup inside the
+    // form — not a re-rendered row button — so it is wired directly, like the
+    // dish taps, to the shared edit core's third edit. FR-010: with FR-011
+    // restoring the order on reload, clearing is the only way to discard it.
+    const clearButton = salesForm.querySelector("button.cart-clear");
+    if (clearButton) clearButton.addEventListener("click", () => clearOrder());
+    // A payment-method change is a cart change: persist the snapshot with it (T005).
+    const payment = salesForm.elements.payment_method;
+    if (payment) payment.addEventListener("change", () => persistCart());
+    // Restore the pending order before the first render, so a reload — or the
+    // expired-session sign-in round-trip — shows the order exactly as left (§7).
+    restoreCart(salesForm);
     renderCart();
   }
 

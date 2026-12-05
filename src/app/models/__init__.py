@@ -22,6 +22,7 @@ def utc_now() -> datetime:
 from app.models.ingredient import Ingredient, IngredientPrice, IngredientStock
 from app.models.modifier import ModifierGroup, ModifierOption, ModifierOptionIngredient
 from app.models.movement import MovementType, StockMovement
+from app.models.order import Order, OrderChannel, OrderEvent, OrderLine, OrderStatus
 from app.models.production import ProductionEntry, ProductionLine
 from app.models.recipe import Recipe, RecipeLine, RecipeVersion
 from app.models.sale import PaymentMethod, Sale, SaleLine
@@ -35,6 +36,11 @@ __all__ = [
     "ModifierOption",
     "ModifierOptionIngredient",
     "MovementType",
+    "Order",
+    "OrderChannel",
+    "OrderEvent",
+    "OrderLine",
+    "OrderStatus",
     "PaymentMethod",
     "ProductionEntry",
     "ProductionLine",

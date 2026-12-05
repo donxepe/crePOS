@@ -3,6 +3,49 @@
 User-visible changes, newest first (constitution: Definition of Done).
 
 
+## Order, order line, and order event tables (`order`, `order_line`, `order_event`) (1.2)
+
+- `src/app/models/order.py` adds the three entities the order-lifecycle
+  spec and design D1/D2/D4/D5 describe, so orders have a home before the
+  intake service (3.1–3.6) and the order endpoints (4.1) that write and
+  read them:
+  - `Order`: `channel` (`whatsapp` / `uber_eats` / `counter`, D4 — stored,
+    not inferred), `status` (the `received → accepted → fired → ready →
+    handed_off → paid → closed` lifecycle, plus terminal `cancelled`, D2),
+    the submitting clerk (`user_id`), and `created_at`. No money column on
+    the order itself: revenue is the settlement `Sale` written at `paid`
+    (D1), so a later edit can never rewrite it.
+  - `OrderLine`: the version in force at intake, `plates`
+    (`CHECK (plates >= 1)`), and the price snapshot taken at intake —
+    `unit_price_cents` and `line_total_cents`, both non-negative (INV-5).
+    Lines are editable while the order is `received` or `accepted` and
+    frozen at `fired` (D7, service-enforced); the line carries its own id
+    because a production entry (1.3/5.2) and modifier selections (5.1)
+    link to one line, and the same dish can appear twice with different
+    selections.
+  - `OrderEvent`: the append-only log — actor, reason, `from_status` →
+    `to_status`, timestamp — one row per transition, appended in the same
+    transaction as the state change (D2). A comp is an event, not a line
+    mutation: `comp_order_line_id` (null for the whole order) and
+    `comp_amount_cents` (non-negative) carry the comped scope and amount
+    (D5); the charged total is Σ line totals − Σ comp amounts at
+    settlement.
+- The entities are registered in `app.models`, so `create_schema` builds
+  the three tables additively — an existing database gains them on the
+  next run and a second run changes nothing. No migration function is
+  needed: the tables are pure additions.
+- Verified in `tests/unit/test_order_schema.py`: a fresh database gets
+  the three tables with the columns the spec names; an existing database
+  gains them without losing its rows; `create_schema` is idempotent; the
+  channel and status enums hold exactly the spec's sets; an order
+  round-trips with its lines, a transition event, and a comp event; and a
+  row that breaks a CHECK — a zero-plate line, negative money, a negative
+  comp amount — is refused with nothing stored.
+- RED by design: nothing reads or writes these tables yet — the intake
+  service (3.1–3.6), the endpoints (4.1), and the production link
+  (1.3/5.2) come later; the full suite (535 tests) and `ruff check src
+  tests` are green.
+
 ## Modifier group and option tables (`modifier_group`, `modifier_option`, `modifier_option_ingredient`) (1.1)
 
 - `src/app/models/modifier.py` adds the three entities the order-modifiers

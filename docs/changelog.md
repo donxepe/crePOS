@@ -3,6 +3,46 @@
 User-visible changes, newest first (constitution: Definition of Done).
 
 
+## User role, order links, and the platform payment method (`user.role`, `sale.order_id`, `production_entry.order_line_id`) (1.3)
+
+- `src/app/models/user.py` adds `User.role` — the staff role (D3):
+  `clerk` / `manager` (`UserRole`), the gate for the manager-only
+  transitions — cancelling an order at or after `fired`, and comping
+  (3.4, 3.5); every other transition is a clerk's. New accounts default
+  to `clerk`; the 1.3 migration backfills every pre-change account to
+  `manager`, so no current user is locked out. The stored text is the
+  enum member's name — what SQLAlchemy's `Enum` persists and resolves —
+  so the backfill writes `MANAGER`, not the value `manager`; the API
+  renders the lowercase value.
+- `src/app/models/sale.py` gains the nullable `order_id` foreign key →
+  `order` (D1): the settlement link a `Sale` written at `paid` carries.
+  The sales that predate orders keep `NULL` and stay valid — the
+  migration adds the column and never rewrites a row. `PaymentMethod`
+  gains `PLATFORM` (D5), the uber_eats settlement method; the enum
+  column carries no CHECK constraint, so an upgraded database accepts it
+  without a table rebuild.
+- `src/app/models/production.py` gains the nullable `order_line_id`
+  foreign key → `order_line` (D6): the link 5.2 uses to expand a linked
+  entry's consumption with the selected options' ingredient rows.
+  Unlinked batch production keeps `NULL` and is unchanged.
+- `app.models._migrate_order_lifecycle` adds the three columns to an
+  existing kitchen, idempotently — a column that already exists is left
+  alone, and all three ALTERs run in one transaction. The `REFERENCES`
+  clauses resolve once `create_all` builds `order` and `order_line`;
+  existing rows are never checked against them.
+- Verified in `tests/unit/test_order_lifecycle_migration.py`: an
+  existing database gains the three columns with its accounts backfilled
+  to `manager` and its sale and production entry staying valid; a fresh
+  database gets the same shape with new accounts defaulting to `clerk`;
+  `create_schema` is idempotent; the role enum holds exactly {clerk,
+  manager}; a `PLATFORM` sale round-trips on a migrated database; and
+  the new foreign keys refuse a dangling link while allowing NULL.
+- RED by design: nothing reads `role` yet — the permission gates (3.4,
+  3.5) come later; nothing links a sale to an order yet — the settlement
+  (3.6) and the order endpoints (4.1) come later; nothing links a
+  production entry to an order line yet — 5.2 comes later; the full
+  suite (545 tests) and `ruff check src tests` are green.
+
 ## Order, order line, and order event tables (`order`, `order_line`, `order_event`) (1.2)
 
 - `src/app/models/order.py` adds the three entities the order-lifecycle

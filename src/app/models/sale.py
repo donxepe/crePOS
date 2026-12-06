@@ -34,6 +34,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
 from app.models import utc_now
+from app.models.order import Order
 from app.models.recipe import RecipeVersion
 from app.models.user import User
 
@@ -50,6 +51,7 @@ class PaymentMethod(Enum):
     CASH = "CASH"  # handed over at the counter
     CARD = "CARD"  # terminal, no change given
     TRANSFER = "TRANSFER"  # bank transfer, settled later
+    PLATFORM = "PLATFORM"  # uber_eats settlement (D5); only that channel uses it
 
 
 class Sale(Base):
@@ -70,8 +72,12 @@ class Sale(Base):
     payment_method: Mapped[PaymentMethod] = mapped_column(SQLAlchemyEnum(PaymentMethod))
     # Σ line_total_cents at write time (INV-5); the amount the customer was charged.
     total_cents: Mapped[int] = mapped_column()
+    # The order this sale settles (D1): nullable — the sales that predate
+    # orders keep NULL and stay valid (migration 1.3).
+    order_id: Mapped[int | None] = mapped_column(ForeignKey("order.id"))
 
     user: Mapped[User] = relationship()
+    order: Mapped[Order | None] = relationship()
     # No surrogate id on the line: the key is (sale, version), so the version id
     # is the stable order for a line list.
     lines: Mapped[list["SaleLine"]] = relationship(

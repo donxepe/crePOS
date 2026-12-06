@@ -29,6 +29,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db import Base
 from app.models import utc_now
 from app.models.ingredient import Ingredient
+from app.models.order import OrderLine
 from app.models.recipe import RecipeVersion
 from app.models.user import User
 
@@ -56,9 +57,14 @@ class ProductionEntry(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("user.id"))  # attribution, FR-003
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
     total_cost_cents: Mapped[int] = mapped_column()  # Σ line_cost_cents at log time (INV-5)
+    # The order line this entry was logged against (D6): null for batch
+    # production, which the order lifecycle leaves unchanged. 5.2 expands a
+    # linked entry's consumption with the selected options' ingredient rows.
+    order_line_id: Mapped[int | None] = mapped_column(ForeignKey("order_line.id"))
 
     recipe_version: Mapped[RecipeVersion] = relationship()
     user: Mapped[User] = relationship()
+    order_line: Mapped[OrderLine | None] = relationship()
     # No surrogate id on the line: the key is (entry, ingredient), so the ingredient
     # id is the stable order for a line list.
     lines: Mapped[list["ProductionLine"]] = relationship(

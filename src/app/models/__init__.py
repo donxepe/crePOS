@@ -9,7 +9,7 @@ naive UTC and the API layer renders them with an offset (contracts/http-api.md).
 from datetime import UTC, datetime
 
 from sqlalchemy import inspect, text
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Engine, Inspector
 
 from app.db import Base
 
@@ -26,7 +26,7 @@ from app.models.order import Order, OrderChannel, OrderEvent, OrderLine, OrderSt
 from app.models.production import ProductionEntry, ProductionLine
 from app.models.recipe import Recipe, RecipeLine, RecipeVersion
 from app.models.sale import PaymentMethod, Sale, SaleLine
-from app.models.user import User
+from app.models.user import User, UserRole
 
 __all__ = [
     "Ingredient",
@@ -51,6 +51,7 @@ __all__ = [
     "SaleLine",
     "StockMovement",
     "User",
+    "UserRole",
     "create_schema",
 ]
 
@@ -123,6 +124,60 @@ def _migrate_ingredient_display_unit(engine: Engine) -> None:
         connection.execute(text("ALTER TABLE ingredient ADD COLUMN display_unit TEXT"))
 
 
+def _column_names(inspector: Inspector, table: str) -> set[str]:
+    """The columns `table` carries — the idempotence probe a migration reads."""
+    return {column["name"] for column in inspector.get_columns(table)}
+
+
+def _migrate_order_lifecycle(engine: Engine) -> None:
+    """Add the order-lifecycle foundation columns to an existing kitchen (1.3).
+
+    Three additions, each idempotent — a column that already exists is left
+    alone, and a table that does not exist is left to `create_schema`:
+
+    - `user.role` (D3): every pre-change account becomes `MANAGER` so no
+      current user is locked out of the manager-only transitions (3.4, 3.5);
+      new accounts are created by the ORM as `clerk`. The stored text is the
+      enum member's name — what `SQLAlchemyEnum` persists and resolves — so
+      the backfill writes `MANAGER`, not the value `manager`.
+    - `sale.order_id` (D1): the settlement link, nullable — the sales that
+      predate orders keep `NULL` and stay valid.
+    - `production_entry.order_line_id` (D6): the production link, nullable —
+      unlinked batch production keeps `NULL` and is unchanged.
+
+    The `REFERENCES` clauses may name tables that do not exist yet: SQLite
+    resolves the target at DML time, and `create_all` below builds `order`
+    and `order_line` before any row can point at them. Existing rows are
+    never checked against the new links. SQLite supports `ADD COLUMN` of a
+    nullable column directly, and of a `NOT NULL` column whose default fills
+    the rows that exist today, so no table copy is needed. The `PLATFORM`
+    payment method (D5) needs no DDL at all: the enum column carries no
+    CHECK constraint, so an upgraded database accepts it as-is.
+    """
+    inspector = inspect(engine)
+    tables = inspector.get_table_names()
+
+    def _needs(table: str, column: str) -> bool:
+        return table in tables and column not in _column_names(inspector, table)
+
+    with engine.begin() as connection:
+        if _needs("user", "role"):
+            connection.execute(
+                text("ALTER TABLE user ADD COLUMN role VARCHAR NOT NULL DEFAULT 'MANAGER'")
+            )
+        if _needs("sale", "order_id"):
+            connection.execute(
+                text('ALTER TABLE sale ADD COLUMN order_id INTEGER REFERENCES "order"(id)')
+            )
+        if _needs("production_entry", "order_line_id"):
+            connection.execute(
+                text(
+                    'ALTER TABLE production_entry ADD COLUMN order_line_id '
+                    'INTEGER REFERENCES "order_line"(id)'
+                )
+            )
+
+
 def create_schema(engine: Engine) -> None:
     """Create every entity table on `engine`, idempotently (data-model.md).
 
@@ -136,4 +191,5 @@ def create_schema(engine: Engine) -> None:
     """
     _migrate_recipe_lines(engine)
     _migrate_ingredient_display_unit(engine)
+    _migrate_order_lifecycle(engine)
     Base.metadata.create_all(engine)

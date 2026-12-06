@@ -38,6 +38,13 @@ delta states for them:
   `fired` only a manager can, and at or after `handed_off` the order can no
   longer be cancelled — every refusal leaves the order and its log exactly
   as they were;
+* comp (3.5, D5) — a manager compes one line or the whole order while the
+  order is unpaid: the comp is an `OrderEvent` carrying the comped scope and
+  amount, never a mutation of the line, and the charged total — the sum of
+  line totals minus the sum of comp amounts — drops by the comped amount;
+  comping is refused once the order is `paid` (and from `closed` and
+  `cancelled`), by a clerk, without a reason, and on a scope already fully
+  comped — every refusal leaves the order and its log exactly as they were;
 
 Interface these tests pin (RED until the service exists):
 
@@ -47,6 +54,8 @@ Interface these tests pin (RED until the service exists):
     remove_order_line(session, order_id, order_line_id) -> None
     transition_order(session, order_id, to_status, *, user_id) -> Order
     cancel_order(session, order_id, reason, *, user_id) -> Order
+    comp_order(session, order_id, reason, *, user_id, order_line_id=None) -> OrderEvent
+    charged_total_cents(session, order) -> int
 
 `channel` is a channel value string (`"whatsapp"`) or an `OrderChannel`;
 `lines` is a sequence of `{"recipe_id": int, "plates": int}` mappings. The
@@ -72,6 +81,8 @@ from app.services.orders import (
     add_order_line,
     adjust_order_line,
     cancel_order,
+    charged_total_cents,
+    comp_order,
     intake_order,
     remove_order_line,
     transition_order,
@@ -836,3 +847,240 @@ class TestCancelRefusals:
         assert exc.value.code == VALIDATION_ERROR
         assert order.status == OrderStatus.ACCEPTED
         assert len(_events_of(session, order)) == 0
+
+
+class TestCompOrder:
+    """3.5 / D5: a comp is an `OrderEvent` carrying the comped scope and
+    amount — never a mutation of the line — and the charged total is the sum
+    of line totals minus the sum of comp amounts."""
+
+    @pytest.mark.parametrize(
+        "state",
+        [
+            OrderStatus.RECEIVED,
+            OrderStatus.ACCEPTED,
+            OrderStatus.FIRED,
+            OrderStatus.READY,
+            OrderStatus.HANDLED_OFF,
+        ],
+    )
+    def test_a_manager_comps_a_line_while_the_order_is_unpaid(self, session, clerk, manager, state):
+        """The spec's first scenario: a manager comps one order line with a
+        reason while the order is unpaid — that line's charged amount becomes
+        zero, the order's total decreases, and the event records the reason
+        and the actor."""
+        crepe = _dish(session, "Crêpe Classique", 300)
+        order = _order_in_state(session, clerk, state, [(crepe, 2)])
+        line = _lines_of(session, order)[0]
+        event = comp_order(
+            session, order.id, "the kitchen forgot the crêpe", user_id=manager.id, order_line_id=line.id
+        )
+        assert event.comp_order_line_id == line.id  # the scope is the line
+        assert event.comp_amount_cents == 600  # the line's whole charge (300 × 2)
+        assert event.reason == "the kitchen forgot the crêpe"
+        assert event.actor_id == manager.id
+        assert event.from_status is None  # a comp is not a transition
+        assert event.to_status is None
+        assert event.created_at is not None
+        # the line keeps its snapshot — a comp never rewrites it (D5, INV-5)
+        assert line.line_total_cents == 600
+        assert order.status == state  # comping does not move the order
+        assert len(_events_of(session, order)) == 1  # exactly one event, the comp
+        assert charged_total_cents(session, order) == 0  # the charge dropped by the comped amount
+
+    def test_a_manager_comps_the_whole_order(self, session, clerk, manager):
+        """Comping the whole order: the event carries no line — the scope is
+        the order — and the whole remaining charge."""
+        crepe = _dish(session, "Crêpe Classique", 300)
+        tart = _dish(session, "Tarte au Citron", 450)
+        order = _order_in_state(session, clerk, OrderStatus.FIRED, [(crepe, 2), (tart, 1)])
+        event = comp_order(session, order.id, "the owner is eating here", user_id=manager.id)
+        assert event.comp_order_line_id is None  # the scope is the whole order
+        assert event.comp_amount_cents == 1050  # 600 + 450
+        assert event.reason == "the owner is eating here"
+        assert event.actor_id == manager.id
+        assert order.status == OrderStatus.FIRED
+        assert charged_total_cents(session, order) == 0
+
+    def test_a_whole_order_comp_covers_the_charge_left_after_a_line_comp(self, session, clerk, manager):
+        """The comps subtract: comping a line first, then the whole order,
+        records only the remaining charge — the charged total lands on zero,
+        never below."""
+        crepe = _dish(session, "Crêpe Classique", 300)
+        tart = _dish(session, "Tarte au Citron", 450)
+        order = _order_in_state(session, clerk, OrderStatus.FIRED, [(crepe, 2), (tart, 1)])
+        comp_order(
+            session,
+            order.id,
+            "the crêpe was wrong",
+            user_id=manager.id,
+            order_line_id=_lines_of(session, order)[0].id,
+        )
+        event = comp_order(session, order.id, "and the rest is on the house", user_id=manager.id)
+        assert event.comp_amount_cents == 450  # only the tarte's charge is left
+        assert charged_total_cents(session, order) == 0
+
+    def test_the_charged_total_is_the_line_totals_minus_the_comp_amounts(self, session, clerk, manager):
+        """The D5 formula, pinned directly: the sum of line totals minus the
+        sum of comp amounts, computed fresh from the log."""
+        crepe = _dish(session, "Crêpe Classique", 300)
+        tart = _dish(session, "Tarte au Citron", 450)
+        order = _order_in_state(session, clerk, OrderStatus.ACCEPTED, [(crepe, 2), (tart, 1)])
+        assert charged_total_cents(session, order) == 1050
+        comp_order(
+            session,
+            order.id,
+            "one crêpe is on the house",
+            user_id=manager.id,
+            order_line_id=_lines_of(session, order)[0].id,
+        )
+        assert charged_total_cents(session, order) == 450
+
+    def test_a_comped_line_is_frozen_against_the_edit_window(self, session, clerk, manager):
+        """A comp is the audit record of the charge that was zeroed: the line
+        it refers to can be neither adjusted nor removed afterwards — the
+        order keeps its state and the log keeps the comp (D5, D7)."""
+        crepe = _dish(session, "Crêpe Classique", 300)
+        order = _order_in_state(session, clerk, OrderStatus.RECEIVED, [(crepe, 2)])
+        line = _lines_of(session, order)[0]
+        comp_order(session, order.id, "on the house", user_id=manager.id, order_line_id=line.id)
+        with pytest.raises(DomainError) as exc:
+            adjust_order_line(session, order.id, line.id, 1)
+        assert exc.value.code == VALIDATION_ERROR
+        with pytest.raises(DomainError) as exc:
+            remove_order_line(session, order.id, line.id)
+        assert exc.value.code == VALIDATION_ERROR
+        assert line.plates == 2  # unchanged
+        assert len(_lines_of(session, order)) == 1  # still there
+        assert order.status == OrderStatus.RECEIVED
+
+    def test_a_whole_order_comp_freezes_every_line_against_edits(self, session, clerk, manager):
+        """The whole-order comp refers to every line's charge: none of them
+        can be adjusted or removed afterwards."""
+        crepe = _dish(session, "Crêpe Classique", 300)
+        order = _order_in_state(session, clerk, OrderStatus.RECEIVED, [(crepe, 2)])
+        line = _lines_of(session, order)[0]
+        comp_order(session, order.id, "on the house", user_id=manager.id)
+        with pytest.raises(DomainError) as exc:
+            adjust_order_line(session, order.id, line.id, 1)
+        assert exc.value.code == VALIDATION_ERROR
+        assert line.plates == 2
+
+
+class TestCompRefusals:
+    """3.5: comping is manager-gated and unpaid-only; every refusal leaves
+    the order and its event log exactly as they were (conformance #3)."""
+
+    def test_a_comp_after_payment_is_refused(self, session, clerk, manager):
+        """The spec's refusal scenario: a comp submitted for an order already
+        in state `paid` — refused, and the charged amount is unchanged."""
+        crepe = _dish(session, "Crêpe Classique", 300)
+        order = _order_in_state(session, clerk, OrderStatus.PAID, [(crepe, 2)])
+        with pytest.raises(DomainError) as exc:
+            comp_order(session, order.id, "too late", user_id=manager.id)
+        assert exc.value.code == VALIDATION_ERROR
+        assert order.status == OrderStatus.PAID
+        assert len(_events_of(session, order)) == 0
+        assert charged_total_cents(session, order) == 600  # unchanged
+
+    @pytest.mark.parametrize("state", [OrderStatus.CLOSED, OrderStatus.CANCELLED])
+    def test_a_comp_is_refused_once_the_order_is_settled_or_terminal(self, session, clerk, manager, state):
+        """`closed` is settled at payment and `cancelled` is terminal (D2):
+        neither has an unpaid charge left to comp."""
+        crepe = _dish(session, "Crêpe Classique", 300)
+        order = _order_in_state(session, clerk, state, [(crepe, 2)])
+        with pytest.raises(DomainError) as exc:
+            comp_order(session, order.id, "on the house", user_id=manager.id)
+        assert exc.value.code == VALIDATION_ERROR
+        assert order.status == state
+        assert len(_events_of(session, order)) == 0
+
+    def test_a_clerk_cannot_comp(self, session, clerk, manager):
+        """Comping is a manager operation (D3): a clerk is refused, and the
+        order is untouched."""
+        crepe = _dish(session, "Crêpe Classique", 300)
+        order = _order_in_state(session, clerk, OrderStatus.FIRED, [(crepe, 1)])
+        with pytest.raises(DomainError) as exc:
+            comp_order(session, order.id, "on the house", user_id=clerk.id)
+        assert exc.value.code == VALIDATION_ERROR
+        assert "manager" in str(exc.value)  # the refusal names the gate
+        assert order.status == OrderStatus.FIRED
+        assert len(_events_of(session, order)) == 0
+
+    @pytest.mark.parametrize("reason", [None, "", "   ", 42])
+    def test_a_comp_without_a_reason_is_refused(self, session, clerk, manager, reason):
+        """The reason is required (as for a cancellation, 3.4): refused, and
+        the order is untouched."""
+        crepe = _dish(session, "Crêpe Classique", 300)
+        order = _order_in_state(session, clerk, OrderStatus.RECEIVED, [(crepe, 1)])
+        with pytest.raises(DomainError) as exc:
+            comp_order(session, order.id, reason, user_id=manager.id)
+        assert exc.value.code == VALIDATION_ERROR
+        assert order.status == OrderStatus.RECEIVED
+        assert len(_events_of(session, order)) == 0
+
+    def test_refuses_a_comp_of_an_order_that_does_not_exist(self, session, manager):
+        with pytest.raises(DomainError) as exc:
+            comp_order(session, 9999, "on the house", user_id=manager.id)
+        assert exc.value.code == NOT_FOUND
+
+    def test_refuses_a_comp_by_an_unknown_actor(self, session, clerk, manager):
+        """The event records its actor (D2): an unknown account is refused
+        before any row is written (FR-003's rule, onto the comp)."""
+        crepe = _dish(session, "Crêpe Classique", 300)
+        order = _order_in_state(session, clerk, OrderStatus.FIRED, [(crepe, 1)])
+        with pytest.raises(DomainError) as exc:
+            comp_order(session, order.id, "on the house", user_id=9999)
+        assert exc.value.code == VALIDATION_ERROR
+        assert order.status == OrderStatus.FIRED
+        assert len(_events_of(session, order)) == 0
+
+    def test_refuses_comping_a_line_that_is_not_a_line_of_the_order(self, session, clerk, manager):
+        crepe = _dish(session, "Crêpe Classique", 300)
+        order = _order_in_state(session, clerk, OrderStatus.FIRED, [(crepe, 1)])
+        other = _order_in_state(session, clerk, OrderStatus.FIRED, [(crepe, 1)])
+        foreign_line = _lines_of(session, other)[0]
+        with pytest.raises(DomainError) as exc:
+            comp_order(
+                session, order.id, "on the house", user_id=manager.id, order_line_id=foreign_line.id
+            )
+        assert exc.value.code == NOT_FOUND
+        assert len(_events_of(session, order)) == 0
+
+    def test_a_line_that_is_already_comped_cannot_be_comped_again(self, session, clerk, manager):
+        """The comp amount is the line's un-comped remainder: a second comp
+        on the same line is refused, and the log keeps exactly one comp."""
+        crepe = _dish(session, "Crêpe Classique", 300)
+        order = _order_in_state(session, clerk, OrderStatus.FIRED, [(crepe, 2)])
+        line = _lines_of(session, order)[0]
+        comp_order(session, order.id, "on the house", user_id=manager.id, order_line_id=line.id)
+        with pytest.raises(DomainError) as exc:
+            comp_order(
+                session, order.id, "and another one", user_id=manager.id, order_line_id=line.id
+            )
+        assert exc.value.code == VALIDATION_ERROR
+        assert len(_events_of(session, order)) == 1  # still exactly one comp
+        assert charged_total_cents(session, order) == 0
+
+    def test_an_already_fully_comped_order_cannot_be_comped_again(self, session, clerk, manager):
+        """Once the charged total is zero there is no charge left to comp —
+        neither the whole order nor any single line, so the charged total can
+        never go negative."""
+        crepe = _dish(session, "Crêpe Classique", 300)
+        tart = _dish(session, "Tarte au Citron", 450)
+        order = _order_in_state(session, clerk, OrderStatus.FIRED, [(crepe, 2), (tart, 1)])
+        comp_order(session, order.id, "the whole order is on the house", user_id=manager.id)
+        with pytest.raises(DomainError) as exc:
+            comp_order(session, order.id, "and more", user_id=manager.id)
+        assert exc.value.code == VALIDATION_ERROR
+        with pytest.raises(DomainError) as exc:
+            comp_order(
+                session,
+                order.id,
+                "and more",
+                user_id=manager.id,
+                order_line_id=_lines_of(session, order)[0].id,
+            )
+        assert exc.value.code == VALIDATION_ERROR
+        assert len(_events_of(session, order)) == 1  # still exactly one comp
+        assert charged_total_cents(session, order) == 0

@@ -2,6 +2,43 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Order comp: manager-gated, unpaid only (`comp_order`) (3.5)
+
+- `src/app/services/orders.py` adds `comp_order` — the operation the
+  order-lifecycle spec describes for comps (D5): a manager zeroes the
+  charge of one line or of the whole order while the order is unpaid,
+  recording the reason and the actor. A comp is not a transition and not
+  a mutation of the line: it appends exactly one `OrderEvent` carrying
+  the comped scope — the line, or the whole order when
+  `comp_order_line_id` is null — and the amount, in the same `BEGIN
+  IMMEDIATE` transaction, and the lines keep their intake snapshots
+  (INV-5).
+- The charged total is computed, never stored: `charged_total_cents`
+  returns the sum of line totals minus the sum of comp amounts — the
+  figure settlement (3.6) will write onto the `Sale`. The receipt shows
+  the comp rather than hiding it.
+- The gates: only a manager can comp (D3); only while the order is
+  unpaid — every state before `paid` takes a comp, and `paid`, `closed`,
+  and `cancelled` refuse it. The comped amount is whatever is still
+  chargeable in the scope, so a scope already fully comped is refused
+  and the charged total can never go negative. A comped line is frozen
+  against the edit window: it can be neither adjusted nor removed, so
+  the figure the log records stays true.
+- Every refusal leaves the order and its event log exactly as they were
+  (conformance #3): a missing, blank, or non-text reason (400), an
+  unknown order (404), an unknown actor (400), a clerk (400, naming the
+  manager gate), an order at `paid` (400) or `closed`/`cancelled` (400),
+  a line that is not a line of this order (404), and a line or order
+  already comped (400).
+- Verified in `tests/unit/test_orders.py` (23 tests): a manager comps a
+  line in every unpaid state and the whole order, the charged total
+  tracks the log, comped lines freeze against edits, and every refusal
+  above — each leaving the order and its log untouched. The unit suite
+  (368 tests), the contract suite (81), and `ruff check src tests` are
+  green. No endpoint or screen mounts this yet: the order endpoints
+  (4.1) and the intake screen (6.1) come later.
+
+
 ## Order cancellation: required reason, role-gated actor (`cancel_order`) (3.4)
 
 - `src/app/services/orders.py` adds `cancel_order` — the operation that

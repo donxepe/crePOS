@@ -58,6 +58,20 @@ customer's and cancellation is refused, as it is from the terminal
 is refused — and the appended `OrderEvent` records the reason, the actor,
 and the from→cancelled states in the same transaction as the state change.
 
+Comp is not a transition and not a line mutation: it is `comp_order`'s
+operation (3.5), manager-gated (D3), and it zeroes the charge of a scope —
+one line, or the whole order — while the order is unpaid. A comp appends
+exactly one `OrderEvent` carrying the comped scope — the line, or the whole
+order when `comp_order_line_id` is null — and the amount it zeroes (D5), in
+the same `BEGIN IMMEDIATE` transaction; the lines keep their intake
+snapshots (INV-5), and the charged total — the sum of line totals minus the
+sum of comp amounts, `charged_total_cents` — is what settlement (3.6)
+writes onto the `Sale`. A comped line is frozen against the edit window
+(D7): its charge is recorded in the log, so it can be neither adjusted nor
+removed. Comping is refused once the order is `paid` (the spec's scenario)
+— and from `closed` and `cancelled` — and a scope already fully comped is
+refused, so the charged total never goes negative.
+
 Unlike a `Sale` — a receipt, where the same dish twice would read as two
 dishes nobody ordered — intake does not merge repeated dishes: an order is
 mutable work, and the same version can legitimately appear twice with
@@ -73,6 +87,7 @@ order reaches `paid` (3.6).
 
 from collections.abc import Mapping, Sequence
 
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.db import begin_immediate
@@ -100,6 +115,17 @@ CANCELLABLE_ORDER_STATUSES: tuple[OrderStatus, ...] = (
 CLERK_CANCELLABLE_ORDER_STATUSES: tuple[OrderStatus, ...] = (
     OrderStatus.RECEIVED,
     OrderStatus.ACCEPTED,
+)
+
+# The spec's comp window (3.5): a comp zeroes the charge of an unpaid order,
+# so every state before `paid` takes one; `paid` and `closed` are settled and
+# `cancelled` is terminal, so a comp is refused from all three.
+UNPAID_ORDER_STATUSES: tuple[OrderStatus, ...] = (
+    OrderStatus.RECEIVED,
+    OrderStatus.ACCEPTED,
+    OrderStatus.FIRED,
+    OrderStatus.READY,
+    OrderStatus.HANDLED_OFF,
 )
 
 # D2: the allowed forward path — one step at a time. `cancelled` is terminal
@@ -234,6 +260,38 @@ def _order_line_of(session: Session, order: Order, order_line_id: object) -> Ord
     return line
 
 
+def _require_line_not_comped(session: Session, line: OrderLine) -> None:
+    """Refuse an edit of a line the log already records as comped (3.5).
+
+    A comp is the audit record of the charge that was zeroed: the line's
+    snapshot (INV-5) and the comp amount are the financial record of that
+    dish. Adjusting the plate count or removing the line afterwards would
+    rewrite the record the comp event refers to — the charged total (sum of
+    line totals minus sum of comp amounts) could fall below zero, and the
+    event's line reference would dangle — so a comped line, and every line
+    of an order comped as a whole, is frozen like a fired order's lines
+    (D7).
+    """
+    comped = session.scalar(
+        select(func.count())
+        .select_from(OrderEvent)
+        .where(
+            OrderEvent.order_id == line.order_id,
+            OrderEvent.comp_amount_cents.is_not(None),
+            or_(
+                OrderEvent.comp_order_line_id == line.id,
+                OrderEvent.comp_order_line_id.is_(None),
+            ),
+        )
+    )
+    if comped:
+        raise DomainError(
+            VALIDATION_ERROR,
+            f"order line {line.id} is comped — its charge is recorded in the event "
+            "log, so a comped line can be neither adjusted nor removed",
+        )
+
+
 def _parse_status(value: object) -> OrderStatus:
     """The target state as the enum the database stores, or the refusal that
     names the set. Exact spec names, no case folding — as the channel is."""
@@ -265,25 +323,29 @@ def _forward_step(current: OrderStatus) -> OrderStatus | None:
     return FORWARD_PATH[index + 1]
 
 
-def _parse_reason(value: object) -> str:
-    """The cancellation reason as the text the audit trail stores.
+def _parse_reason(value: object, *, action: str, what: str) -> str:
+    """The required reason as the text the audit trail stores.
 
-    The reason is required free text (3.4): a cancellation submitted without
-    one is refused — the reason is what makes the event worth auditing. It
-    is stored as given, without surrounding whitespace, and validated before
-    the first row is written, as every other input rule is.
+    The reason is required free text (3.4's cancellation, 3.5's comp): an
+    operation submitted without one is refused — the reason is what makes
+    the event worth auditing. It is stored as given, without surrounding
+    whitespace, and validated before the first row is written, as every
+    other input rule is. `action` and `what` shape the refusal: a
+    cancellation passes `action="cancellation"` and
+    `what="the order is cancelled"`, a comp `action="comp"` and
+    `what="the order line is comped"` or `what="the order is comped"`.
     """
     if not isinstance(value, str):
         raise DomainError(
             VALIDATION_ERROR,
-            f"a cancellation requires a reason: free text saying why the order is "
-            f"cancelled, got {type(value).__name__} ({value!r})",
+            f"a {action} requires a reason: free text saying why {what}, "
+            f"got {type(value).__name__} ({value!r})",
         )
     reason = value.strip()
     if not reason:
         raise DomainError(
             VALIDATION_ERROR,
-            "a cancellation requires a reason: free text saying why the order is cancelled",
+            f"a {action} requires a reason: free text saying why {what}",
         )
     return reason
 
@@ -379,16 +441,19 @@ def adjust_order_line(session: Session, order_id: int, order_line_id: int, plate
     Only the plate count changes: the line keeps the price snapshot taken
     when it was recorded (INV-5), and `line_total_cents` is recomputed as the
     exact product of that snapshot and the new count (research R3). The order
-    must still be in the edit window. Returns the flushed `OrderLine`. Raises
-    `DomainError` and writes nothing when the plate count is not a whole
-    number >= 1 (400), the order does not exist (404), the order has left the
-    edit window (400, naming it), or the line is not a line of this order
-    (404).
+    must still be in the edit window, and the line must not be comped (3.5):
+    a comped line — or a line of an order comped as a whole — has its charge
+    recorded in the event log, so it is frozen like a fired order's lines.
+    Returns the flushed `OrderLine`. Raises `DomainError` and writes nothing
+    when the plate count is not a whole number >= 1 (400), the order does not
+    exist (404), the order has left the edit window (400, naming it), the
+    line is not a line of this order (404), or the line is comped (400).
     """
     parsed_plates = _whole_number("plates", plates, minimum=1)
     with begin_immediate(session):
         order = _editable_order(session, order_id)
         line = _order_line_of(session, order, order_line_id)
+        _require_line_not_comped(session, line)
         line.plates = parsed_plates
         line.line_total_cents = line.unit_price_cents * parsed_plates
         session.flush()
@@ -398,16 +463,20 @@ def adjust_order_line(session: Session, order_id: int, order_line_id: int, plate
 def remove_order_line(session: Session, order_id: int, order_line_id: int) -> None:
     """Remove one line from an open order (D7).
 
-    The order must still be in the edit window. Removing the last line is
-    allowed: an open order is work in progress, and the empty-order rule is
-    intake's (3.1) — the clerk may still add the dish back. Raises
-    `DomainError` and writes nothing when the order does not exist (404), the
-    order has left the edit window (400, naming it), or the line is not a
-    line of this order (404).
+    The order must still be in the edit window, and the line must not be
+    comped (3.5): a comped line — or a line of an order comped as a whole —
+    has its charge recorded in the event log, so it is frozen like a fired
+    order's lines. Removing the last line is allowed: an open order is work
+    in progress, and the empty-order rule is intake's (3.1) — the clerk may
+    still add the dish back. Raises `DomainError` and writes nothing when the
+    order does not exist (404), the order has left the edit window (400,
+    naming it), the line is not a line of this order (404), or the line is
+    comped (400).
     """
     with begin_immediate(session):
         order = _editable_order(session, order_id)
         line = _order_line_of(session, order, order_line_id)
+        _require_line_not_comped(session, line)
         session.delete(line)
 
 
@@ -497,7 +566,7 @@ def cancel_order(session: Session, order_id: int, reason: object, *, user_id: in
     a clerk at or after `fired` (400, naming the manager gate), an order at
     or after `handed_off` (400), or an order already `cancelled` (400).
     """
-    parsed_reason = _parse_reason(reason)
+    parsed_reason = _parse_reason(reason, action="cancellation", what="the order is cancelled")
     with begin_immediate(session):
         order = session.get(Order, order_id)
         if order is None:
@@ -541,3 +610,138 @@ def cancel_order(session: Session, order_id: int, reason: object, *, user_id: in
         )
         session.flush()
         return order
+
+
+def charged_total_cents(session: Session, order: Order) -> int:
+    """The order's charged total (D5): the sum of its line totals minus the
+    sum of the comp amounts the log records against it.
+
+    Read fresh, never from a relationship cache: inside the transaction that
+    appends a comp, the log must include the comp just written. Settlement
+    (3.6) writes this figure onto the `Sale`; it is computed, never stored on
+    the order — a comp never rewrites a line (D5, INV-5), and a comped line
+    is frozen against the edit window (3.5), so the figure never goes
+    negative.
+    """
+    line_total = (
+        session.scalar(
+            select(func.sum(OrderLine.line_total_cents)).where(OrderLine.order_id == order.id)
+        )
+        or 0
+    )
+    comp_total = (
+        session.scalar(
+            select(func.sum(OrderEvent.comp_amount_cents)).where(OrderEvent.order_id == order.id)
+        )
+        or 0
+    )
+    return line_total - comp_total
+
+
+def comp_order(
+    session: Session,
+    order_id: int,
+    reason: object,
+    *,
+    user_id: int,
+    order_line_id: int | None = None,
+) -> OrderEvent:
+    """Comp `order_id` — one line (`order_line_id`) or the whole order — with
+    the required `reason`, made by the manager `user_id` (3.5).
+
+    A comp is not a transition and not a line mutation: it appends exactly
+    one `OrderEvent` carrying the comped scope — the line, or the whole
+    order when `comp_order_line_id` is null — and the amount it zeroes (D5),
+    in the same `BEGIN IMMEDIATE` transaction, the append-only pattern
+    `StockMovement` established. The lines keep their intake snapshots
+    (INV-5): the charge drops because the log records the comp, and the
+    charged total — the sum of line totals minus the sum of comp amounts,
+    `charged_total_cents` — is what settlement (3.6) writes onto the `Sale`.
+
+    Only a manager can comp (D3), and only while the order is unpaid: every
+    state before `paid` takes a comp; `paid` and `closed` are settled and
+    `cancelled` is terminal, so a comp is refused from all three. The
+    comped amount is whatever is still chargeable in the scope — the line's
+    un-comped remainder, or the order's remaining charged total — so a
+    scope already fully comped is refused and the charged total can never
+    go negative. Returns the flushed `OrderEvent`. Raises `DomainError` and
+    writes nothing — no event, no state change — when the reason is missing
+    or not free text (400), the order does not exist (404), the actor does
+    not exist (400), the actor is not a manager (400), the order is settled
+    or terminal (400), the scope is not a line of this order (404), or the
+    scope is already comped (400).
+    """
+    parsed_reason = _parse_reason(
+        reason,
+        action="comp",
+        what="the order line is comped" if order_line_id is not None else "the order is comped",
+    )
+    with begin_immediate(session):
+        order = session.get(Order, order_id)
+        if order is None:
+            raise DomainError(NOT_FOUND, f"order {order_id} does not exist")
+        actor = session.get(User, user_id)
+        if actor is None:
+            raise DomainError(
+                VALIDATION_ERROR,
+                f"user {user_id} does not exist; every comp must record its actor",
+            )
+        if actor.role is not UserRole.MANAGER:
+            raise DomainError(
+                VALIDATION_ERROR,
+                f"comping an order requires a manager — user {user_id} is a {actor.role.value}",
+            )
+        status = order.status
+        if status is OrderStatus.PAID:
+            raise DomainError(
+                VALIDATION_ERROR,
+                f"order {order.id} is paid; a comp zeroes the charge of an unpaid order, "
+                "so comping is refused once the order is paid",
+            )
+        if status not in UNPAID_ORDER_STATUSES:
+            raise DomainError(
+                VALIDATION_ERROR,
+                f"order {order.id} is {status.value}; there is no unpaid charge left to "
+                "comp — comping is refused from paid, closed, and cancelled",
+            )
+        remaining = charged_total_cents(session, order)
+        if remaining <= 0:
+            raise DomainError(
+                VALIDATION_ERROR,
+                f"order {order.id} has no charge left to comp — its charged total is "
+                "already zero",
+            )
+        if order_line_id is None:
+            amount = remaining
+            comped_line_id: int | None = None
+        else:
+            line = _order_line_of(session, order, order_line_id)
+            line_comped = (
+                session.scalar(
+                    select(func.sum(OrderEvent.comp_amount_cents)).where(
+                        OrderEvent.order_id == order.id,
+                        OrderEvent.comp_order_line_id == line.id,
+                    )
+                )
+                or 0
+            )
+            amount = line.line_total_cents - line_comped
+            if amount <= 0:
+                raise DomainError(
+                    VALIDATION_ERROR,
+                    f"order line {line.id} is already comped — its charge is zero, so "
+                    "there is nothing left to comp on it",
+                )
+            comped_line_id = line.id
+        event = OrderEvent(
+            order_id=order.id,
+            actor_id=user_id,
+            # a comp is not a transition: it carries no from→to states (D5)
+            reason=parsed_reason,
+            created_at=utc_now(),
+            comp_order_line_id=comped_line_id,
+            comp_amount_cents=amount,
+        )
+        session.add(event)
+        session.flush()
+        return event

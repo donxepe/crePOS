@@ -182,6 +182,19 @@ UNPAID_ORDER_STATUSES: tuple[OrderStatus, ...] = (
     OrderStatus.HANDLED_OFF,
 )
 
+# The intake screen's working window (6.1, D8): every state an order is in
+# while the clerk is still working it — from intake until it is settled,
+# cancelled, or closed. The screen builds and edits the order while it is in
+# the edit window (`received`/`accepted`) and keeps offering its lifecycle
+# operations — fire, cancel, comp, settle — until it settles.
+IN_PROGRESS_ORDER_STATUSES: tuple[OrderStatus, ...] = (
+    OrderStatus.RECEIVED,
+    OrderStatus.ACCEPTED,
+    OrderStatus.FIRED,
+    OrderStatus.READY,
+    OrderStatus.HANDLED_OFF,
+)
+
 # D2: the allowed forward path — one step at a time. `cancelled` is terminal
 # and reachable only through cancellation (3.4), never through a transition.
 FORWARD_PATH: tuple[OrderStatus, ...] = (
@@ -461,6 +474,17 @@ def _forward_step(current: OrderStatus) -> OrderStatus | None:
     if index + 1 == len(FORWARD_PATH):
         return None  # `closed` ends the path
     return FORWARD_PATH[index + 1]
+
+
+def forward_step(status: object) -> OrderStatus | None:
+    """The one state `status` moves to next on the forward path, or `None` at a
+    terminal state.
+
+    The intake screen (6.1) labels this step with its own words and offers it
+    as the order's next button; the transition endpoint remains the only write
+    path (D2), so the screen never computes a move the service would refuse.
+    """
+    return _forward_step(_parse_status(status))
 
 
 def _parse_reason(value: object, *, action: str, what: str) -> str:
@@ -1284,4 +1308,29 @@ def open_order_row(session: Session, user_id: int) -> dict[str, object]:
             NOT_FOUND,
             f"clerk {user_id} has no open order — an order is open while it is received or accepted",
         )
+    return order_row(session, order)
+
+
+def working_order_row(session: Session, user_id: int) -> dict[str, object] | None:
+    """The clerk's working order — the intake screen's read (6.1, D8).
+
+    The newest order `user_id` holds that has not reached a terminal state:
+    `received` through `handed_off` — an order in progress, from intake until
+    it is settled, cancelled, or closed. The screen builds and edits it while
+    it is in the edit window (`received`/`accepted`) and keeps offering its
+    lifecycle operations — fire, cancel, comp, settle — until it settles, so
+    the whole intake → fire → settle walk happens on one screen. A clerk
+    holding no order in progress — or whose orders are all settled — gets
+    `None`: the screen offers a new intake. Like the restore read, the order
+    is found by the account, never by a session, so a page reload and a
+    session expiry followed by signing in again both restore the same order
+    exactly as it was left (4.2, D8).
+    """
+    order = session.execute(
+        _order_query()
+        .where(Order.user_id == user_id, Order.status.in_(IN_PROGRESS_ORDER_STATUSES))
+        .order_by(Order.created_at.desc(), Order.id.desc())
+    ).scalars().first()
+    if order is None:
+        return None
     return order_row(session, order)

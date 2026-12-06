@@ -2,6 +2,44 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## The order intake screen builds, fires, and settles orders (`/orders`) (6.1)
+
+- New **Orders** page: the clerk's order in progress — the newest one they
+  hold that is not settled, cancelled, or closed — or the start form when
+  they hold none. One page carries the whole lifecycle: build, edit, fire,
+  cancel, comp, settle.
+- Building the order: choose the channel (whatsapp, uber_eats, counter),
+  the first dish, and its plate count. Then add dishes, step plate counts
+  up and down (the minus is disabled at one plate), and remove lines. Every
+  figure on the screen is re-read from the server after each write — the
+  screen holds no order state of its own, and a reload shows the truth.
+- The lifecycle continues on the same page: accept, fire to the kitchen,
+  mark ready, hand off to the customer, then settle. Firing freezes the
+  order's lines (the same freeze a comped line gets), and the cancel form
+  is offered only to those who may cancel — the clerk before firing, the
+  manager from firing up to ready, never after hand-off. Comp is the
+  manager's while the order is unpaid, and a line that is already comped
+  hides its comp control.
+- Settling follows the channel: whatsapp and counter settle with a
+  payment-method choice (CASH, CARD, TRANSFER); uber_eats settles through
+  the platform — no choice is offered, the platform collects the money,
+  and the clerk only records that it did.
+- The order belongs to the clerk's account, not the session: reload the
+  page or sign in again and the same order comes back. A session that
+  expires mid-entry keeps the start form's values and refills them after
+  signing in again.
+- The screen links each order's kitchen ticket (5.3), so the cook's view
+  is one click away.
+- Verified in a browser walkthrough — intake → add/adjust/remove lines →
+  fire → ready → hand off → settle, plus the clerk's cancel, the kitchen
+  ticket, and the expired-session refill — and an axe accessibility audit
+  of the screen reports zero violations.
+  `tests/contract/test_orders_lines_contract.py` (35 tests) and
+  `tests/integration/test_order_intake_ui.py` (19 tests) pin the line
+  endpoints' envelopes and the screen's contract; the order-domain suites
+  and the two new 6.1 suites are 353 passed in total, the whole suite is
+  923 passed, and `ruff check src tests` is clean.
+
 ## The kitchen ticket carries the modifiers each line selected (5.3)
 
 - The kitchen ticket — `GET /orders/{order_id}/ticket` — now prints, for

@@ -1,4 +1,24 @@
-"""The order pages: the kitchen ticket of an order (change 5.3).
+"""The order pages: the intake screen and the kitchen ticket (changes 5.3, 6.1).
+
+`GET /orders` is the order intake screen (6.1, D8): the clerk's working order —
+the newest order they hold that has not settled, been cancelled, or been
+closed. While it is in the edit window (`received`/`accepted`) the screen
+builds and edits it — add lines, adjust plate counts, remove lines, each
+write going to the endpoint that owns the operation, the page reloading to
+re-read the order from the database (FR-012); once fired it keeps its screen,
+frozen, and the lifecycle carries on from it — fire, cancel, comp, settle —
+until the order settles, so the whole intake → fire → settle walk happens on
+one screen. A clerk holding no order in progress sees the intake form:
+channel, first dish, plate count — the start of the order (3.1).
+
+The screen holds no order state of its own: every control is a form posting
+JSON to the API endpoint an API client uses (INV-1), and every figure it
+prints — the lines, the charged total, the status — is read from the database
+by `services/orders.py::working_order_row`, the same renderer the API's order
+row goes through, so what the clerk sees and what the endpoint answers cannot
+disagree. The order is found by the clerk's account, never by a session, so a
+page reload and a session expiry followed by signing in again both restore the
+same order exactly as it was left (4.2, D8).
 
 `GET /orders/{order_id}/ticket` is the kitchen ticket: the order's dishes,
 plate counts, and the modifier options selected on each line — a work order,
@@ -22,13 +42,109 @@ from fastapi import APIRouter, Depends, Request
 from sqlalchemy.orm import Session
 
 from app.auth import get_session
-from app.services.orders import get_order, order_ticket_lines
+from app.models.order import OrderChannel
+from app.models.user import User, UserRole
+from app.services.orders import (
+    CANCELLABLE_ORDER_STATUSES,
+    CHANNEL_NAMES,
+    CHANNEL_PAYMENT_METHODS,
+    CLERK_CANCELLABLE_ORDER_STATUSES,
+    EDITABLE_ORDER_STATUSES,
+    UNPAID_ORDER_STATUSES,
+    forward_step,
+    get_order,
+    order_ticket_lines,
+    working_order_row,
+)
+from app.services.recipes import recipe_catalog
 from app.ui.layout import render_page, require_session
+
+# The clerk's words for the order's next step along the forward path (D2).
+# The transition endpoint stays the only write path; this only names the
+# button. The move to `paid` is settlement's, not a transition's, so it is
+# not here — the settle form names that step instead.
+TRANSITION_LABELS = {
+    "accepted": "Accept the order",
+    "fired": "Fire to the kitchen",
+    "ready": "Mark ready",
+    "handed_off": "Hand off to the customer",
+}
+
+
+def _names(statuses: tuple) -> frozenset[str]:
+    """The state names of a status tuple, for comparing a row's string status."""
+    return frozenset(status.value for status in statuses)
 
 
 def create_orders_ui_router() -> APIRouter:
-    """`GET /orders/{order_id}/ticket`: the kitchen ticket of one order."""
+    """`GET /orders` (the intake screen) and `GET /orders/{order_id}/ticket` (the kitchen ticket)."""
     router = APIRouter()
+
+    @router.get("/orders")
+    def intake_page(
+        request: Request,
+        session: Annotated[Session, Depends(get_session)],
+        user: Annotated[User, Depends(require_session)],
+    ):
+        """The order intake screen (6.1, D8): the working order, or the intake form."""
+        dishes = recipe_catalog(session)
+        order = working_order_row(session, user.id)
+        is_manager = user.role is UserRole.MANAGER
+        context: dict[str, object] = {
+            "dishes": dishes,
+            "channels": CHANNEL_NAMES,
+            "order": order,
+            "is_manager": is_manager,
+            "editable": False,
+            "next_step": None,
+            "next_label": None,
+            "show_cancel": False,
+            "comp_allowed": False,
+            "whole_comped": False,
+            "comped_line_ids": frozenset(),
+            "settle_allowed": False,
+            "payment_methods": [],
+        }
+        if order is not None:
+            status = order["status"]
+            # A comp is the audit record of a zeroed charge: a comped line —
+            # or any line of an order comped as a whole — is frozen like a
+            # fired order's lines (3.5), so the screen freezes it with it
+            # rather than offering a control the endpoint would refuse.
+            comp_events = [event for event in order["events"] if event["comp_amount"] is not None]
+            whole_comped = any(event["comp_order_line_id"] is None for event in comp_events)
+            comped_line_ids = frozenset(
+                event["comp_order_line_id"] for event in comp_events if event["comp_order_line_id"] is not None
+            )
+            next_step = forward_step(status)
+            context.update(
+                {
+                    "editable": status in _names(EDITABLE_ORDER_STATUSES),
+                    "next_step": next_step.value if next_step is not None else None,
+                    "next_label": TRANSITION_LABELS.get(next_step.value) if next_step is not None else None,
+                    # Cancellation (3.4): a clerk cancels before the order is
+                    # `fired`; at or after firing, only a manager; at or after
+                    # handing off, never — the order is the customer's.
+                    "show_cancel": status in _names(CLERK_CANCELLABLE_ORDER_STATUSES)
+                    or (is_manager and status in _names(CANCELLABLE_ORDER_STATUSES)),
+                    # Comp (3.5): the manager's operation on every unpaid
+                    # state; the screen hides a control once the scope it
+                    # would comp is already comped.
+                    "comp_allowed": is_manager and status in _names(UNPAID_ORDER_STATUSES),
+                    "whole_comped": whole_comped,
+                    "comped_line_ids": comped_line_ids,
+                    "settle_allowed": status == "handed_off",
+                    # The methods this channel settles with (D5): the select
+                    # lists them; uber_eats settles as PLATFORM without one —
+                    # the platform collects the money, the clerk only records
+                    # that it did, so no select is offered.
+                    "payment_methods": [
+                        method.value
+                        for method in CHANNEL_PAYMENT_METHODS[OrderChannel(order["channel"])]
+                    ],
+                }
+            )
+        return render_page(request, "order_intake.html", context)
 
     @router.get("/orders/{order_id}/ticket")
     def ticket_page(

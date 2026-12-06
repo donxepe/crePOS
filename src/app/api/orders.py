@@ -1,4 +1,4 @@
-"""Order endpoints (order-lifecycle change 4.1–4.2; design D1–D8).
+"""Order endpoints (order-lifecycle change 4.1–4.2; 6.1 line edits; design D1–D8).
 
 `/api/orders` mounts the order lifecycle service as thin adapters: every
 endpoint converts its body and renders the service's answer through the
@@ -23,6 +23,15 @@ The endpoints, and the service operation each adapts:
   page reload and a session expiry with signing in again both restore it
   (`open_order_row`, 4.2, D8); a clerk with no open order is a 404;
 * `GET /api/orders/{order_id}` — one order (`get_order_row`);
+* `POST /api/orders/{order_id}/lines` — one dish line added to an open order
+  (`services/orders.py::add_order_line`), snapshotted at the moment it is
+  added; `modifiers` carries the customer's selections (5.1);
+* `PATCH /api/orders/{order_id}/lines/{order_line_id}` — one line's plate
+  count (`adjust_order_line`); the line keeps its price snapshot and the
+  total recomputes from it (INV-5);
+* `DELETE /api/orders/{order_id}/lines/{order_line_id}` — one line removed
+  (`remove_order_line`); removing the last line is allowed, the empty-order
+  rule is intake's (3.1);
 * `POST /api/orders/{order_id}/transition` — one step along the forward
   path, `{to_status}` (`transition_order`); `paid` and `cancelled` are
   refused as targets — they are settlement's and cancellation's;
@@ -54,6 +63,8 @@ from app.auth import current_user, get_session
 from app.errors import VALIDATION_ERROR, DomainError
 from app.models.user import User
 from app.services.orders import (
+    add_order_line,
+    adjust_order_line,
     cancel_order,
     comp_order,
     get_order_row,
@@ -61,6 +72,7 @@ from app.services.orders import (
     list_orders,
     open_order_row,
     order_row,
+    remove_order_line,
     settle_order,
     transition_order,
 )
@@ -73,6 +85,8 @@ TRANSITION_FIELDS = ("to_status",)
 CANCEL_FIELDS = ("reason",)
 COMP_FIELDS = ("reason", "order_line_id")
 SETTLE_FIELDS = ("payment_method",)
+LINE_FIELDS = ("recipe_id", "plates", "modifiers")
+LINE_ADJUST_FIELDS = ("plates",)
 
 
 class OrderIntake(BaseModel):
@@ -128,6 +142,28 @@ class Settlement(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     payment_method: object = None
+
+
+class OrderLineAdd(BaseModel):
+    """`{recipe_id, plates, modifiers?}` — one dish line added to an open
+    order (6.1). The line pins the recipe version in force now and its price
+    (INV-3); `modifiers` is the list of modifier option ids the customer
+    selected (5.1), each snapshotted at the moment it is added."""
+
+    model_config = ConfigDict(extra="allow")
+
+    recipe_id: object
+    plates: object
+    modifiers: object = None
+
+
+class OrderLineAdjust(BaseModel):
+    """`{plates}` — one line's plate count (6.1); only the count changes, the
+    line keeps the price snapshot taken when it was recorded (INV-5)."""
+
+    model_config = ConfigDict(extra="allow")
+
+    plates: object
 
 
 def _reject_extra_fields(extra: dict[str, object] | None, *, fields: tuple[str, ...], action: str) -> None:
@@ -204,6 +240,55 @@ def create_orders_router() -> APIRouter:
         _: Annotated[object, Depends(current_user)],
     ) -> dict[str, object]:
         """One order by id — the order the intake screen restores (4.2)."""
+        return get_order_row(session, order_id)
+
+    @router.post("/{order_id}/lines", status_code=201)
+    def add_line(
+        order_id: int,
+        payload: OrderLineAdd,
+        session: Annotated[Session, Depends(get_session)],
+        _: Annotated[object, Depends(current_user)],
+    ) -> dict[str, object]:
+        """Add one dish line to an open order (6.1).
+
+        The order must still be in the edit window (D7); the new line pins the
+        recipe version in force now and its price (INV-3), and the answered
+        order row carries the grown charged total. The intake screen's
+        modifier picker is out of this screen's scope (5.1); `modifiers` is
+        accepted for the lines a caller already carries selections for.
+        """
+        _reject_extra_fields(payload.model_extra, fields=LINE_FIELDS, action="adding a line to an order")
+        add_order_line(session, order_id, payload.recipe_id, payload.plates, modifiers=payload.modifiers)
+        return get_order_row(session, order_id)
+
+    @router.patch("/{order_id}/lines/{order_line_id}")
+    def adjust_line(
+        order_id: int,
+        order_line_id: int,
+        payload: OrderLineAdjust,
+        session: Annotated[Session, Depends(get_session)],
+        _: Annotated[object, Depends(current_user)],
+    ) -> dict[str, object]:
+        """Change one line's plate count (6.1).
+
+        The line keeps the price snapshot taken when it was recorded and the
+        total recomputes from it (INV-5); a comped line is frozen (3.5)."""
+        _reject_extra_fields(payload.model_extra, fields=LINE_ADJUST_FIELDS, action="adjusting an order line")
+        adjust_order_line(session, order_id, order_line_id, payload.plates)
+        return get_order_row(session, order_id)
+
+    @router.delete("/{order_id}/lines/{order_line_id}")
+    def remove_line(
+        order_id: int,
+        order_line_id: int,
+        session: Annotated[Session, Depends(get_session)],
+        _: Annotated[object, Depends(current_user)],
+    ) -> dict[str, object]:
+        """Remove one line from an open order (6.1).
+
+        Removing the last line is allowed — an open order is work in progress,
+        and the empty-order rule is intake's (3.1)."""
+        remove_order_line(session, order_id, order_line_id)
         return get_order_row(session, order_id)
 
     @router.post("/{order_id}/transition")

@@ -640,6 +640,20 @@ ol.unpriced-list li,
   font-size: 0.85rem;
 }
 
+.visually-hidden {
+  /* Screen-reader-only text: the actions column's label, where a visible
+     header would name a column of icon buttons (axe empty-table-header). */
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 /* ------------------------------------------------------- micro-feedback */
 /* After a successful write the page reloads from the database and briefly flashes
    the row/item that changed. The animation is gated behind `prefers-reduced-motion:
@@ -721,6 +735,68 @@ button.cart-clear {
   list-style: none;
   margin: 0.5rem 0;
   padding: 0;
+}
+
+/* ----------------------------------------------------------- order intake */
+/* Change 6.1: the working order's screen. The line table reuses the sales
+   cart's `.cart` chrome — same table, same money cells, same density — and
+   the order's own controls follow the cart's tap-target bar (FR-018). The
+   lifecycle forms (transition, cancel, comp, settle) are the clerk's
+   operations on the order, not a cart: they sit in one wrapping row of
+   their own under the lines, each a labelled reason field and its action. */
+
+button.order-dec,
+button.order-inc,
+button.order-remove {
+  /* The line steppers and remove are tap targets like the cart's: a
+     finger-sized control, never a text link. */
+  min-height: 2.75rem;
+  min-width: 2.75rem;
+}
+
+.order-line .actions {
+  /* The line's remove and per-line comp forms, side by side, wrapping on
+     narrow screens. */
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.order-line .actions form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.order-line .actions input[name="reason"] {
+  /* A comp needs a reason (3.5); the field stays usable on a phone. */
+  max-width: 12rem;
+}
+
+.order-add,
+.order-lifecycle,
+.order-lifecycle form,
+.entry form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.order-lifecycle {
+  margin-top: 1rem;
+}
+
+.order-lifecycle input[name="reason"] {
+  max-width: 12rem;
+}
+
+.order .modifiers {
+  /* The selected modifier options, printed after the dish name as the
+     kitchen ticket reads them. */
+  color: var(--muted);
 }
 
 /* ------------------------------------------------------------- kitchen ticket */

@@ -51,6 +51,16 @@
  *    a recorded or cleared order deletes its entry and is never restored.
  * 7. Print (feature 005). `button[data-print]` opens the browser print dialog; the
  *    ticket's print layout is `@media print` in `app.css`.
+ * 8. Order intake screen (change 6.1). The screen holds no order state of its own:
+ *    every `form.order` posts JSON to the endpoint that owns the operation —
+ *    `order-start` builds `{channel, lines}`, `order-line-edit` submits the line's
+ *    hidden plate count, `order-transition` names the next step, `order-comp-line`
+ *    names the line it compes — and the rest (`order-add`, `order-cancel`,
+ *    `order-comp`, `order-settle`, `order-line-remove`) post their scalar fields.
+ *    The line steppers (`button.order-dec` / `button.order-inc`) set the form's
+ *    hidden plate count and submit it through this same core, so the endpoint
+ *    stays the only write path (INV-1) and every figure is re-read from the
+ *    database after the reload (FR-012).
  *
  * Markup hooks this script looks for (all of them existing contract hooks, §4;
  * `#stock-filter` and `#page-status` are the names `base.html` and `stock.html` use):
@@ -62,6 +72,11 @@
  *   - `form.recipe[action][data-method]`,
  *     `form.production[action][data-method][data-ingredient-id?]`,
  *     `form.sales[action][data-method]` (feature 005)
+ *   - `form.order[action][data-method][data-to-status?|data-line-id?][data-kind]`
+ *     (change 6.1): the order screen's forms — `order-start` / `order-line-edit` /
+ *     `order-transition` / `order-comp-line` / `order-add` / `order-cancel` /
+ *     `order-comp` / `order-settle` / `order-line-remove`, each posting to the
+ *     endpoint that owns its operation
  *   - `div.line` rows with `select[name=ingredient][data-unit on options]` and
  *     `input[name=quantity]`, plus `.add-line`, `.remove-line`, `.unit`, `#line-row`;
  *     a line may name a nested dish, whose `<optgroup data-kind="recipe">` this script
@@ -516,6 +531,36 @@
   }
 
   /**
+   * The order screen's bodies (change 6.1): each order form class names its
+   * endpoint's keys. The screen holds no order state of its own — every form
+   * posts straight to the endpoint that owns the operation, and the page
+   * reloads to re-read the order from the database (FR-012) — so the payload
+   * is just what that endpoint's contract lists.
+   */
+  function orderPayload(form) {
+    if (form.classList.contains("order-start")) {
+      return {
+        channel: form.elements.channel.value,
+        lines: [{ recipe_id: Number(form.elements.recipe_id.value), plates: Number(form.elements.plates.value) }],
+      };
+    }
+    if (form.classList.contains("order-transition")) {
+      return { to_status: form.dataset.toStatus };
+    }
+    if (form.classList.contains("order-comp-line")) {
+      return { reason: form.elements.reason.value, order_line_id: Number(form.dataset.lineId) };
+    }
+    if (form.classList.contains("order-line-edit")) {
+      // The line's plate count: the hidden input the steppers set is in
+      // `form.elements` (hidden inputs are elements, just not visible fields).
+      return { plates: Number(form.elements.plates.value) };
+    }
+    // order-add, order-cancel, order-comp, order-settle, order-line-remove:
+    // the endpoint's keys are the visible field names, so the scalar body.
+    return scalarPayload(form);
+  }
+
+  /**
    * Write the pending-order snapshot to `sessionStorage` after every cart change
    * (tap, stepper, remove, clear, payment-method change) — the single store that
    * replaces the §7 sales branch (feature 008 T005). The snapshot carries
@@ -678,7 +723,9 @@
         ? recipePayload(form)
         : form.classList.contains("sales")
           ? salesPayload(form)
-          : scalarPayload(form);
+          : form.classList.contains("order")
+            ? orderPayload(form)
+            : scalarPayload(form);
     const auth = isAuthForm(form);
 
     setBusy(form, true);
@@ -710,7 +757,14 @@
         // `form.sales` is the exception (feature 008): its cart entry
         // (`crepos-cart:/sales`) already holds the order at 401 time, so the
         // ordinary load-time restore is the recovery — no second store.
-        if (kindOf(form) !== "sales") savePending(form, payload);
+        if (kindOf(form) !== "sales") {
+          // The order screen (6.1) holds no order state of its own — every
+          // write is server-side — so only the start form's entry is worth
+          // keeping, in its scalar fields (the payload's nested `lines`
+          // would not refill anyway).
+          if (form.classList.contains("order-start")) savePending(form, scalarPayload(form));
+          else if (!form.classList.contains("order")) savePending(form, payload);
+        }
         const link = document.createElement("a");
         link.href = `/signin?next=${encodeURIComponent(window.location.pathname + window.location.search)}`;
         link.textContent = "Sign in again";
@@ -848,6 +902,12 @@
     }
     if (path === "/api/sales" && saved && saved.id !== undefined) {
       return `article.sale[data-sale-id="${saved.id}"]`;
+    }
+    const orderMatch = path.match(/^\/api\/orders\/(\d+)/);
+    if (orderMatch && form.classList.contains("order")) {
+      // Any order write (line edits, transition, cancel, comp, settle, intake):
+      // the order section the page reloads to re-read is marked.
+      return `section.order[data-order-id="${orderMatch[1]}"]`;
     }
     return null;
   }
@@ -1123,6 +1183,25 @@
     // expired-session sign-in round-trip — shows the order exactly as left (§7).
     restoreCart(salesForm);
     renderCart();
+  }
+
+  // Order intake screen (change 6.1): the line steppers are the order's edit
+  // controls. A press sets the line form's hidden plate count and submits it
+  // through the shared core above, so the endpoint stays the only write path
+  // (INV-1) and the page reloads to re-read the order from the database
+  // (FR-012). The − is disabled at one plate, so a press never asks for a
+  // count below the service's minimum.
+  for (const form of document.querySelectorAll("form.order-line-edit")) {
+    for (const button of form.querySelectorAll("button.order-dec, button.order-inc")) {
+      button.addEventListener("click", () => {
+        const plates = form.elements.plates;
+        const step = button.classList.contains("order-inc") ? 1 : -1;
+        const next = Number(plates.value) + step;
+        if (next < 1) return;
+        plates.value = String(next);
+        form.requestSubmit();
+      });
+    }
   }
 
   // Print hook (feature 005): the kitchen ticket's "Print ticket" button opens the

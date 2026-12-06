@@ -3,6 +3,35 @@
 User-visible changes, newest first (constitution: Definition of Done).
 
 
+## Modifier groups and options on recipe-version saves (`modifiers` on the recipe save payload) (2.1)
+
+- `POST /api/recipes` and `PUT /api/recipes/{recipe_id}` accept an
+  optional `modifiers` field: the customization groups a dish offers —
+  each group has a `name` and `options`, each option a `name`, a
+  `price_delta_cents` (whole cents, any sign), and optionally the
+  `ingredients` it consumes (`ingredient_id` plus
+  `quantity_per_batch`, the same 3-dp string a recipe line uses, in the
+  ingredient's unit). Unknown fields at any level are refused by name;
+  an unknown ingredient id is a 404; a zero or non-positive consumption
+  quantity, a float delta, or a duplicate group/option name is a 400 —
+  all before anything is written.
+- The groups and options are snapshotted onto the version that was
+  saved and never repointed: editing a modifier is a save, so earlier
+  versions keep their own snapshot and the order lines that reference
+  them are untouched (order-modifiers spec, design D6, INV-3). Modifier
+  consumption is exempt from the FR-014 price rule — design D6 keeps it
+  out of costing, so a modifier may name an ingredient with no price row.
+- The read shapes (`version_summary`, version history) do not render
+  modifiers yet — no consumer needs them yet; 5.x/6.x define the shape.
+- Verified in `tests/unit/test_recipes.py` (a saved version snapshots
+  its groups and options; an edit leaves the earlier snapshot and an
+  order line pinned to it unchanged; unknown ingredient, zero quantity,
+  duplicate group name, and float delta are refused without a trace)
+  and `tests/contract/test_recipes_contract.py` (the payload round-trips
+  to the snapshot; bad payloads are the error envelope and write
+  nothing); the unit and contract suites (306 tests) and
+  `ruff check src tests` are green.
+
 ## User role, order links, and the platform payment method (`user.role`, `sale.order_id`, `production_entry.order_line_id`) (1.3)
 
 - `src/app/models/user.py` adds `User.role` — the staff role (D3):

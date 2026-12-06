@@ -2,6 +2,36 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Order cancellation: required reason, role-gated actor (`cancel_order`) (3.4)
+
+- `src/app/services/orders.py` adds `cancel_order` — the operation that
+  takes an order out of the forward path (spec: cancellation with reason
+  and permission). An order that has not reached `handed_off` can be
+  cancelled: a clerk cancels only before the order is `fired`, and at or
+  after `fired` only a manager can (D3); at or after `handed_off` the
+  order is the customer's, so cancellation is refused, as it is from the
+  terminal `cancelled`.
+- The reason is required free text: a cancellation submitted without one
+  is refused with a 400 — the reason is what makes the event worth
+  auditing. It is stored as given, without surrounding whitespace, and
+  validated before the first row is written.
+- The allowed cancellation appends exactly one `OrderEvent` — actor,
+  reason, `from_status` → `cancelled`, timestamp — in the same `BEGIN
+  IMMEDIATE` transaction as the state change, so the log records why the
+  order was cancelled and by whom. The order's lines stay as the record
+  of what was cancelled, and a `cancelled` order is frozen for edits (D7).
+- Every refusal leaves the order and its event log exactly as they were
+  (conformance #3): a missing, blank, or non-text reason (400), an unknown
+  order (404), an unknown actor (400), a clerk at or after `fired` (400,
+  naming the manager gate), an order at or after `handed_off` (400), and
+  re-cancelling an already `cancelled` order (400).
+- Verified in `tests/unit/test_orders.py` (22 tests): a clerk cancels
+  before firing, a manager cancels at or after firing (and before it too),
+  the lines stay, and every refusal above — each leaving the order and its
+  event log untouched. The unit suite (345 tests), the contract suite (81),
+  and `ruff check src tests` are green. No endpoint or screen mounts this
+  yet: the order endpoints (4.1) and the intake screen (6.1) come later.
+
 
 ## Order transitions: one event per allowed forward step (`transition_order`) (3.3)
 

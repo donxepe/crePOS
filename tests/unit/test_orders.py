@@ -32,6 +32,12 @@ delta states for them:
   `cancelled` or `closed`, a target that is not a state, an unknown order,
   and an unknown actor are all refused, leaving the order and its log
   exactly as they were;
+* cancellation (3.4) — an order that has not reached `handed_off` can be
+  cancelled with a required reason, and the event records the reason and the
+  actor; a clerk cancels only before the order is `fired`, at or after
+  `fired` only a manager can, and at or after `handed_off` the order can no
+  longer be cancelled — every refusal leaves the order and its log exactly
+  as they were;
 
 Interface these tests pin (RED until the service exists):
 
@@ -40,6 +46,7 @@ Interface these tests pin (RED until the service exists):
     adjust_order_line(session, order_id, order_line_id, plates) -> OrderLine
     remove_order_line(session, order_id, order_line_id) -> None
     transition_order(session, order_id, to_status, *, user_id) -> Order
+    cancel_order(session, order_id, reason, *, user_id) -> Order
 
 `channel` is a channel value string (`"whatsapp"`) or an `OrderChannel`;
 `lines` is a sequence of `{"recipe_id": int, "plates": int}` mappings. The
@@ -60,10 +67,11 @@ from app.models import create_schema
 from app.models.ingredient import Ingredient, IngredientPrice, IngredientStock
 from app.models.order import Order, OrderChannel, OrderEvent, OrderLine, OrderStatus
 from app.models.recipe import Recipe
-from app.models.user import User, hash_password
+from app.models.user import User, UserRole, hash_password
 from app.services.orders import (
     add_order_line,
     adjust_order_line,
+    cancel_order,
     intake_order,
     remove_order_line,
     transition_order,
@@ -84,6 +92,21 @@ def session(tmp_path) -> Session:
 def clerk(session) -> User:
     """The staff account every intake is attributed to (FR-003)."""
     user = User(login_name="clerk", display_name="Clerk", password_hash=hash_password("kitchen-demo-password"))
+    session.add(user)
+    session.commit()
+    return user
+
+
+@pytest.fixture()
+def manager(session) -> User:
+    """A staff account with the manager role (D3): the gate for cancelling
+    at or after `fired`, and for comping (3.4, 3.5)."""
+    user = User(
+        login_name="manager",
+        display_name="Manager",
+        password_hash=hash_password("kitchen-demo-password"),
+        role=UserRole.MANAGER,
+    )
     session.add(user)
     session.commit()
     return user
@@ -683,4 +706,133 @@ class TestTransitionRefusals:
             transition_order(session, order.id, OrderStatus.ACCEPTED, user_id=9999)
         assert exc.value.code == VALIDATION_ERROR
         assert order.status == OrderStatus.RECEIVED
+        assert len(_events_of(session, order)) == 0
+
+
+class TestCancelOrder:
+    """3.4: cancellation is an explicit, auditable operation — the reason and
+    the actor are recorded in an `OrderEvent` in the same transaction as the
+    state change, and the permission gate is the actor's role (D3)."""
+
+    @pytest.mark.parametrize("state", [OrderStatus.RECEIVED, OrderStatus.ACCEPTED])
+    def test_a_clerk_cancels_before_firing(self, session, clerk, state):
+        """The spec's first scenario: a clerk cancels an order in `accepted`
+        with a reason — the order moves to `cancelled` and the event records
+        the reason and the actor."""
+        crepe = _dish(session, "Crêpe Classique", 300)
+        order = _order_in_state(session, clerk, state, [(crepe, 2)])
+        cancel_order(session, order.id, "customer changed their mind", user_id=clerk.id)
+        assert order.status == OrderStatus.CANCELLED
+        events = _events_of(session, order)
+        assert len(events) == 1
+        event = events[0]
+        assert (event.from_status, event.to_status) == (state, OrderStatus.CANCELLED)
+        assert event.actor_id == clerk.id
+        assert event.reason == "customer changed their mind"
+        assert event.comp_order_line_id is None  # a cancellation is not a comp
+        assert event.comp_amount_cents is None
+        assert event.created_at is not None
+
+    @pytest.mark.parametrize("state", [OrderStatus.FIRED, OrderStatus.READY])
+    def test_a_manager_cancels_at_or_after_firing(self, session, clerk, manager, state):
+        """The spec's manager scenario: a manager cancels an order in `fired`
+        with a reason — the event records the manager as the actor."""
+        crepe = _dish(session, "Crêpe Classique", 300)
+        order = _order_in_state(session, clerk, state, [(crepe, 2)])
+        cancel_order(session, order.id, "  kitchen error  ", user_id=manager.id)
+        assert order.status == OrderStatus.CANCELLED
+        event = _events_of(session, order)[0]
+        assert (event.from_status, event.to_status) == (state, OrderStatus.CANCELLED)
+        assert event.actor_id == manager.id
+        # the reason is stored as given, without surrounding whitespace
+        assert event.reason == "kitchen error"
+
+    @pytest.mark.parametrize("state", [OrderStatus.RECEIVED, OrderStatus.ACCEPTED])
+    def test_a_manager_can_also_cancel_before_firing(self, session, manager, state):
+        """The spec gates `at or after fired` on the manager role; before
+        firing, a manager cancels exactly as a clerk does."""
+        crepe = _dish(session, "Crêpe Classique", 300)
+        order = _order_in_state(session, manager, state, [(crepe, 1)])
+        cancel_order(session, order.id, "customer changed their mind", user_id=manager.id)
+        assert order.status == OrderStatus.CANCELLED
+
+    def test_cancelling_keeps_the_order_lines(self, session, clerk):
+        """Cancelling is a state change, not a deletion: the lines stay as
+        the record of what was cancelled — and `cancelled` is frozen for
+        edits, as D7's window already says."""
+        crepe = _dish(session, "Crêpe Classique", 300)
+        order = _order_in_state(session, clerk, OrderStatus.ACCEPTED, [(crepe, 2)])
+        cancel_order(session, order.id, "customer changed their mind", user_id=clerk.id)
+        lines = _lines_of(session, order)
+        assert len(lines) == 1
+        assert lines[0].plates == 2
+
+
+class TestCancelRefusals:
+    """3.4: every permission boundary, and the missing reason; every refusal
+    leaves the order and its event log exactly as they were (conformance #3)."""
+
+    @pytest.mark.parametrize("state", [OrderStatus.FIRED, OrderStatus.READY])
+    def test_a_clerk_cannot_cancel_at_or_after_firing(self, session, clerk, state):
+        """The spec's refusal scenario: a clerk cancels an order in `fired` —
+        refused, and the order stays in `fired`."""
+        crepe = _dish(session, "Crêpe Classique", 300)
+        order = _order_in_state(session, clerk, state, [(crepe, 1)])
+        with pytest.raises(DomainError) as exc:
+            cancel_order(session, order.id, "customer changed their mind", user_id=clerk.id)
+        assert exc.value.code == VALIDATION_ERROR
+        assert order.status == state  # the order stays put
+        assert len(_events_of(session, order)) == 0  # nothing appended
+
+    @pytest.mark.parametrize("actor", ["clerk", "manager"])
+    @pytest.mark.parametrize("state", [OrderStatus.HANDLED_OFF, OrderStatus.PAID, OrderStatus.CLOSED])
+    def test_cancellation_is_refused_at_or_after_handed_off(self, session, clerk, manager, actor, state):
+        """The spec: an order that has reached `handed_off` can no longer be
+        cancelled — for either role, the order is the customer's."""
+        actor_user = clerk if actor == "clerk" else manager
+        crepe = _dish(session, "Crêpe Classique", 300)
+        order = _order_in_state(session, clerk, state, [(crepe, 1)])
+        with pytest.raises(DomainError) as exc:
+            cancel_order(session, order.id, "customer changed their mind", user_id=actor_user.id)
+        assert exc.value.code == VALIDATION_ERROR
+        assert order.status == state
+        assert len(_events_of(session, order)) == 0
+
+    def test_cancelling_an_already_cancelled_order_is_refused(self, session, clerk, manager):
+        """`cancelled` is terminal (D2): it cannot be cancelled again — not
+        even by a manager."""
+        crepe = _dish(session, "Crêpe Classique", 300)
+        order = _order_in_state(session, clerk, OrderStatus.CANCELLED, [(crepe, 1)])
+        with pytest.raises(DomainError) as exc:
+            cancel_order(session, order.id, "duplicate intake", user_id=manager.id)
+        assert exc.value.code == VALIDATION_ERROR
+        assert order.status == OrderStatus.CANCELLED
+        assert len(_events_of(session, order)) == 0
+
+    @pytest.mark.parametrize("reason", [None, "", "   ", 42])
+    def test_a_cancellation_without_a_reason_is_refused(self, session, clerk, reason):
+        """The spec's refusal scenario: a cancellation submitted without a
+        reason — refused, and the order's state is unchanged."""
+        crepe = _dish(session, "Crêpe Classique", 300)
+        order = _order_in_state(session, clerk, OrderStatus.ACCEPTED, [(crepe, 1)])
+        with pytest.raises(DomainError) as exc:
+            cancel_order(session, order.id, reason, user_id=clerk.id)
+        assert exc.value.code == VALIDATION_ERROR
+        assert order.status == OrderStatus.ACCEPTED
+        assert len(_events_of(session, order)) == 0
+
+    def test_refuses_a_cancellation_of_an_order_that_does_not_exist(self, session, clerk):
+        with pytest.raises(DomainError) as exc:
+            cancel_order(session, 9999, "customer changed their mind", user_id=clerk.id)
+        assert exc.value.code == NOT_FOUND
+
+    def test_refuses_a_cancellation_by_an_unknown_actor(self, session, clerk):
+        """The event records its actor (D2): an unknown account is refused
+        before any row is written (FR-003's rule, onto the cancellation)."""
+        crepe = _dish(session, "Crêpe Classique", 300)
+        order = _order_in_state(session, clerk, OrderStatus.ACCEPTED, [(crepe, 1)])
+        with pytest.raises(DomainError) as exc:
+            cancel_order(session, order.id, "customer changed their mind", user_id=9999)
+        assert exc.value.code == VALIDATION_ERROR
+        assert order.status == OrderStatus.ACCEPTED
         assert len(_events_of(session, order)) == 0

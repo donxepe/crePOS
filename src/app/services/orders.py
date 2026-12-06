@@ -46,8 +46,17 @@ terminal `cancelled` or `closed`. Each allowed step appends exactly one
 `OrderEvent` — actor, from→to, timestamp — in the same `BEGIN IMMEDIATE`
 transaction as the state change, the append-only pattern `StockMovement`
 established, so the log is the audit trail behind `Order.status` and a
-refusal leaves both untouched. Cancellation is not a transition: it is
-3.4's operation, carrying the reason, the actor, and the permission gate.
+refusal leaves both untouched.
+
+Cancellation is not a transition: it is `cancel_order`'s operation (3.4),
+and it carries what a forward transition does not — a required reason and
+a permission gate. An order that has not reached `handed_off` can be
+cancelled: a clerk cancels only before the order is `fired`; at or after
+`fired` only a manager can (D3); at or after `handed_off` the order is the
+customer's and cancellation is refused, as it is from the terminal
+`cancelled`. The reason is required free text — a cancellation without one
+is refused — and the appended `OrderEvent` records the reason, the actor,
+and the from→cancelled states in the same transaction as the state change.
 
 Unlike a `Sale` — a receipt, where the same dish twice would read as two
 dishes nobody ordered — intake does not merge repeated dishes: an order is
@@ -71,11 +80,27 @@ from app.errors import NOT_FOUND, VALIDATION_ERROR, DomainError
 from app.models import utc_now
 from app.models.order import Order, OrderChannel, OrderEvent, OrderLine, OrderStatus
 from app.models.recipe import Recipe, RecipeVersion
-from app.models.user import User
+from app.models.user import User, UserRole
 
 CHANNEL_NAMES = [channel.value for channel in OrderChannel]
 
 EDITABLE_ORDER_STATUSES: tuple[OrderStatus, ...] = (OrderStatus.RECEIVED, OrderStatus.ACCEPTED)
+
+# The spec's cancellation window (3.4): an order that has not reached
+# `handed_off` can be cancelled — at or after handing off, the order is
+# the customer's and cancellation is refused.
+CANCELLABLE_ORDER_STATUSES: tuple[OrderStatus, ...] = (
+    OrderStatus.RECEIVED,
+    OrderStatus.ACCEPTED,
+    OrderStatus.FIRED,
+    OrderStatus.READY,
+)
+# The clerk's boundary inside that window: a clerk cancels only before the
+# order is `fired`; at or after `fired`, only a manager can (D3).
+CLERK_CANCELLABLE_ORDER_STATUSES: tuple[OrderStatus, ...] = (
+    OrderStatus.RECEIVED,
+    OrderStatus.ACCEPTED,
+)
 
 # D2: the allowed forward path — one step at a time. `cancelled` is terminal
 # and reachable only through cancellation (3.4), never through a transition.
@@ -238,6 +263,29 @@ def _forward_step(current: OrderStatus) -> OrderStatus | None:
     if index + 1 == len(FORWARD_PATH):
         return None  # `closed` ends the path
     return FORWARD_PATH[index + 1]
+
+
+def _parse_reason(value: object) -> str:
+    """The cancellation reason as the text the audit trail stores.
+
+    The reason is required free text (3.4): a cancellation submitted without
+    one is refused — the reason is what makes the event worth auditing. It
+    is stored as given, without surrounding whitespace, and validated before
+    the first row is written, as every other input rule is.
+    """
+    if not isinstance(value, str):
+        raise DomainError(
+            VALIDATION_ERROR,
+            f"a cancellation requires a reason: free text saying why the order is "
+            f"cancelled, got {type(value).__name__} ({value!r})",
+        )
+    reason = value.strip()
+    if not reason:
+        raise DomainError(
+            VALIDATION_ERROR,
+            "a cancellation requires a reason: free text saying why the order is cancelled",
+        )
+    return reason
 
 
 def intake_order(session: Session, channel: object, lines: object, *, user_id: int) -> Order:
@@ -420,6 +468,74 @@ def transition_order(session: Session, order_id: int, to_status: object, *, user
                 actor_id=user_id,
                 from_status=previous,
                 to_status=target,
+                created_at=utc_now(),
+            )
+        )
+        session.flush()
+        return order
+
+
+def cancel_order(session: Session, order_id: int, reason: object, *, user_id: int) -> Order:
+    """Cancel `order_id` with the required `reason`, made by `user_id` (3.4).
+
+    Cancellation is not a transition: it is the operation that takes an
+    order out of the forward path, and it carries what a transition does
+    not — a required reason and a permission gate. An order that has not
+    reached `handed_off` can be cancelled: a clerk cancels only before the
+    order is `fired`; at or after `fired` only a manager can (D3); at or
+    after `handed_off` — and from the terminal `cancelled` — cancellation
+    is refused, as it is from any state past handing off.
+
+    The allowed cancellation appends exactly one `OrderEvent` — actor,
+    reason, `from_status` → `cancelled`, timestamp — in the same
+    `BEGIN IMMEDIATE` transaction as the state change (D2, the append-only
+    pattern `StockMovement` established), so the log records why the order
+    was cancelled and by whom. Returns the flushed `Order`. Raises
+    `DomainError` and writes nothing — no state change, no event — when the
+    reason is missing or not free text (400), the order does not exist
+    (404), the actor does not exist (400), or the permission gate refuses:
+    a clerk at or after `fired` (400, naming the manager gate), an order at
+    or after `handed_off` (400), or an order already `cancelled` (400).
+    """
+    parsed_reason = _parse_reason(reason)
+    with begin_immediate(session):
+        order = session.get(Order, order_id)
+        if order is None:
+            raise DomainError(NOT_FOUND, f"order {order_id} does not exist")
+        actor = session.get(User, user_id)
+        if actor is None:
+            raise DomainError(
+                VALIDATION_ERROR,
+                f"user {user_id} does not exist; every cancellation must record its actor",
+            )
+        previous = order.status
+        if previous is OrderStatus.CANCELLED:
+            raise DomainError(
+                VALIDATION_ERROR,
+                f"order {order.id} is already cancelled — cancellation is terminal, "
+                "the order cannot be cancelled again",
+            )
+        if previous not in CANCELLABLE_ORDER_STATUSES:
+            raise DomainError(
+                VALIDATION_ERROR,
+                f"order {order.id} is {previous.value}; an order can only be cancelled "
+                "before it is handed_off — at or after handing off the order is the "
+                "customer's, so cancellation is refused",
+            )
+        if previous not in CLERK_CANCELLABLE_ORDER_STATUSES and actor.role is not UserRole.MANAGER:
+            raise DomainError(
+                VALIDATION_ERROR,
+                f"order {order.id} is {previous.value}; a clerk can cancel only before "
+                "the order is fired — cancelling at or after fired requires a manager",
+            )
+        order.status = OrderStatus.CANCELLED
+        session.add(
+            OrderEvent(
+                order_id=order.id,
+                actor_id=user_id,
+                from_status=previous,
+                to_status=OrderStatus.CANCELLED,
+                reason=parsed_reason,
                 created_at=utc_now(),
             )
         )

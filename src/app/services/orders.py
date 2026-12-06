@@ -46,7 +46,9 @@ terminal `cancelled` or `closed`. Each allowed step appends exactly one
 `OrderEvent` — actor, from→to, timestamp — in the same `BEGIN IMMEDIATE`
 transaction as the state change, the append-only pattern `StockMovement`
 established, so the log is the audit trail behind `Order.status` and a
-refusal leaves both untouched.
+refusal leaves both untouched. The move to `paid` is the one exception: it
+is settlement's (3.6), so `transition_order` refuses `paid` as a target, as
+it refuses `cancelled`.
 
 Cancellation is not a transition: it is `cancel_order`'s operation (3.4),
 and it carries what a forward transition does not — a required reason and
@@ -81,8 +83,18 @@ line becomes one `OrderLine`.
 Intake starts the order in `received` (D2) and appends no `OrderEvent`;
 edits likewise append none. The log records transitions: `transition_order`
 appends exactly one event per allowed step (3.3). Revenue stays a separate
-record (D1): nothing here writes a `Sale`; settlement happens when the
-order reaches `paid` (3.6).
+record (D1): settlement is `settle_order`'s operation (3.6), and it is the
+only way an order reaches `paid`. Settlement writes the `Sale` that
+references the order, carrying the charged amount — `charged_total_cents`,
+the sum of line totals minus the sum of comp amounts (D5) — and the payment
+method the channel settles with (D5): `CASH`, `CARD`, or `TRANSFER` for a
+`whatsapp` or `counter` order, `PLATFORM` for an `uber_eats` order, which
+names no method because the platform collects the money. In the same
+`BEGIN IMMEDIATE` transaction the order moves `handed_off → paid` and
+exactly one `OrderEvent` is appended (D2). Only an order in `handed_off`
+can be settled: `paid` and `closed` are already settled, `cancelled` is
+terminal, and an order that has not been handed off cannot be paid — every
+refusal leaves the order, its log, and the Sale table untouched.
 """
 
 from collections.abc import Mapping, Sequence
@@ -95,6 +107,7 @@ from app.errors import NOT_FOUND, VALIDATION_ERROR, DomainError
 from app.models import utc_now
 from app.models.order import Order, OrderChannel, OrderEvent, OrderLine, OrderStatus
 from app.models.recipe import Recipe, RecipeVersion
+from app.models.sale import PaymentMethod, Sale
 from app.models.user import User, UserRole
 
 CHANNEL_NAMES = [channel.value for channel in OrderChannel]
@@ -141,6 +154,16 @@ FORWARD_PATH: tuple[OrderStatus, ...] = (
 )
 FORWARD_PATH_NAMES = " → ".join(status.value for status in FORWARD_PATH)
 STATUS_NAMES = [status.value for status in OrderStatus]
+
+# D5: the payment methods each channel settles with. `whatsapp` and `counter`
+# keep CASH/CARD/TRANSFER; PLATFORM is the uber_eats settlement method only,
+# and an uber_eats order that names no method settles as PLATFORM — the
+# platform collects the money, the clerk only records that it did.
+CHANNEL_PAYMENT_METHODS: dict[OrderChannel, tuple[PaymentMethod, ...]] = {
+    OrderChannel.WHATSAPP: (PaymentMethod.CASH, PaymentMethod.CARD, PaymentMethod.TRANSFER),
+    OrderChannel.COUNTER: (PaymentMethod.CASH, PaymentMethod.CARD, PaymentMethod.TRANSFER),
+    OrderChannel.UBER_EATS: (PaymentMethod.PLATFORM,),
+}
 
 
 def _parse_channel(value: object) -> OrderChannel:
@@ -350,6 +373,59 @@ def _parse_reason(value: object, *, action: str, what: str) -> str:
     return reason
 
 
+def _parse_settlement_method(value: object, channel: OrderChannel) -> PaymentMethod:
+    """The method `channel` settles with, or the refusal naming the set.
+
+    D5: `whatsapp` and `counter` settle with `CASH`, `CARD`, or `TRANSFER`;
+    `PLATFORM` is the uber_eats settlement method only — and an uber_eats
+    order that names no method settles as PLATFORM, because the platform
+    collects the money and the clerk only records that it did. A method
+    outside the channel's set is refused: PLATFORM never settles a walk-in,
+    and CASH never settles a platform order.
+    """
+    allowed = CHANNEL_PAYMENT_METHODS[channel]
+    allowed_names = ", ".join(method.value for method in allowed)
+    if value is None:
+        if channel is OrderChannel.UBER_EATS:
+            return PaymentMethod.PLATFORM  # the platform settles; no method to name
+        raise DomainError(
+            VALIDATION_ERROR,
+            f"a {channel.value} settlement requires a payment method — choose one of "
+            f"{allowed_names}",
+        )
+    if isinstance(value, PaymentMethod):
+        method = value
+    elif isinstance(value, str):
+        try:
+            # Exact names, no case folding: as every other enum value, the
+            # contract echoes the enum names and the UI sends them verbatim.
+            method = PaymentMethod[value.strip()]
+        except KeyError:
+            raise DomainError(
+                VALIDATION_ERROR,
+                f"payment_method {value!r} is not a form of payment a {channel.value} "
+                f"order settles with; choose one of {allowed_names}",
+            ) from None
+    else:
+        raise DomainError(
+            VALIDATION_ERROR,
+            f"payment_method must be one of {allowed_names}, got {type(value).__name__} ({value!r})",
+        )
+    if method not in allowed:
+        if method is PaymentMethod.PLATFORM:
+            raise DomainError(
+                VALIDATION_ERROR,
+                f"PLATFORM is the uber_eats settlement method only — a {channel.value} "
+                f"order settles with {allowed_names}",
+            )
+        raise DomainError(
+            VALIDATION_ERROR,
+            f"an uber_eats order settles through the platform — its settlement method "
+            f"is PLATFORM, not {method.value}",
+        )
+    return method
+
+
 def intake_order(session: Session, channel: object, lines: object, *, user_id: int) -> Order:
     """Record one intake: `channel` carrying `lines` of plates, submitted by `user_id`.
 
@@ -497,6 +573,9 @@ def transition_order(session: Session, order_id: int, to_status: object, *, user
     terminal `cancelled` or `closed` (400, naming the path). Cancellation
     is not a transition: it is 3.4's operation, carrying the reason, the
     actor, and the permission gate, so `cancelled` is refused as a target.
+    The move to `paid` is not a transition either: it is 3.6's settlement,
+    carrying the payment method and the charged amount as the order's `Sale`,
+    so `paid` is refused as a target.
     """
     target = _parse_status(to_status)
     if target is OrderStatus.CANCELLED:
@@ -505,6 +584,13 @@ def transition_order(session: Session, order_id: int, to_status: object, *, user
             "cancelling an order is a separate operation that records the reason, the "
             f"actor, and the permission gate; a transition moves an order only along "
             f"{FORWARD_PATH_NAMES}",
+        )
+    if target is OrderStatus.PAID:
+        raise DomainError(
+            VALIDATION_ERROR,
+            "moving an order to paid is settlement — a separate operation that records "
+            "the payment method and writes the charged amount as the order's Sale; "
+            "settle the order instead of transitioning it",
         )
     with begin_immediate(session):
         order = session.get(Order, order_id)
@@ -745,3 +831,90 @@ def comp_order(
         session.add(event)
         session.flush()
         return event
+
+
+def settle_order(session: Session, order_id: int, payment_method: object, *, user_id: int) -> Sale:
+    """Settle `order_id` on the move to `paid`, made by `user_id` (3.6).
+
+    Settlement is not a transition and not a comp: it is the operation that
+    moves an order to `paid`, and it is the only way an order reaches that
+    state — `transition_order` refuses `paid` as a target, as it refuses
+    `cancelled`. In one `BEGIN IMMEDIATE` transaction it writes the `Sale`
+    that references the order (D1), moves the order `handed_off → paid`, and
+    appends exactly one `OrderEvent` — actor, from→to — in the same
+    transaction (D2, the append-only pattern `StockMovement` established).
+
+    The `Sale` carries the charged amount — `charged_total_cents`, the sum of
+    line totals minus the sum of comp amounts, read fresh so a comp recorded
+    in the same breath is included (D5) — and the payment method the
+    channel settles with (D5): `CASH`, `CARD`, or `TRANSFER` for a
+    `whatsapp` or `counter` order; `PLATFORM` for an `uber_eats` order, which
+    names no method because the platform collects the money. It writes no
+    `SaleLine`: the order's lines and event log are the record of the dishes.
+
+    Only an order in `handed_off` can be settled — that is the one state the
+    path reaches `paid` from. `paid` and `closed` are already settled and
+    `cancelled` is terminal, so all three are refused; an order that has not
+    been handed off cannot be paid. Returns the flushed `Sale`. Raises
+    `DomainError` and writes nothing — no state change, no event, no `Sale` —
+    when the order does not exist (404), the actor does not exist (400), the
+    order is not in `handed_off` (400), or the payment method is not one the
+    order's channel settles with (400, naming the channel's methods).
+    """
+    with begin_immediate(session):
+        order = session.get(Order, order_id)
+        if order is None:
+            raise DomainError(NOT_FOUND, f"order {order_id} does not exist")
+        actor = session.get(User, user_id)
+        if actor is None:
+            raise DomainError(
+                VALIDATION_ERROR,
+                f"user {user_id} does not exist; every settlement must record its actor",
+            )
+        status = order.status
+        if status is OrderStatus.PAID:
+            raise DomainError(
+                VALIDATION_ERROR,
+                f"order {order.id} is already settled — an order is settled once, on "
+                "the move to paid",
+            )
+        if status is OrderStatus.CLOSED:
+            raise DomainError(
+                VALIDATION_ERROR,
+                f"order {order.id} is closed — it was settled on the move to paid, "
+                "and a closed order is settled no more",
+            )
+        if status is OrderStatus.CANCELLED:
+            raise DomainError(
+                VALIDATION_ERROR,
+                f"order {order.id} is cancelled — a cancelled order is never settled",
+            )
+        if status is not OrderStatus.HANDLED_OFF:
+            raise DomainError(
+                VALIDATION_ERROR,
+                f"order {order.id} is {status.value}; an order is settled on the move "
+                f"from handed_off to paid — move it along {FORWARD_PATH_NAMES} first",
+            )
+        method = _parse_settlement_method(payment_method, order.channel)
+        total = charged_total_cents(session, order)
+        now = utc_now()  # one instant for the event and the Sale: the same moment
+        order.status = OrderStatus.PAID
+        session.add(
+            OrderEvent(
+                order_id=order.id,
+                actor_id=user_id,
+                from_status=OrderStatus.HANDLED_OFF,
+                to_status=OrderStatus.PAID,
+                created_at=now,
+            )
+        )
+        sale = Sale(
+            user_id=user_id,
+            created_at=now,
+            payment_method=method,
+            total_cents=total,
+            order_id=order.id,  # D1: the settlement references the order
+        )
+        session.add(sale)
+        session.flush()
+        return sale

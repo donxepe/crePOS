@@ -55,7 +55,15 @@ class PaymentMethod(Enum):
 
 
 class Sale(Base):
-    """One recorded order: what was sold, the amount charged, and how it was paid."""
+    """One recorded order: what was sold, the amount charged, and how it was paid.
+
+    A sale is written two ways: the counter path (`services/sales.py`,
+    feature 005) records a walk-in order with its snapshot lines, and order
+    settlement (`services/orders.py::settle_order`, 3.6) writes the settlement
+    row when an order reaches `paid` — referencing the order via `order_id`
+    (D1), carrying its charged total, and writing no `SaleLine` rows: the
+    order's lines and event log are the record of the dishes.
+    """
 
     __tablename__ = "sale"
     __table_args__ = (
@@ -70,7 +78,9 @@ class Sale(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("user.id"))  # attribution, FR-003
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
     payment_method: Mapped[PaymentMethod] = mapped_column(SQLAlchemyEnum(PaymentMethod))
-    # Σ line_total_cents at write time (INV-5); the amount the customer was charged.
+    # The amount the customer was charged: Σ line_total_cents at write time on
+    # the counter path (INV-5), or the order's charged total — Σ order line
+    # totals − Σ comp amounts — on a settlement sale (D5). Never negative.
     total_cents: Mapped[int] = mapped_column()
     # The order this sale settles (D1): nullable — the sales that predate
     # orders keep NULL and stay valid (migration 1.3).

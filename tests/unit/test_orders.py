@@ -31,7 +31,8 @@ delta states for them:
   a backward move, a repeat of the current state, a move from the terminal
   `cancelled` or `closed`, a target that is not a state, an unknown order,
   and an unknown actor are all refused, leaving the order and its log
-  exactly as they were;
+  exactly as they were; the move to `paid` is settlement's (3.6), so a
+  transition refuses it as a target, as it refuses `cancelled`;
 * cancellation (3.4) — an order that has not reached `handed_off` can be
   cancelled with a required reason, and the event records the reason and the
   actor; a clerk cancels only before the order is `fired`, at or after
@@ -45,6 +46,16 @@ delta states for them:
   comping is refused once the order is `paid` (and from `closed` and
   `cancelled`), by a clerk, without a reason, and on a scope already fully
   comped — every refusal leaves the order and its log exactly as they were;
+* settlement (3.6, D1/D5) — the move to `paid` is settlement's operation:
+  `settle_order` writes the `Sale` referencing the order, carrying the
+  charged total — the sum of line totals minus the sum of comp amounts —
+  and the payment method the channel settles with (`CASH`/`CARD`/`TRANSFER`
+  for `whatsapp`/`counter`; `PLATFORM` for `uber_eats`, which names no
+  method), moves the order to `paid`, and appends exactly one `OrderEvent`
+  in the same transaction; only an order in `handed_off` can be settled,
+  and every refusal — a missing or invalid method for the channel, an order
+  not handed off, an order already settled or terminal — leaves the order,
+  its log, and the Sale table exactly as they were;
 
 Interface these tests pin (RED until the service exists):
 
@@ -55,6 +66,7 @@ Interface these tests pin (RED until the service exists):
     transition_order(session, order_id, to_status, *, user_id) -> Order
     cancel_order(session, order_id, reason, *, user_id) -> Order
     comp_order(session, order_id, reason, *, user_id, order_line_id=None) -> OrderEvent
+    settle_order(session, order_id, payment_method, *, user_id) -> Sale
     charged_total_cents(session, order) -> int
 
 `channel` is a channel value string (`"whatsapp"`) or an `OrderChannel`;
@@ -76,6 +88,7 @@ from app.models import create_schema
 from app.models.ingredient import Ingredient, IngredientPrice, IngredientStock
 from app.models.order import Order, OrderChannel, OrderEvent, OrderLine, OrderStatus
 from app.models.recipe import Recipe
+from app.models.sale import PaymentMethod, Sale
 from app.models.user import User, UserRole, hash_password
 from app.services.orders import (
     add_order_line,
@@ -85,6 +98,7 @@ from app.services.orders import (
     comp_order,
     intake_order,
     remove_order_line,
+    settle_order,
     transition_order,
 )
 from app.services.recipes import save_version
@@ -181,15 +195,24 @@ def _events_of(session: Session, order: Order) -> list[OrderEvent]:
     )
 
 
-def _order_in_state(session: Session, clerk: User, state: OrderStatus, dishes: list[tuple[Recipe, int]]) -> Order:
+def _order_in_state(
+    session: Session,
+    clerk: User,
+    state: OrderStatus,
+    dishes: list[tuple[Recipe, int]],
+    *,
+    channel: str = "counter",
+) -> Order:
     """An order with one line per `(dish, plates)` pair, moved to `state`.
 
     The state machine that moves orders along the forward path is 3.3; these
     tests need an order *in* a state, not the transition that got it there,
-    so the state is set directly on the row.
+    so the state is set directly on the row. `channel` is the intake channel
+    (D4): the settlement tests need orders in the channels that settle with
+    different payment methods (3.6).
     """
     lines = [{"recipe_id": recipe.id, "plates": plates} for recipe, plates in dishes]
-    order = intake_order(session, "counter", lines, user_id=clerk.id)
+    order = intake_order(session, channel, lines, user_id=clerk.id)
     order.status = state
     session.commit()
     return order
@@ -547,14 +570,14 @@ class TestTransitionOrder:
             (OrderStatus.ACCEPTED, OrderStatus.FIRED),
             (OrderStatus.FIRED, OrderStatus.READY),
             (OrderStatus.READY, OrderStatus.HANDLED_OFF),
-            (OrderStatus.HANDLED_OFF, OrderStatus.PAID),
             (OrderStatus.PAID, OrderStatus.CLOSED),
         ],
     )
     def test_each_allowed_step_moves_the_order_and_appends_one_event(self, session, clerk, state, target):
         """The spec's forward scenario: an order in `accepted` moved to
         `fired` — the system records the transition and the order is in
-        `fired`; every step of the path takes the same shape."""
+        `fired`; every transition step of the path takes the same shape —
+        the move to `paid` is settlement's (3.6), tested with it."""
         crepe = _dish(session, "Crêpe Classique", 300)
         order = _order_in_state(session, clerk, state, [(crepe, 2)])
         transition_order(session, order.id, target, user_id=clerk.id)
@@ -571,26 +594,32 @@ class TestTransitionOrder:
     def test_a_full_walk_of_the_path_records_every_transition_in_order(self, session, clerk):
         """The log is the audit trail behind `Order.status` (D2): walking
         the whole path appends one event per step, in order, and rewrites
-        nothing — the append-only pattern `StockMovement` established."""
+        nothing — the append-only pattern `StockMovement` established. The
+        move to `paid` is settlement's (3.6): it appends its event in the
+        same transaction as the Sale, so the walk settles there."""
         crepe = _dish(session, "Crêpe Classique", 300)
         order = intake_order(
             session, "counter", [{"recipe_id": crepe.id, "plates": 1}], user_id=clerk.id
         )
-        targets = [
+        for target in [
             OrderStatus.ACCEPTED,
             OrderStatus.FIRED,
             OrderStatus.READY,
             OrderStatus.HANDLED_OFF,
-            OrderStatus.PAID,
-            OrderStatus.CLOSED,
-        ]
-        for target in targets:
+        ]:
             transition_order(session, order.id, target, user_id=clerk.id)
+        settle_order(session, order.id, "CASH", user_id=clerk.id)
+        transition_order(session, order.id, OrderStatus.CLOSED, user_id=clerk.id)
         assert order.status == OrderStatus.CLOSED
         events = _events_of(session, order)
-        assert [(event.from_status, event.to_status) for event in events] == list(
-            zip([OrderStatus.RECEIVED, *targets[:-1]], targets)
-        )
+        assert [(event.from_status, event.to_status) for event in events] == [
+            (OrderStatus.RECEIVED, OrderStatus.ACCEPTED),
+            (OrderStatus.ACCEPTED, OrderStatus.FIRED),
+            (OrderStatus.FIRED, OrderStatus.READY),
+            (OrderStatus.READY, OrderStatus.HANDLED_OFF),
+            (OrderStatus.HANDLED_OFF, OrderStatus.PAID),
+            (OrderStatus.PAID, OrderStatus.CLOSED),
+        ]
         assert [event.id for event in events] == sorted(event.id for event in events)
 
     def test_accepts_the_target_state_as_its_spec_name(self, session, clerk):
@@ -691,6 +720,19 @@ class TestTransitionRefusals:
         assert exc.value.code == VALIDATION_ERROR
         assert order.status == OrderStatus.ACCEPTED
         assert len(_events_of(session, order)) == 0
+
+    def test_refuses_moving_to_paid_through_a_transition(self, session, clerk):
+        """The move to `paid` is not a transition: it is 3.6's settlement,
+        which carries the payment method and writes the charged amount as the
+        order's `Sale` — so a transition refuses it as a target, as it
+        refuses `cancelled`."""
+        crepe = _dish(session, "Crêpe Classique", 300)
+        order = _order_in_state(session, clerk, OrderStatus.HANDLED_OFF, [(crepe, 1)])
+        with pytest.raises(DomainError) as exc:
+            transition_order(session, order.id, OrderStatus.PAID, user_id=clerk.id)
+        assert exc.value.code == VALIDATION_ERROR
+        assert order.status == OrderStatus.HANDLED_OFF  # the order stays put
+        assert len(_events_of(session, order)) == 0  # nothing appended
 
     @pytest.mark.parametrize("target", ["telegram", "PAID", "", None, 42])
     def test_refuses_a_target_that_is_not_a_state(self, session, clerk, target):
@@ -1084,3 +1126,201 @@ class TestCompRefusals:
         assert exc.value.code == VALIDATION_ERROR
         assert len(_events_of(session, order)) == 1  # still exactly one comp
         assert charged_total_cents(session, order) == 0
+
+
+class TestSettleOrder:
+    """3.6 / D1, D5: settlement is the operation that moves an order to
+    `paid` — it writes the `Sale` referencing the order, carrying the charged
+    total and the method the channel settles with, and moves the order and
+    appends exactly one `OrderEvent` in the same transaction."""
+
+    @pytest.mark.parametrize("channel", ["whatsapp", "counter"])
+    @pytest.mark.parametrize("method", ["CASH", "CARD", "TRANSFER"])
+    def test_a_whatsapp_or_counter_order_settles_with_its_method(self, session, clerk, channel, method):
+        """The spec's first scenario: a `whatsapp` order moves to `paid` with
+        payment method `CASH` — the system stores a settlement referencing the
+        order with its amount and method. Every method the channel settles
+        with takes the same shape."""
+        crepe = _dish(session, "Crêpe Classique", 300)
+        order = _order_in_state(
+            session, clerk, OrderStatus.HANDLED_OFF, [(crepe, 2)], channel=channel
+        )
+        sale = settle_order(session, order.id, method, user_id=clerk.id)
+        assert order.status == OrderStatus.PAID
+        assert sale.order_id == order.id  # the settlement references the order (D1)
+        assert sale.payment_method is PaymentMethod[method]
+        assert sale.total_cents == 600  # 300 × 2, the charged total (D5)
+        assert sale.user_id == clerk.id
+        assert sale.lines == []  # the order's lines are the record of the dishes (D1)
+        events = _events_of(session, order)
+        assert len(events) == 1
+        assert (events[0].from_status, events[0].to_status) == (
+            OrderStatus.HANDLED_OFF,
+            OrderStatus.PAID,
+        )
+        assert events[0].actor_id == clerk.id
+        assert events[0].created_at is not None
+        assert sale.created_at is not None
+
+    @pytest.mark.parametrize("method", [None, "PLATFORM", PaymentMethod.PLATFORM])
+    def test_an_uber_eats_order_settles_via_the_platform(self, session, clerk, method):
+        """The spec's second scenario: an `uber_eats` order moves to `paid` —
+        the settlement is marked as platform. The platform collects the money,
+        so the clerk names no method (or names PLATFORM)."""
+        crepe = _dish(session, "Crêpe Classique", 300)
+        order = _order_in_state(
+            session, clerk, OrderStatus.HANDLED_OFF, [(crepe, 1)], channel="uber_eats"
+        )
+        sale = settle_order(session, order.id, method, user_id=clerk.id)
+        assert order.status == OrderStatus.PAID
+        assert sale.order_id == order.id
+        assert sale.payment_method is PaymentMethod.PLATFORM
+        assert sale.total_cents == 300
+
+    def test_the_settlement_carries_the_charged_total_after_a_comp(self, session, clerk, manager):
+        """The D5 tie to comp: the `Sale` carries the charged total — the sum
+        of line totals minus the sum of comp amounts — not the raw line sum."""
+        crepe = _dish(session, "Crêpe Classique", 300)
+        tart = _dish(session, "Tarte au Citron", 450)
+        order = _order_in_state(session, clerk, OrderStatus.HANDLED_OFF, [(crepe, 2), (tart, 1)])
+        comp_order(
+            session,
+            order.id,
+            "the crêpe is on the house",
+            user_id=manager.id,
+            order_line_id=_lines_of(session, order)[0].id,
+        )
+        sale = settle_order(session, order.id, "CASH", user_id=clerk.id)
+        assert sale.total_cents == 450  # 1050 − 600
+        assert order.status == OrderStatus.PAID
+
+    def test_a_fully_comped_order_settles_at_zero(self, session, clerk, manager):
+        """A whole-order comp leaves a zero charge: the settlement records it
+        as zero — the Sale's CHECK refuses a negative total, never a zero
+        one."""
+        crepe = _dish(session, "Crêpe Classique", 300)
+        order = _order_in_state(session, clerk, OrderStatus.HANDLED_OFF, [(crepe, 2)])
+        comp_order(session, order.id, "the whole order is on the house", user_id=manager.id)
+        sale = settle_order(session, order.id, "CASH", user_id=clerk.id)
+        assert sale.total_cents == 0
+        assert order.status == OrderStatus.PAID
+
+    def test_settlement_keeps_the_order_lines_and_log(self, session, clerk):
+        """Settlement is a state change plus a Sale, not a deletion: the lines
+        stay as the record of what was sold, and the log keeps its events."""
+        crepe = _dish(session, "Crêpe Classique", 300)
+        order = _order_in_state(session, clerk, OrderStatus.HANDLED_OFF, [(crepe, 2)])
+        settle_order(session, order.id, "CARD", user_id=clerk.id)
+        lines = _lines_of(session, order)
+        assert len(lines) == 1
+        assert lines[0].plates == 2
+        assert len(_events_of(session, order)) == 1
+
+
+class TestSettleRefusals:
+    """3.6: settlement is handed_off-only, and the method must be one the
+    channel settles with; every refusal leaves the order, its log, and the
+    Sale table exactly as they were (conformance #3)."""
+
+    @pytest.mark.parametrize("method", [None, "", "   ", "BITCOIN", 42, PaymentMethod.PLATFORM])
+    def test_a_whatsapp_order_settled_without_a_valid_method_is_refused(self, session, clerk, method):
+        """The spec's third scenario: a `whatsapp` order moves to `paid`
+        without a valid payment method — refused, and the order stays in its
+        prior state."""
+        crepe = _dish(session, "Crêpe Classique", 300)
+        order = _order_in_state(
+            session, clerk, OrderStatus.HANDLED_OFF, [(crepe, 1)], channel="whatsapp"
+        )
+        with pytest.raises(DomainError) as exc:
+            settle_order(session, order.id, method, user_id=clerk.id)
+        assert exc.value.code == VALIDATION_ERROR
+        assert order.status == OrderStatus.HANDLED_OFF  # the order stays put
+        assert len(_events_of(session, order)) == 0  # nothing appended
+        assert session.scalar(select(func.count()).select_from(Sale)) == 0  # no settlement
+
+    @pytest.mark.parametrize("method", ["CASH", "CARD", "TRANSFER", "BITCOIN", 42])
+    def test_an_uber_eats_order_settled_with_a_non_platform_method_is_refused(
+        self, session, clerk, method
+    ):
+        """D5: PLATFORM is the uber_eats settlement method — a platform order
+        settled as CASH is refused, and so is a method that is not a method."""
+        crepe = _dish(session, "Crêpe Classique", 300)
+        order = _order_in_state(
+            session, clerk, OrderStatus.HANDLED_OFF, [(crepe, 1)], channel="uber_eats"
+        )
+        with pytest.raises(DomainError) as exc:
+            settle_order(session, order.id, method, user_id=clerk.id)
+        assert exc.value.code == VALIDATION_ERROR
+        assert order.status == OrderStatus.HANDLED_OFF
+        assert len(_events_of(session, order)) == 0
+        assert session.scalar(select(func.count()).select_from(Sale)) == 0
+
+    @pytest.mark.parametrize(
+        "state",
+        [
+            OrderStatus.RECEIVED,
+            OrderStatus.ACCEPTED,
+            OrderStatus.FIRED,
+            OrderStatus.READY,
+        ],
+    )
+    def test_an_order_that_has_not_been_handed_off_cannot_be_settled(self, session, clerk, state):
+        """Settlement is the move from `handed_off` to `paid` (D2): an order
+        that has not been handed off cannot be paid."""
+        crepe = _dish(session, "Crêpe Classique", 300)
+        order = _order_in_state(session, clerk, state, [(crepe, 1)])
+        with pytest.raises(DomainError) as exc:
+            settle_order(session, order.id, "CASH", user_id=clerk.id)
+        assert exc.value.code == VALIDATION_ERROR
+        assert order.status == state
+        assert len(_events_of(session, order)) == 0
+        assert session.scalar(select(func.count()).select_from(Sale)) == 0
+
+    @pytest.mark.parametrize("state", [OrderStatus.PAID, OrderStatus.CLOSED, OrderStatus.CANCELLED])
+    def test_settling_an_order_that_is_already_settled_or_terminal_is_refused(
+        self, session, clerk, state
+    ):
+        """`paid` is settled once, `closed` ended the path, and `cancelled` is
+        terminal: none of them takes a second settlement."""
+        crepe = _dish(session, "Crêpe Classique", 300)
+        order = _order_in_state(session, clerk, state, [(crepe, 1)])
+        with pytest.raises(DomainError) as exc:
+            settle_order(session, order.id, "CASH", user_id=clerk.id)
+        assert exc.value.code == VALIDATION_ERROR
+        assert order.status == state
+        assert len(_events_of(session, order)) == 0
+        assert session.scalar(select(func.count()).select_from(Sale)) == 0
+
+    def test_an_order_is_settled_once(self, session, clerk):
+        """The settlement is written once: a second settle on the paid order —
+        even with a different method — is refused, and the Sale table keeps
+        exactly one settlement for the order."""
+        crepe = _dish(session, "Crêpe Classique", 300)
+        order = _order_in_state(session, clerk, OrderStatus.HANDLED_OFF, [(crepe, 1)])
+        settle_order(session, order.id, "CASH", user_id=clerk.id)
+        with pytest.raises(DomainError) as exc:
+            settle_order(session, order.id, "CARD", user_id=clerk.id)
+        assert exc.value.code == VALIDATION_ERROR
+        assert order.status == OrderStatus.PAID
+        assert (
+            session.scalar(select(func.count()).select_from(Sale).where(Sale.order_id == order.id))
+            == 1
+        )
+        assert len(_events_of(session, order)) == 1
+
+    def test_refuses_to_settle_an_order_that_does_not_exist(self, session, clerk):
+        with pytest.raises(DomainError) as exc:
+            settle_order(session, 9999, "CASH", user_id=clerk.id)
+        assert exc.value.code == NOT_FOUND
+
+    def test_refuses_to_settle_by_an_unknown_actor(self, session, clerk):
+        """The event records its actor (D2) and the Sale its attribution
+        (FR-003): an unknown account is refused before any row is written."""
+        crepe = _dish(session, "Crêpe Classique", 300)
+        order = _order_in_state(session, clerk, OrderStatus.HANDLED_OFF, [(crepe, 1)])
+        with pytest.raises(DomainError) as exc:
+            settle_order(session, order.id, "CASH", user_id=9999)
+        assert exc.value.code == VALIDATION_ERROR
+        assert order.status == OrderStatus.HANDLED_OFF
+        assert len(_events_of(session, order)) == 0
+        assert session.scalar(select(func.count()).select_from(Sale)) == 0

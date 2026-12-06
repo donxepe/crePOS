@@ -3,6 +3,38 @@
 User-visible changes, newest first (constitution: Definition of Done).
 
 
+## Order intake: `received` orders with channel and snapshot lines (`intake_order`) (3.1)
+
+- `src/app/services/orders.py` adds `intake_order` — the only write path
+  into the order tables — recording an intake as an `Order` in the
+  `received` state (D2): its channel (`whatsapp` / `uber_eats` / `counter`,
+  D4 — stored, not inferred), the submitting staff account, and one
+  `OrderLine` per submitted dish line, pinned to the recipe version in
+  force at intake and its `selling_price_cents` snapshot (INV-3, INV-5),
+  with `line_total_cents` the exact product of the snapshot price and the
+  plate count. Unlike a sale, intake merges nothing: an order is mutable
+  work, and the same dish may appear twice with different selections (5.1).
+- Every rule is checked before the first row, inside one `BEGIN IMMEDIATE`
+  transaction, so a refused intake stores nothing (conformance #3): an
+  unknown channel is refused naming the allowed set, and an empty order, a
+  plate count below one (or not a whole number), a malformed line, an
+  unknown dish, a dish with no saved version to price, and an unknown
+  staff account are all refused — including when the refusal comes after
+  good lines, which leave nothing behind.
+- No `OrderEvent` on intake: the event log records transitions (3.3), and
+  intake is not one. Nothing writes a `Sale` here — revenue is the
+  settlement written when the order reaches `paid` (3.6, D1). No endpoint
+  or screen mounts this yet: the order endpoints (4.1) and the intake
+  screen (6.1) come later.
+- Verified in `tests/unit/test_orders.py` (26 tests): all three channels
+  take the same happy path; the version and price in force at intake are
+  pinned and a later price change cannot rewrite a recorded line; the same
+  dish twice stays two lines; and each refusal — unknown channel (naming
+  the set), empty order, plate count below one or not whole, malformed
+  line, unknown dish, dish with no saved version, unknown staff account —
+  stores no order, line, or event. The unit and contract suites (332
+  tests) and `ruff check src tests` are green.
+
 ## Modifier groups and options on recipe-version saves (`modifiers` on the recipe save payload) (2.1)
 
 - `POST /api/recipes` and `PUT /api/recipes/{recipe_id}` accept an

@@ -1,9 +1,9 @@
-"""Unit tests for order intake (change 3.1 -> src/app/services/orders.py;
-order-lifecycle spec, design D1/D2/D4; tests first — Principle II).
+"""Unit tests for the order lifecycle service (changes 3.1 intake and 3.2
+line edits -> src/app/services/orders.py; order-lifecycle spec, design
+D1/D2/D4/D7; tests first — Principle II).
 
-These drive `src/app/services/orders.py::intake_order` and the `Order`/
-`OrderLine` rows it writes against the rules the order-lifecycle delta
-states for them:
+These drive `src/app/services/orders.py` against the rules the order-lifecycle
+delta states for them:
 
 * intake records an order in the `received` state with its channel
   (`whatsapp`, `uber_eats`, `counter` — D4, stored not inferred) and its
@@ -16,19 +16,29 @@ states for them:
   `lines` is non-empty, `plates` is a whole number >= 1, the dish exists and
   has a saved version, and the staff account exists;
 * conformance #3 — every refusal writes nothing at all: no order, no lines,
-  no events, not even the lines parsed before the refusal.
+  no events, not even the lines parsed before the refusal;
+* edits (3.2, D7) — while the order is `received` or `accepted`, a dish line
+  can be added, removed, or have its plate count changed; an added line
+  snapshots the version in force at the moment it is added (INV-3, INV-5);
+  adjusting changes only the plate count — the line keeps its price snapshot;
+  an edit is not a transition, so no `OrderEvent` is appended; and once the
+  order has left the window (`fired` onward, and `cancelled`), every edit is
+  refused and the order is exactly as it was.
 
 Interface these tests pin (RED until the service exists):
 
     intake_order(session, channel, lines, *, user_id) -> Order
+    add_order_line(session, order_id, recipe_id, plates) -> OrderLine
+    adjust_order_line(session, order_id, order_line_id, plates) -> OrderLine
+    remove_order_line(session, order_id, order_line_id) -> None
 
 `channel` is a channel value string (`"whatsapp"`) or an `OrderChannel`;
 `lines` is a sequence of `{"recipe_id": int, "plates": int}` mappings. The
 order carries `id`, `channel`, `status`, `user_id`, `created_at`; its lines
 carry `recipe_version_id`, `plates`, `unit_price_cents`, `line_total_cents`.
-The order lifecycle service grows in this module: 3.2 edits its lines, 3.3
-moves its state, 3.4 cancels it, 3.5 comps it, 3.6 settles it; 4.1 mounts
-the endpoints as thin adapters over these functions.
+The order lifecycle service grows in this module: 3.3 moves its state, 3.4
+cancels it, 3.5 comps it, 3.6 settles it; 4.1 mounts the endpoints as thin
+adapters over these functions.
 """
 
 import pytest
@@ -42,7 +52,12 @@ from app.models.ingredient import Ingredient, IngredientPrice, IngredientStock
 from app.models.order import Order, OrderChannel, OrderEvent, OrderLine, OrderStatus
 from app.models.recipe import Recipe
 from app.models.user import User, hash_password
-from app.services.orders import intake_order
+from app.services.orders import (
+    add_order_line,
+    adjust_order_line,
+    intake_order,
+    remove_order_line,
+)
 from app.services.recipes import save_version
 
 
@@ -90,6 +105,41 @@ def _assert_nothing_stored(session: Session) -> None:
     assert (session.scalar(select(func.count()).select_from(Order)) or 0) == 0
     assert (session.scalar(select(func.count()).select_from(OrderLine)) or 0) == 0
     assert (session.scalar(select(func.count()).select_from(OrderEvent)) or 0) == 0
+
+
+# D7: the states an order can no longer be edited in — everything past the
+# `received`/`accepted` window, plus the terminal `cancelled`.
+FROZEN_STATES = [
+    OrderStatus.FIRED,
+    OrderStatus.READY,
+    OrderStatus.HANDLED_OFF,
+    OrderStatus.PAID,
+    OrderStatus.CLOSED,
+    OrderStatus.CANCELLED,
+]
+
+
+def _lines_of(session: Session, order: Order) -> list[OrderLine]:
+    """The order's lines, read fresh — never a stale relationship cache."""
+    return list(
+        session.scalars(
+            select(OrderLine).where(OrderLine.order_id == order.id).order_by(OrderLine.id)
+        )
+    )
+
+
+def _order_in_state(session: Session, clerk: User, state: OrderStatus, dishes: list[tuple[Recipe, int]]) -> Order:
+    """An order with one line per `(dish, plates)` pair, moved to `state`.
+
+    The state machine that moves orders along the forward path is 3.3; these
+    tests need an order *in* a state, not the transition that got it there,
+    so the state is set directly on the row.
+    """
+    lines = [{"recipe_id": recipe.id, "plates": plates} for recipe, plates in dishes]
+    order = intake_order(session, "counter", lines, user_id=clerk.id)
+    order.status = state
+    session.commit()
+    return order
 
 
 class TestIntakeOrder:
@@ -257,3 +307,178 @@ class TestIntakeRefusals:
             )
         assert exc.value.code == NOT_FOUND
         _assert_nothing_stored(session)
+
+
+class TestEditOrderLines:
+    """3.2 / D7: the edit window — `received` and `accepted`."""
+
+    @pytest.mark.parametrize("state", [OrderStatus.RECEIVED, OrderStatus.ACCEPTED])
+    def test_adjusts_a_line_and_the_line_total_follows(self, session, clerk, state):
+        """The spec's scenario: a clerk changes the plate count of a line on
+        an order in state `accepted` — the line is updated and the order's
+        charged total reflects the change (INV-5: the snapshot price stays)."""
+        crepe = _dish(session, "Crêpe Classique", 300)
+        order = _order_in_state(session, clerk, state, [(crepe, 2)])
+        line = order.lines[0]
+        adjust_order_line(session, order.id, line.id, 5)
+        assert line.plates == 5
+        assert line.unit_price_cents == 300  # the intake snapshot is never rewritten
+        assert line.line_total_cents == 1500  # 5 plates x 3.00, exact
+        # An edit is not a transition: the event log stays empty (3.3).
+        assert order.events == []
+
+    def test_adds_a_line_snapshotted_at_the_version_in_force_when_it_is_added(self, session, clerk):
+        crepe = _dish(session, "Crêpe Classique", 300)
+        ingredient_id = crepe.current_version.lines[0].ingredient_id
+        order = _order_in_state(session, clerk, OrderStatus.RECEIVED, [(crepe, 1)])
+        # The dish is re-costed after intake; the added line takes the price
+        # in force at the moment it is added (INV-5), the intake line keeps its own.
+        save_version(
+            session,
+            crepe.id,
+            plates_per_batch=10,
+            selling_price_cents=450,
+            lines=[{"ingredient_id": ingredient_id, "quantity_per_batch": 100_000}],
+        )
+        session.commit()
+        added = add_order_line(session, order.id, crepe.id, 2)
+        assert added.recipe_version_id == crepe.current_version_id
+        assert added.unit_price_cents == 450
+        assert added.line_total_cents == 900
+        lines = _lines_of(session, order)
+        assert [line.unit_price_cents for line in lines] == [300, 450]
+        assert [line.line_total_cents for line in lines] == [300, 900]
+
+    def test_removes_a_line_and_leaves_the_rest_untouched(self, session, clerk):
+        crepe = _dish(session, "Crêpe Classique", 300)
+        waffle = _dish(session, "Waffle", 250)
+        order = _order_in_state(session, clerk, OrderStatus.ACCEPTED, [(crepe, 2), (waffle, 1)])
+        removed_id = order.lines[0].id
+        remove_order_line(session, order.id, removed_id)
+        remaining = _lines_of(session, order)
+        assert [line.recipe_version_id for line in remaining] == [waffle.current_version_id]
+        assert remaining[0].line_total_cents == 250
+        assert session.get(OrderLine, removed_id) is None
+
+    def test_removing_the_last_line_leaves_an_empty_open_order_that_is_still_editable(self, session, clerk):
+        """An open order is work in progress: the empty-order rule is intake's
+        (3.1), so removing the last line leaves the order open — and still
+        editable."""
+        crepe = _dish(session, "Crêpe Classique", 300)
+        order = _order_in_state(session, clerk, OrderStatus.RECEIVED, [(crepe, 1)])
+        remove_order_line(session, order.id, order.lines[0].id)
+        assert _lines_of(session, order) == []
+        added = add_order_line(session, order.id, crepe.id, 2)
+        assert added.line_total_cents == 600
+
+
+class TestEditOrderLineRefusals:
+    """3.2: every refusal leaves the order exactly as it was (conformance #3)."""
+
+    @pytest.mark.parametrize("state", FROZEN_STATES)
+    def test_refuses_to_adjust_a_line_once_the_order_has_left_the_edit_window(self, session, clerk, state):
+        crepe = _dish(session, "Crêpe Classique", 300)
+        order = _order_in_state(session, clerk, state, [(crepe, 2)])
+        line_id = order.lines[0].id
+        with pytest.raises(DomainError) as exc:
+            adjust_order_line(session, order.id, line_id, 5)
+        assert exc.value.code == VALIDATION_ERROR
+        line = session.get(OrderLine, line_id)
+        assert (line.plates, line.unit_price_cents, line.line_total_cents) == (2, 300, 600)
+
+    @pytest.mark.parametrize("state", FROZEN_STATES)
+    def test_refuses_to_add_a_line_once_the_order_has_left_the_edit_window(self, session, clerk, state):
+        crepe = _dish(session, "Crêpe Classique", 300)
+        order = _order_in_state(session, clerk, state, [(crepe, 1)])
+        with pytest.raises(DomainError) as exc:
+            add_order_line(session, order.id, crepe.id, 1)
+        assert exc.value.code == VALIDATION_ERROR
+        assert len(_lines_of(session, order)) == 1
+
+    @pytest.mark.parametrize("state", FROZEN_STATES)
+    def test_refuses_to_remove_a_line_once_the_order_has_left_the_edit_window(self, session, clerk, state):
+        crepe = _dish(session, "Crêpe Classique", 300)
+        order = _order_in_state(session, clerk, state, [(crepe, 1)])
+        line_id = order.lines[0].id
+        with pytest.raises(DomainError) as exc:
+            remove_order_line(session, order.id, line_id)
+        assert exc.value.code == VALIDATION_ERROR
+        assert len(_lines_of(session, order)) == 1
+        assert session.get(OrderLine, line_id) is not None
+
+    def test_refuses_to_add_a_line_to_an_order_that_does_not_exist(self, session, clerk):
+        crepe = _dish(session, "Crêpe Classique", 300)
+        with pytest.raises(DomainError) as exc:
+            add_order_line(session, 9999, crepe.id, 1)
+        assert exc.value.code == NOT_FOUND
+
+    def test_refuses_to_adjust_a_line_of_an_order_that_does_not_exist(self, session, clerk):
+        # No order and no line exist: the guard refuses before either is read.
+        with pytest.raises(DomainError) as exc:
+            adjust_order_line(session, 9999, 1, 2)
+        assert exc.value.code == NOT_FOUND
+
+    def test_refuses_to_remove_a_line_of_an_order_that_does_not_exist(self, session, clerk):
+        with pytest.raises(DomainError) as exc:
+            remove_order_line(session, 9999, 1)
+        assert exc.value.code == NOT_FOUND
+
+    def test_refuses_to_remove_a_line_that_is_not_on_this_order(self, session, clerk):
+        crepe = _dish(session, "Crêpe Classique", 300)
+        first = _order_in_state(session, clerk, OrderStatus.RECEIVED, [(crepe, 1)])
+        second = _order_in_state(session, clerk, OrderStatus.RECEIVED, [(crepe, 1)])
+        foreign_line_id = first.lines[0].id
+        with pytest.raises(DomainError) as exc:
+            remove_order_line(session, second.id, foreign_line_id)
+        assert exc.value.code == NOT_FOUND
+        assert session.get(OrderLine, foreign_line_id) is not None  # untouched
+
+    def test_refuses_to_adjust_a_line_that_is_not_on_this_order(self, session, clerk):
+        crepe = _dish(session, "Crêpe Classique", 300)
+        first = _order_in_state(session, clerk, OrderStatus.RECEIVED, [(crepe, 1)])
+        second = _order_in_state(session, clerk, OrderStatus.RECEIVED, [(crepe, 1)])
+        foreign_line_id = first.lines[0].id
+        with pytest.raises(DomainError) as exc:
+            adjust_order_line(session, second.id, foreign_line_id, 5)
+        assert exc.value.code == NOT_FOUND
+        assert session.get(OrderLine, foreign_line_id).plates == 1
+
+    @pytest.mark.parametrize("plates", [0, -1, 1.5, True])
+    def test_refuses_a_plate_count_below_one_on_adjust(self, session, clerk, plates):
+        crepe = _dish(session, "Crêpe Classique", 300)
+        order = _order_in_state(session, clerk, OrderStatus.RECEIVED, [(crepe, 2)])
+        line_id = order.lines[0].id
+        with pytest.raises(DomainError) as exc:
+            adjust_order_line(session, order.id, line_id, plates)
+        assert exc.value.code == VALIDATION_ERROR
+        assert "plates" in str(exc.value)
+        assert session.get(OrderLine, line_id).plates == 2  # unchanged
+
+    @pytest.mark.parametrize("plates", [0, -1, 1.5, True])
+    def test_refuses_a_plate_count_below_one_on_add(self, session, clerk, plates):
+        crepe = _dish(session, "Crêpe Classique", 300)
+        order = _order_in_state(session, clerk, OrderStatus.RECEIVED, [(crepe, 1)])
+        with pytest.raises(DomainError) as exc:
+            add_order_line(session, order.id, crepe.id, plates)
+        assert exc.value.code == VALIDATION_ERROR
+        assert len(_lines_of(session, order)) == 1  # nothing written
+
+    def test_refuses_an_add_naming_an_unknown_dish(self, session, clerk):
+        crepe = _dish(session, "Crêpe Classique", 300)
+        order = _order_in_state(session, clerk, OrderStatus.RECEIVED, [(crepe, 1)])
+        with pytest.raises(DomainError) as exc:
+            add_order_line(session, order.id, 9999, 1)
+        assert exc.value.code == NOT_FOUND
+        assert len(_lines_of(session, order)) == 1  # nothing written
+
+    def test_refuses_an_add_of_a_dish_with_no_saved_version(self, session, clerk):
+        mystery = Recipe(name="Mystery Dish")
+        session.add(mystery)
+        session.commit()
+        crepe = _dish(session, "Crêpe Classique", 300)
+        order = _order_in_state(session, clerk, OrderStatus.RECEIVED, [(crepe, 1)])
+        with pytest.raises(DomainError) as exc:
+            add_order_line(session, order.id, mystery.id, 1)
+        assert exc.value.code == NOT_FOUND
+        assert "Mystery Dish" in str(exc.value)
+        assert len(_lines_of(session, order)) == 1  # nothing written

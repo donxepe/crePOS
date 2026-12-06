@@ -1,9 +1,15 @@
-"""The order-intake recorder: one channel, its snapshotted lines, and the
-`received` state every order starts in (order-lifecycle spec; design D1, D2, D4).
+"""The order lifecycle service: intake, and the edits an open order allows
+(order-lifecycle spec; design D1, D2, D4, D7).
 
-`intake_order` is the only write path into the order tables. Every rule is
-checked before the first row is written, inside one `BEGIN IMMEDIATE`
-transaction, so a refused intake leaves no order, no lines and no events
+`intake_order` is the recorder: one channel, its snapshotted lines, and the
+`received` state every order starts in (D2, D4). While the order is
+`received` or `accepted`, its dish lines stay editable — `add_order_line`,
+`adjust_order_line`, and `remove_order_line` carry 008's edit behavior onto
+the server-side order (D7); at `fired` they freeze, and post-firing
+adjustment is limited to the manager-gated comp and cancellation (3.4, 3.5).
+
+Every rule is checked before the first row is written, inside one `BEGIN IMMEDIATE`
+transaction, so a refused operation leaves no order, no lines and no events
 behind — the conformance #3 rule `record_sale` established, carried onto the
 mutable unit of work:
 
@@ -18,16 +24,30 @@ mutable unit of work:
 * the order is attributed to the submitting staff account (FR-003's rule,
   onto the order).
 
+Edits follow the same rules inside the edit window (D7):
+
+* an edit is allowed only while the order is `received` or `accepted`; a
+  frozen order — `fired` onward, and `cancelled` — is refused, naming the
+  window;
+* an added line snapshots the version in force at the moment it is added,
+  exactly as intake does (INV-3, INV-5);
+* adjusting a line changes only its plate count: the line keeps the price
+  snapshot taken when it was recorded, and its `line_total_cents` is
+  recomputed as the exact product (research R3);
+* a plate count is a whole number >= 1 on both add and adjust;
+* an edit is not a transition: no `OrderEvent` is appended — the log records
+  transitions (3.3).
+
 Unlike a `Sale` — a receipt, where the same dish twice would read as two
 dishes nobody ordered — intake does not merge repeated dishes: an order is
 mutable work, and the same version can legitimately appear twice with
 different selections ("no onions" and "extra cheese", 5.1). Each submitted
 line becomes one `OrderLine`.
 
-The order starts in `received` (D2); no `OrderEvent` is appended — the event
-log records transitions (3.3), and intake is not one. Revenue stays a
-separate record (D1): nothing here writes a `Sale`; settlement happens when
-the order reaches `paid` (3.6).
+Intake starts the order in `received` (D2) and appends no `OrderEvent`;
+edits likewise append none — the event log records transitions (3.3).
+Revenue stays a separate record (D1): nothing here writes a `Sale`;
+settlement happens when the order reaches `paid` (3.6).
 """
 
 from collections.abc import Mapping, Sequence
@@ -42,6 +62,8 @@ from app.models.recipe import Recipe, RecipeVersion
 from app.models.user import User
 
 CHANNEL_NAMES = [channel.value for channel in OrderChannel]
+
+EDITABLE_ORDER_STATUSES: tuple[OrderStatus, ...] = (OrderStatus.RECEIVED, OrderStatus.ACCEPTED)
 
 
 def _parse_channel(value: object) -> OrderChannel:
@@ -103,6 +125,64 @@ def _whole_number(name: str, value: object, *, minimum: int) -> int:
     return value
 
 
+def _resolve_priced_version(session: Session, recipe_id: object) -> RecipeVersion:
+    """The version in force for `recipe_id`, or the refusal that names it.
+
+    The dish must exist and have a saved version: the line snapshots the
+    version in force at the moment it is recorded and its
+    `selling_price_cents` (INV-3, INV-5) — a dish nobody has costed has no
+    price to snapshot, and refusing beats inventing one (FR-014's spirit,
+    and record_sale's rule).
+    """
+    recipe = session.get(Recipe, recipe_id)
+    if recipe is None:
+        raise DomainError(NOT_FOUND, f"recipe {recipe_id} does not exist")
+    version = recipe.current_version
+    if version is None:
+        raise DomainError(
+            NOT_FOUND,
+            f"recipe {recipe.id} ({recipe.name}) has no saved version to price — "
+            "save a version with a selling price on the recipe page first",
+        )
+    return version
+
+
+def _editable_order(session: Session, order_id: object) -> Order:
+    """The order whose dish lines may still be edited, or the refusal.
+
+    D7: lines are editable while the order is `received` or `accepted`; at
+    `fired` they are frozen, and post-firing adjustment is limited to the
+    manager-gated comp and cancellation (3.4, 3.5). `cancelled` is terminal,
+    so it is frozen too.
+    """
+    order = session.get(Order, order_id)
+    if order is None:
+        raise DomainError(NOT_FOUND, f"order {order_id} does not exist")
+    if order.status not in EDITABLE_ORDER_STATUSES:
+        raise DomainError(
+            VALIDATION_ERROR,
+            f"order {order.id} is {order.status.value}; its dish lines can only be "
+            "edited while the order is received or accepted — once fired, only a "
+            "manager can comp or cancel it",
+        )
+    return order
+
+
+def _order_line_of(session: Session, order: Order, order_line_id: object) -> OrderLine:
+    """The line `order_line_id` of `order`, or the refusal that names it.
+
+    A line that does not exist — or belongs to another order — is refused as
+    not found within this order, so one order's ids never reach another's
+    lines.
+    """
+    line = session.get(OrderLine, order_line_id)
+    if line is None or line.order_id != order.id:
+        raise DomainError(
+            NOT_FOUND, f"order line {order_line_id} is not a line of order {order.id}"
+        )
+    return line
+
+
 def intake_order(session: Session, channel: object, lines: object, *, user_id: int) -> Order:
     """Record one intake: `channel` carrying `lines` of plates, submitted by `user_id`.
 
@@ -131,19 +211,7 @@ def intake_order(session: Session, channel: object, lines: object, *, user_id: i
         now = utc_now()
         planned: list[tuple[RecipeVersion, int]] = []
         for recipe_id, plate_count in parsed_lines:
-            recipe = session.get(Recipe, recipe_id)
-            if recipe is None:
-                raise DomainError(NOT_FOUND, f"recipe {recipe_id} does not exist")
-            version = recipe.current_version
-            if version is None:
-                # A dish nobody has costed has no price to snapshot; refusing
-                # beats inventing one (FR-014's spirit, and record_sale's rule).
-                raise DomainError(
-                    NOT_FOUND,
-                    f"recipe {recipe.id} ({recipe.name}) has no saved version to price — "
-                    "save a version with a selling price on the recipe page first",
-                )
-            planned.append((version, plate_count))
+            planned.append((_resolve_priced_version(session, recipe_id), plate_count))
 
         order = Order(
             channel=parsed_channel,
@@ -167,3 +235,72 @@ def intake_order(session: Session, channel: object, lines: object, *, user_id: i
             )
 
         return order
+
+
+def add_order_line(session: Session, order_id: int, recipe_id: object, plates: object) -> OrderLine:
+    """Add one dish line to an open order, snapshotted at the moment it is added.
+
+    The order must still be in the edit window (D7: `received` or `accepted`).
+    The new line pins the recipe version in force now and its
+    `selling_price_cents` (INV-3, INV-5) — a dish re-costed after intake is
+    priced at the new price on the added line, while the lines already on the
+    order keep their own snapshots. Returns the flushed `OrderLine`. Raises
+    `DomainError` and writes nothing when the recipe id or plate count is not
+    a whole number >= 1 (400), the order does not exist (404), the order has
+    left the edit window (400, naming it), the dish is unknown (404), or the
+    dish has no saved version (404, naming the dish).
+    """
+    parsed_recipe_id = _whole_number("recipe_id", recipe_id, minimum=1)
+    parsed_plates = _whole_number("plates", plates, minimum=1)
+    with begin_immediate(session):
+        order = _editable_order(session, order_id)
+        version = _resolve_priced_version(session, parsed_recipe_id)
+        line = OrderLine(
+            order_id=order.id,
+            recipe_version_id=version.id,
+            plates=parsed_plates,
+            unit_price_cents=version.selling_price_cents,
+            # exact: a whole-cent price times whole plates (research R3)
+            line_total_cents=version.selling_price_cents * parsed_plates,
+        )
+        session.add(line)
+        session.flush()
+        return line
+
+
+def adjust_order_line(session: Session, order_id: int, order_line_id: int, plates: object) -> OrderLine:
+    """Change the plate count of one line of an open order (D7).
+
+    Only the plate count changes: the line keeps the price snapshot taken
+    when it was recorded (INV-5), and `line_total_cents` is recomputed as the
+    exact product of that snapshot and the new count (research R3). The order
+    must still be in the edit window. Returns the flushed `OrderLine`. Raises
+    `DomainError` and writes nothing when the plate count is not a whole
+    number >= 1 (400), the order does not exist (404), the order has left the
+    edit window (400, naming it), or the line is not a line of this order
+    (404).
+    """
+    parsed_plates = _whole_number("plates", plates, minimum=1)
+    with begin_immediate(session):
+        order = _editable_order(session, order_id)
+        line = _order_line_of(session, order, order_line_id)
+        line.plates = parsed_plates
+        line.line_total_cents = line.unit_price_cents * parsed_plates
+        session.flush()
+        return line
+
+
+def remove_order_line(session: Session, order_id: int, order_line_id: int) -> None:
+    """Remove one line from an open order (D7).
+
+    The order must still be in the edit window. Removing the last line is
+    allowed: an open order is work in progress, and the empty-order rule is
+    intake's (3.1) — the clerk may still add the dish back. Raises
+    `DomainError` and writes nothing when the order does not exist (404), the
+    order has left the edit window (400, naming it), or the line is not a
+    line of this order (404).
+    """
+    with begin_immediate(session):
+        order = _editable_order(session, order_id)
+        line = _order_line_of(session, order, order_line_id)
+        session.delete(line)

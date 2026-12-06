@@ -3,6 +3,35 @@
 User-visible changes, newest first (constitution: Definition of Done).
 
 
+## Open order lines are editable until fired (`add_order_line`, `adjust_order_line`, `remove_order_line`) (3.2)
+
+- While an order is `received` or `accepted`, its dish lines are editable
+  (design D7 — 008's edit behavior carried onto the server-side order): a
+  clerk can add a dish line, remove a line, or change a line's plate count.
+  An added line snapshots the recipe version in force at the moment it is
+  added and its `selling_price_cents` (INV-3, INV-5) — a dish re-costed
+  after intake is priced at the new price on the added line, while the
+  lines already on the order keep their own snapshots.
+- Adjusting a line changes only the plate count: the line keeps the price
+  snapshot taken when it was recorded, and its `line_total_cents` is the
+  exact product of that snapshot and the new count, so the order's charged
+  total reflects the edit. Removing the last line is allowed — an open
+  order is work in progress, and the clerk can add the dish back.
+- Once the order has left the window — `fired` onward, and `cancelled` —
+  every edit is refused with a 400 naming the rule: after firing, only the
+  manager-gated comp and cancellation (3.4, 3.5) can adjust an order. An
+  edit is not a transition, so no `OrderEvent` is appended — the event log
+  records transitions (3.3).
+- Verified in `tests/unit/test_orders.py` (38 tests): adjust, add, and
+  remove in `received` and `accepted`; the snapshot rules; and every
+  refusal — the frozen states past the window for each operation, unknown
+  orders, lines belonging to another order, plate counts below one, and
+  unknown or unpriced dishes — each leaving the order exactly as it was.
+  The unit suite (289 tests), the contract suite (81), and `ruff check src
+  tests` are green. No endpoint or screen mounts these yet: the order
+  endpoints (4.1) and the intake screen (6.1) come later.
+
+
 ## Order intake: `received` orders with channel and snapshot lines (`intake_order`) (3.1)
 
 - `src/app/services/orders.py` adds `intake_order` — the only write path

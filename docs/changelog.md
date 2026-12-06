@@ -2,6 +2,50 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Modifier selections on order lines, priced at intake (`order_line_modifier`) (5.1)
+
+- Order lines now record the modifiers the customer picked: each line
+  carries its selected modifier options as rows of their own
+  (`order_line_modifier`), each holding the option's price delta as it
+  stood at intake. A later change to the option — a re-costed version —
+  can never rewrite a recorded line (INV-5), and the same dish can
+  appear twice on one order with different selections.
+- The selections join the charge: a line's total is the unit price plus
+  the selected deltas, times the plates — exact whole cents (research
+  R3) — and the charged total, comps, and the settled `Sale` all carry
+  the deltas through. A +50-cent option raises the total, a zero-delta
+  option ("no onions") changes nothing.
+- A substitution is recorded on the line by recording the selection of
+  the substitution option: modifier options gain an `is_substitution`
+  flag, set when the version is saved ("Almond milk for dairy"), and an
+  order line records the substitution by selecting it.
+- Selections are validated before anything is written: an option must
+  exist and be a modifier of the version the line pins (an option of
+  another dish, or of an earlier version, is a 404), the same option
+  twice on one line is a 400 (a selection is a choice, not a quantity),
+  and selections that drive the line's charge below zero are a 400 —
+  every refusal leaves no order, no lines, no events, no selection rows
+  (conformance #3).
+- The edit window treats selections like any part of a line: an added
+  line can carry selections, an adjusted line recomputes its total from
+  the snapshotted deltas and the new plate count, and a removed line
+  takes its selections with it. The rendered order row lists each
+  line's selections — option, group, snapshotted delta, substitution
+  flag.
+- Kitchen databases upgrade in place: `create_schema` adds
+  `modifier_option.is_substitution` (existing options read back as not
+  substitutions) and fills in the `order_line_modifier` table; the
+  recipe-save endpoint passes `is_substitution` through on the option
+  payload and refuses a non-boolean.
+- Verified in `tests/unit/test_order_modifiers.py` (28 tests): the
+  +50-cent option raises the total, the zero-delta option does not,
+  the substitution is recorded on the line with its flag, the delta is
+  snapshotted, every refusal leaves nothing stored, the edit window and
+  comp and settlement carry the deltas, and the migration gains the
+  column with its rows surviving. The touched order, recipe, modifier,
+  schema, migration, contract, and persistence suites are 327 passed in
+  total, and `ruff check src tests` is clean.
+
 ## Open orders survive a reload and a session expiry (`GET /api/orders/open`) (4.2)
 
 - The open order lives only on the server now: `GET /api/orders/open`

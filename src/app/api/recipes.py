@@ -31,7 +31,9 @@ so editing the nested dish later cannot reprice this version (FR-007, INV-3).
 Modifier groups ride the same saves: `modifiers` (optional) carries the customization
 groups and options snapshotted onto the version, never repointed (order-modifiers spec,
 design D6). An option's consumption quantities arrive as the same 3 dp strings and are
-converted here; `price_delta_cents` is a whole number of cents and passes through.
+converted here; `price_delta_cents` is a whole number of cents and passes through, and
+an option may carry `is_substitution` — the marker that lets it express a substitution
+("Almond milk for dairy") — which passes through and `save_version` validates.
 """
 
 from collections.abc import Mapping
@@ -59,7 +61,7 @@ from app.services.recipes import (
 RECIPE_FIELDS = ("name", "plates_per_batch", "selling_price", "lines", "modifiers")
 LINE_FIELDS = ("ingredient_id", "recipe_id", "quantity_per_batch")
 MODIFIER_GROUP_FIELDS = ("name", "options")
-MODIFIER_OPTION_FIELDS = ("name", "price_delta_cents", "ingredients")
+MODIFIER_OPTION_FIELDS = ("name", "price_delta_cents", "ingredients", "is_substitution")
 MODIFIER_INGREDIENT_FIELDS = ("ingredient_id", "quantity_per_batch")
 
 
@@ -70,9 +72,9 @@ class RecipeSave(BaseModel):
     POST minus name changes optional". Unknown keys are refused by name below rather
     than by Pydantic, so the message names what the cook sent. `modifiers` (optional)
     are the customization groups this version offers — `[{name, options: [{name,
-    price_delta_cents, ingredients}]}]` — snapshotted onto the saved version and never
-    repointed (order-modifiers spec, design D6); each consumption quantity is a 3 dp
-    string in the ingredient's unit.
+    price_delta_cents, ingredients, is_substitution?}]}]` — snapshotted onto the saved
+    version and never repointed (order-modifiers spec, design D6); each consumption
+    quantity is a 3 dp string in the ingredient's unit.
     """
 
     model_config = ConfigDict(extra="allow")
@@ -229,9 +231,10 @@ def _convert_modifiers(session: Session, modifiers: list[object] | None) -> list
     database stores.
 
     Mirrors `_convert_lines`: a group names its options, an option its price delta in
-    whole cents — passed through, `save_version` validates whole-number-ness — and,
-    optionally, the ingredients it consumes. Reading each ingredient is also what
-    turns an unknown id into a 404 naming the option.
+    whole cents — passed through, `save_version` validates whole-number-ness — its
+    optional `is_substitution` marker, also passed through, and the ingredients it
+    consumes. Reading each ingredient is also what turns an unknown id into a 404
+    naming the option.
     """
     if modifiers is None:
         return []
@@ -274,6 +277,7 @@ def _convert_modifiers(session: Session, modifiers: list[object] | None) -> list
                     "name": option["name"],
                     "price_delta_cents": option["price_delta_cents"],
                     "ingredients": _convert_modifier_rows(session, option.get("ingredients"), option_name),
+                    "is_substitution": option.get("is_substitution", False),
                 }
             )
         parsed.append({"name": group["name"], "options": parsed_options})

@@ -15,9 +15,9 @@ mutable unit of work:
 
 * `channel` is exactly one of `OrderChannel` — `whatsapp`, `uber_eats`, or
   `counter` (D4, stored not inferred); a refusal names the allowed set;
-* `lines` is a non-empty list of `{recipe_id, plates}` with `plates` a whole
-  number >= 1 — an order with no dish lines is not an order, and a plate is
-  the smallest division of a dish (research R3);
+* `lines` is a non-empty list of `{recipe_id, plates, modifiers?}` with
+  `plates` a whole number >= 1 — an order with no dish lines is not an order,
+  and a plate is the smallest division of a dish (research R3);
 * the dish must exist and have a saved version: the line snapshots the
   version in force at intake and its `selling_price_cents` (INV-3, INV-5),
   and crePOS never invents a charge for a dish nobody has costed;
@@ -33,7 +33,8 @@ Edits follow the same rules inside the edit window (D7):
   exactly as intake does (INV-3, INV-5);
 * adjusting a line changes only its plate count: the line keeps the price
   snapshot taken when it was recorded, and its `line_total_cents` is
-  recomputed as the exact product (research R3);
+  recomputed from that snapshot and the selections' snapshotted deltas
+  (research R3);
 * a plate count is a whole number >= 1 on both add and adjust;
 * an edit is not a transition: no `OrderEvent` is appended — the log records
   transitions (3.3).
@@ -80,6 +81,18 @@ mutable work, and the same version can legitimately appear twice with
 different selections ("no onions" and "extra cheese", 5.1). Each submitted
 line becomes one `OrderLine`.
 
+Modifier selections ride on the lines (5.1, order-modifiers spec): a line may
+carry `modifiers` — the ids of the options the customer selected — and every
+selection is recorded as an `OrderLineModifier` snapshotting the option's price
+delta at intake (INV-5), so a later change to the option can never rewrite the
+recorded line. The deltas join the line's charge per plate:
+`line_total_cents` is `(unit_price_cents + Σ deltas) × plates`, which is why a
++50-cent option raises the charged total and a zero-delta option — "No onions"
+— leaves it unchanged, and why a comped line zeroes the whole charge including
+its extras (3.5). An option must be a modifier of the version the line pins:
+the customizations a dish's version offers are the only ones the line can
+select (D6).
+
 Intake starts the order in `received` (D2) and appends no `OrderEvent`;
 edits likewise append none. The log records transitions: `transition_order`
 appends exactly one event per allowed step (3.3). Revenue stays a separate
@@ -116,7 +129,15 @@ from sqlalchemy.orm import Session, selectinload
 from app.db import begin_immediate
 from app.errors import NOT_FOUND, VALIDATION_ERROR, DomainError
 from app.models import utc_now
-from app.models.order import Order, OrderChannel, OrderEvent, OrderLine, OrderStatus
+from app.models.modifier import ModifierOption
+from app.models.order import (
+    Order,
+    OrderChannel,
+    OrderEvent,
+    OrderLine,
+    OrderLineModifier,
+    OrderStatus,
+)
 from app.models.recipe import Recipe, RecipeVersion
 from app.models.sale import PaymentMethod, Sale
 from app.models.user import User, UserRole
@@ -201,14 +222,17 @@ def _parse_channel(value: object) -> OrderChannel:
         ) from None
 
 
-def _parse_lines(lines: object) -> list[tuple[int, int]]:
-    """The ordered dish lines as `[(recipe_id, plates)]`, one line per tap.
+def _parse_lines(lines: object) -> list[tuple[int, int, list[int]]]:
+    """The ordered dish lines as `[(recipe_id, plates, modifier_option_ids)]`, one line per tap.
 
     Each line must carry a whole-number `recipe_id >= 1` and a whole-number
     `plates >= 1` (research R3: a plate is the smallest division of a dish).
-    An empty order is refused — an order that sells nothing is not an order —
-    and a malformed line is refused by position, so the clerk sees which tap
-    went wrong.
+    A line may carry `modifiers` (5.1) — the ids of the modifier options the
+    customer selected; shape and whole-numberness are checked here, while
+    whether each option exists and is a modifier of the dish's version is
+    resolved inside the transaction, like a line's recipe id. An empty order
+    is refused — an order that sells nothing is not an order — and a malformed
+    line is refused by position, so the clerk sees which tap went wrong.
     """
     if not isinstance(lines, Sequence) or isinstance(lines, (str, bytes)) or not lines:
         raise DomainError(
@@ -216,7 +240,7 @@ def _parse_lines(lines: object) -> list[tuple[int, int]]:
             "lines must be a non-empty list of {recipe_id, plates} objects — an order with no dish lines is not an order",
         )
 
-    parsed: list[tuple[int, int]] = []
+    parsed: list[tuple[int, int, list[int]]] = []
     for position, line in enumerate(lines, start=1):
         if not isinstance(line, Mapping):
             raise DomainError(
@@ -225,8 +249,30 @@ def _parse_lines(lines: object) -> list[tuple[int, int]]:
             )
         recipe_id = _whole_number(f"line {position} recipe_id", line.get("recipe_id"), minimum=1)
         plates = _whole_number(f"line {position} plates", line.get("plates"), minimum=1)
-        parsed.append((recipe_id, plates))
+        selections = _parse_modifier_ids(line.get("modifiers"), name=f"line {position} modifiers")
+        parsed.append((recipe_id, plates, selections))
     return parsed
+
+
+def _parse_modifier_ids(value: object, *, name: str) -> list[int]:
+    """A line's modifier selections as option ids, optional and in tap order.
+
+    `modifiers` is a list of whole-number `modifier_option_id`s >= 1 (5.1):
+    the options the customer selected for this dish. A line with none simply
+    carries none. Shape and whole-numberness are checked here; whether each
+    option exists and is a modifier of the dish's version is resolved inside
+    the transaction, like a line's recipe id.
+    """
+    if value is None:
+        return []
+    if not isinstance(value, Sequence) or isinstance(value, (str, bytes)):
+        raise DomainError(
+            VALIDATION_ERROR,
+            f"{name} must be a list of modifier option ids, got {type(value).__name__} ({value!r})",
+        )
+    return [
+        _whole_number(f"{name} {position}", item, minimum=1) for position, item in enumerate(value, start=1)
+    ]
 
 
 def _whole_number(name: str, value: object, *, minimum: int) -> int:
@@ -258,6 +304,57 @@ def _resolve_priced_version(session: Session, recipe_id: object) -> RecipeVersio
             "save a version with a selling price on the recipe page first",
         )
     return version
+
+
+def _resolve_selections(
+    session: Session,
+    version: RecipeVersion,
+    option_ids: Sequence[int],
+    *,
+    line_name: str,
+) -> list[tuple[ModifierOption, int]]:
+    """The selected option ids as `(option, snapshotted delta)` pairs, or the refusal.
+
+    Every option must exist and be a modifier of the version the line pins
+    (D6): an option belongs to the group its version was saved with, and a
+    line can only select the customizations its dish's version offers — an
+    option of another dish, or of an earlier version of the same dish, is not
+    this line's to select. The delta is read here and snapshotted onto the
+    selection row, so a later change to the option can never rewrite the
+    recorded line (INV-5). The same option twice on one line is refused: a
+    selection is a choice, not a quantity.
+    """
+    resolved: list[tuple[ModifierOption, int]] = []
+    seen: set[int] = set()
+    for option_id in option_ids:
+        option = session.get(ModifierOption, option_id)
+        if option is None:
+            raise DomainError(NOT_FOUND, f"modifier option {option_id} does not exist")
+        if option.group.recipe_version_id != version.id:
+            raise DomainError(
+                NOT_FOUND,
+                f"{line_name} selects modifier option {option_id} ({option.name}), which is not a modifier of "
+                f"recipe {version.recipe_id} version {version.version} — a line can only select the modifiers "
+                "its dish's version offers",
+            )
+        if option_id in seen:
+            raise DomainError(
+                VALIDATION_ERROR,
+                f"{line_name} selects modifier option {option_id} ({option.name}) more than once — "
+                "a selection is a choice, not a quantity",
+            )
+        seen.add(option_id)
+        resolved.append((option, option.price_delta_cents))
+    return resolved
+
+
+def _line_total_cents(unit_price_cents: int, selections: Sequence[tuple[ModifierOption, int]], plates: int) -> int:
+    """A line's whole charge: the unit price plus the selections' snapshotted
+    deltas, times the plates (5.1) — exact, because every factor is an integer
+    (research R3). The deltas are the resolved selections' snapshots, so the
+    total is computed from what the line records, never from the catalog.
+    """
+    return (unit_price_cents + sum(delta for _option, delta in selections)) * plates
 
 
 def _editable_order(session: Session, order_id: object) -> Order:
@@ -443,12 +540,16 @@ def intake_order(session: Session, channel: object, lines: object, *, user_id: i
     """Record one intake: `channel` carrying `lines` of plates, submitted by `user_id`.
 
     Returns the flushed `Order` in the `received` state — pinned to the recipe
-    versions in force at intake (INV-3), with its snapshot line prices and
-    their exact `line_total_cents` (INV-5). Raises `DomainError` and writes
-    nothing at all when the intake is refused: an unknown channel (400, naming
-    the allowed set), empty or malformed lines or a plate count below one
-    (400), an unknown dish (404), a dish with no saved version (404, naming
-    the dish), or an unknown staff account (400, FR-003).
+    versions in force at intake (INV-3), with its snapshot line prices, the
+    modifier selections recorded on their lines with the deltas snapshotted at
+    intake (5.1, INV-5), and their exact `line_total_cents`. Raises
+    `DomainError` and writes nothing at all when the intake is refused: an
+    unknown channel (400, naming the allowed set), empty or malformed lines or
+    a plate count below one (400), an unknown dish (404), a dish with no saved
+    version (404, naming the dish), an unknown modifier option (404), an
+    option that is not a modifier of the dish's version (404), the same option
+    selected twice on one line (400), selections that drive the line's charge
+    below zero (400), or an unknown staff account (400, FR-003).
     """
     parsed_channel = _parse_channel(channel)
     parsed_lines = _parse_lines(lines)
@@ -462,12 +563,22 @@ def intake_order(session: Session, channel: object, lines: object, *, user_id: i
 
         # One instant for the whole order: the versions pinned and the order's
         # timestamp are taken together, so the snapshot lines and the order row
-        # cannot disagree (INV-5). Every line is resolved before the first row
-        # is written, so a refusal halfway through the list leaves nothing.
+        # cannot disagree (INV-5). Every line — its version, its selections,
+        # and the charge they add up to — is resolved before the first row is
+        # written, so a refusal halfway through the list leaves nothing.
         now = utc_now()
-        planned: list[tuple[RecipeVersion, int]] = []
-        for recipe_id, plate_count in parsed_lines:
-            planned.append((_resolve_priced_version(session, recipe_id), plate_count))
+        planned: list[tuple[RecipeVersion, int, list[tuple[ModifierOption, int]], int]] = []
+        for position, (recipe_id, plate_count, selection_ids) in enumerate(parsed_lines, start=1):
+            version = _resolve_priced_version(session, recipe_id)
+            selections = _resolve_selections(session, version, selection_ids, line_name=f"line {position}")
+            line_total = _line_total_cents(version.selling_price_cents, selections, plate_count)
+            if line_total < 0:
+                raise DomainError(
+                    VALIDATION_ERROR,
+                    f"line {position}: the selected modifiers drive the line's charge below zero "
+                    f"({line_total} cents) — a line cannot cost less than nothing",
+                )
+            planned.append((version, plate_count, selections, line_total))
 
         order = Order(
             channel=parsed_channel,
@@ -478,49 +589,86 @@ def intake_order(session: Session, channel: object, lines: object, *, user_id: i
         session.add(order)
         session.flush()  # order.id keys every line
 
-        for version, plate_count in planned:
-            session.add(
-                OrderLine(
-                    order_id=order.id,
-                    recipe_version_id=version.id,
-                    plates=plate_count,
-                    unit_price_cents=version.selling_price_cents,
-                    # exact: a whole-cent price times whole plates (research R3)
-                    line_total_cents=version.selling_price_cents * plate_count,
-                )
+        for version, plate_count, selections, line_total in planned:
+            line = OrderLine(
+                order_id=order.id,
+                recipe_version_id=version.id,
+                plates=plate_count,
+                unit_price_cents=version.selling_price_cents,
+                # exact: whole-cent price and deltas times whole plates (research R3)
+                line_total_cents=line_total,
             )
+            session.add(line)
+            session.flush()  # line.id keys its selections
+            for option, delta in selections:
+                session.add(
+                    OrderLineModifier(
+                        order_line_id=line.id,
+                        modifier_option_id=option.id,
+                        price_delta_cents=delta,  # snapshotted at intake (INV-5)
+                    )
+                )
 
         return order
 
 
-def add_order_line(session: Session, order_id: int, recipe_id: object, plates: object) -> OrderLine:
+def add_order_line(
+    session: Session,
+    order_id: int,
+    recipe_id: object,
+    plates: object,
+    *,
+    modifiers: object = None,
+) -> OrderLine:
     """Add one dish line to an open order, snapshotted at the moment it is added.
 
     The order must still be in the edit window (D7: `received` or `accepted`).
     The new line pins the recipe version in force now and its
     `selling_price_cents` (INV-3, INV-5) — a dish re-costed after intake is
     priced at the new price on the added line, while the lines already on the
-    order keep their own snapshots. Returns the flushed `OrderLine`. Raises
+    order keep their own snapshots. `modifiers` (optional, 5.1) is the list of
+    modifier option ids the customer selected: each selection is recorded with
+    the option's price delta snapshotted now (INV-5), and the deltas join the
+    line's charge per plate. Returns the flushed `OrderLine`. Raises
     `DomainError` and writes nothing when the recipe id or plate count is not
     a whole number >= 1 (400), the order does not exist (404), the order has
-    left the edit window (400, naming it), the dish is unknown (404), or the
-    dish has no saved version (404, naming the dish).
+    left the edit window (400, naming it), the dish is unknown (404), the dish
+    has no saved version (404, naming the dish), a modifier option is unknown
+    or not a modifier of the dish's version (404), the same option is selected
+    twice (400), or the selections drive the line's charge below zero (400).
     """
     parsed_recipe_id = _whole_number("recipe_id", recipe_id, minimum=1)
     parsed_plates = _whole_number("plates", plates, minimum=1)
+    selection_ids = _parse_modifier_ids(modifiers, name="modifiers")
     with begin_immediate(session):
         order = _editable_order(session, order_id)
         version = _resolve_priced_version(session, parsed_recipe_id)
+        selections = _resolve_selections(session, version, selection_ids, line_name="the added line")
+        line_total = _line_total_cents(version.selling_price_cents, selections, parsed_plates)
+        if line_total < 0:
+            raise DomainError(
+                VALIDATION_ERROR,
+                "the added line: the selected modifiers drive the line's charge below zero "
+                f"({line_total} cents) — a line cannot cost less than nothing",
+            )
         line = OrderLine(
             order_id=order.id,
             recipe_version_id=version.id,
             plates=parsed_plates,
             unit_price_cents=version.selling_price_cents,
-            # exact: a whole-cent price times whole plates (research R3)
-            line_total_cents=version.selling_price_cents * parsed_plates,
+            # exact: whole-cent price and deltas times whole plates (research R3)
+            line_total_cents=line_total,
         )
         session.add(line)
-        session.flush()
+        session.flush()  # line.id keys its selections
+        for option, delta in selections:
+            session.add(
+                OrderLineModifier(
+                    order_line_id=line.id,
+                    modifier_option_id=option.id,
+                    price_delta_cents=delta,  # snapshotted at add time (INV-5)
+                )
+            )
         return line
 
 
@@ -528,15 +676,16 @@ def adjust_order_line(session: Session, order_id: int, order_line_id: int, plate
     """Change the plate count of one line of an open order (D7).
 
     Only the plate count changes: the line keeps the price snapshot taken
-    when it was recorded (INV-5), and `line_total_cents` is recomputed as the
-    exact product of that snapshot and the new count (research R3). The order
-    must still be in the edit window, and the line must not be comped (3.5):
-    a comped line — or a line of an order comped as a whole — has its charge
-    recorded in the event log, so it is frozen like a fired order's lines.
-    Returns the flushed `OrderLine`. Raises `DomainError` and writes nothing
-    when the plate count is not a whole number >= 1 (400), the order does not
-    exist (404), the order has left the edit window (400, naming it), the
-    line is not a line of this order (404), or the line is comped (400).
+    when it was recorded (INV-5), and `line_total_cents` is recomputed from
+    that snapshot, the selections' snapshotted deltas (5.1), and the new count
+    (research R3). The order must still be in the edit window, and the line
+    must not be comped (3.5): a comped line — or a line of an order comped as
+    a whole — has its charge recorded in the event log, so it is frozen like a
+    fired order's lines. Returns the flushed `OrderLine`. Raises `DomainError`
+    and writes nothing when the plate count is not a whole number >= 1 (400),
+    the order does not exist (404), the order has left the edit window (400,
+    naming it), the line is not a line of this order (404), or the line is
+    comped (400).
     """
     parsed_plates = _whole_number("plates", plates, minimum=1)
     with begin_immediate(session):
@@ -544,7 +693,17 @@ def adjust_order_line(session: Session, order_id: int, order_line_id: int, plate
         line = _order_line_of(session, order, order_line_id)
         _require_line_not_comped(session, line)
         line.plates = parsed_plates
-        line.line_total_cents = line.unit_price_cents * parsed_plates
+        # The selections' snapshotted deltas join the recomputed total (5.1):
+        # read fresh, never from a relationship cache, like the charged total.
+        delta_total = (
+            session.scalar(
+                select(func.sum(OrderLineModifier.price_delta_cents)).where(
+                    OrderLineModifier.order_line_id == line.id
+                )
+            )
+            or 0
+        )
+        line.line_total_cents = (line.unit_price_cents + delta_total) * parsed_plates
         session.flush()
         return line
 
@@ -935,12 +1094,17 @@ def settle_order(session: Session, order_id: int, payment_method: object, *, use
 
 def _order_query():
     """The base query: orders with their clerk, lines, and event log loaded,
-    dish joins ready, so a row renders without a query per line."""
+    dish joins ready, and each line's modifier selections with their options
+    and groups loaded, so a row renders without a query per line."""
     return (
         select(Order)
         .options(
             selectinload(Order.user),
             selectinload(Order.lines).joinedload(OrderLine.recipe_version).joinedload(RecipeVersion.recipe),
+            selectinload(Order.lines)
+            .selectinload(OrderLine.modifier_selections)
+            .joinedload(OrderLineModifier.modifier_option)
+            .joinedload(ModifierOption.group),
             selectinload(Order.events).joinedload(OrderEvent.actor),
         )
     )
@@ -957,7 +1121,10 @@ def order_row(session: Session, order: Order) -> dict[str, object]:
     every timestamp through `format_timestamp` (research R3), exactly as
     `sale_row` does, so an order row and a sale row cannot disagree about
     what they mean. The event log is the order's audit trail (D2): one
-    entry per transition and per comp, oldest first.
+    entry per transition and per comp, oldest first. Line entries carry the
+    customer's modifier selections (5.1) — the option, its group, the
+    snapshotted price delta, and whether the option is a substitution —
+    rendered from what the line records.
     """
     return {
         "id": order.id,
@@ -980,6 +1147,16 @@ def order_row(session: Session, order: Order) -> dict[str, object]:
                 "plates": line.plates,
                 "unit_price": format_cents(line.unit_price_cents),
                 "line_total": format_cents(line.line_total_cents),
+                "modifiers": [
+                    {
+                        "modifier_option_id": selection.modifier_option_id,
+                        "name": selection.modifier_option.name,
+                        "group": selection.modifier_option.group.name,
+                        "price_delta": format_cents(selection.price_delta_cents),
+                        "is_substitution": selection.modifier_option.is_substitution,
+                    }
+                    for selection in line.modifier_selections
+                ],
             }
             for line in order.lines
         ],

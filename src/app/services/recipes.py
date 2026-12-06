@@ -66,11 +66,12 @@ from app.units import (
 LineKind = str
 ParsedLine = tuple[LineKind, int, int]
 
-# A parsed modifier option: its name, its whole-cent price delta, and the consumption
+# A parsed modifier option: its name, its whole-cent price delta, the consumption
 # rows it carries as (ingredient_id, quantity_per_batch) pairs in the ingredient's
-# minor units. A parsed group: its name and its options, in payload order.
+# minor units, and its substitution marker (5.1). A parsed group: its name and
+# its options, in payload order.
 ParsedConsumption = tuple[int, int]
-ParsedOption = tuple[str, int, list[ParsedConsumption]]
+ParsedOption = tuple[str, int, list[ParsedConsumption], bool]
 ParsedGroup = tuple[str, list[ParsedOption]]
 
 
@@ -263,7 +264,7 @@ def _parse_consumption(rows: object, name: str) -> list[ParsedConsumption]:
 
 def _parse_modifiers(modifiers: Sequence[object] | None) -> list[ParsedGroup]:
     """The modifier payloads as `(name, options)` groups, each option a
-    `(name, price_delta_cents, consumption)` triple.
+    `(name, price_delta_cents, consumption, is_substitution)` quadruple.
 
     Mirrors `_parse_lines`: shape and whole-number validation happen here, before any
     write; whether an ingredient exists is resolved inside the transaction. `modifiers`
@@ -271,7 +272,10 @@ def _parse_modifiers(modifiers: Sequence[object] | None) -> list[ParsedGroup]:
     spec). Group and option names are unique within their level (the database's UNIQUE
     constraints are the second line of defence), and a consumption quantity is a
     positive integer of minor units, mirroring `RecipeLine`. A `price_delta_cents` may
-    be any whole number of cents; the sign is the payload's.
+    be any whole number of cents; the sign is the payload's. An option may carry
+    `is_substitution` — the marker that lets it express a substitution ("Almond
+    milk for dairy", order-modifiers spec): optional, defaulting to false, and a
+    boolean when present.
     """
     if modifiers is None:
         return []
@@ -315,7 +319,16 @@ def _parse_modifiers(modifiers: Sequence[object] | None) -> list[ParsedGroup]:
                 raise DomainError(VALIDATION_ERROR, f"{option_name} is missing price_delta_cents")
             delta = _whole_number(f"{option_name} price_delta_cents", option["price_delta_cents"], minimum=None)
             consumption = _parse_consumption(option.get("ingredients"), option_name)
-            parsed_options.append((option_label, delta, consumption))
+            if "is_substitution" not in option:
+                is_substitution = False
+            else:
+                is_substitution = option["is_substitution"]
+                if not isinstance(is_substitution, bool):
+                    raise DomainError(
+                        VALIDATION_ERROR,
+                        f"{option_name} is_substitution must be a boolean, got {type(is_substitution).__name__} ({is_substitution!r})",
+                    )
+            parsed_options.append((option_label, delta, consumption, is_substitution))
             seen_options[option_label] = option_position
         parsed.append((name, parsed_options))
         seen_groups[name] = position
@@ -347,9 +360,12 @@ def save_version(
     (`app.units.PLATES`), resolved to that dish's version in force and snapshotted on
     the saved line. `modifiers` (optional) is the customization catalog this version
     offers: `[{"name": str, "options": [{"name": str, "price_delta_cents": int,
-    "ingredients": [{"ingredient_id": int, "quantity_per_batch": int}]}]}]` — the
-    groups and options are snapshotted onto this version and never repointed, so
-    editing a modifier is a save, not an edit (order-modifiers spec, design D6).
+    "ingredients": [{"ingredient_id": int, "quantity_per_batch": int}],
+    "is_substitution": bool?}]}]` — the groups and options are snapshotted onto
+    this version and never repointed, so editing a modifier is a save, not an edit
+    (order-modifiers spec, design D6). An option may carry `is_substitution`: the
+    marker that lets it express a substitution ("Almond milk for dairy"); order
+    lines record their selections of it, with the delta snapshotted at intake (5.1).
     Returns the flushed `RecipeVersion`; its `lines` are loaded, and
     `Recipe.current_version_id` now points at it.
 
@@ -445,7 +461,7 @@ def save_version(
         # from the price rule above (design D6 keeps modifier consumption out of
         # costing), so no FR-014 check applies to them.
         for group_name, options in parsed_modifiers:
-            for option_name, _delta, consumption in options:
+            for option_name, _delta, consumption, _is_substitution in options:
                 for ingredient_id, _quantity in consumption:
                     if session.get(Ingredient, ingredient_id) is None:
                         raise DomainError(
@@ -485,11 +501,12 @@ def save_version(
             group_row = ModifierGroup(recipe_version_id=version.id, name=group_name)
             session.add(group_row)
             session.flush()  # the group's id is needed by its options
-            for option_name, delta, consumption in options:
+            for option_name, delta, consumption, is_substitution in options:
                 option_row = ModifierOption(
                     modifier_group_id=group_row.id,
                     name=option_name,
                     price_delta_cents=delta,
+                    is_substitution=is_substitution,
                 )
                 session.add(option_row)
                 session.flush()  # the option's id is needed by its consumption rows

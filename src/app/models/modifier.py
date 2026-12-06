@@ -14,9 +14,11 @@ entry once it is linked to an order line (5.2), through the one stock path
 Groups and options belong to the version's snapshot: they hang off
 `recipe_version_id` and are never repointed — editing a modifier creates a new
 recipe version, leaving earlier versions and the order lines that reference
-them unchanged (INV-3, D6). The save path that snapshots them (2.1) and the
-order lines that select them (5.1) come later; this module is the schema they
-write into.
+them unchanged (INV-3, D6). The save path snapshots them onto the version
+(2.1); the order lines that select them record their choices — and the price
+delta snapshotted at intake — in `OrderLineModifier` (5.1,
+`app/models/order.py`), and an option may carry `is_substitution`: the marker
+that lets it express a substitution ("Almond milk for dairy").
 
 The CHECK constraints are the second line of defence, as in every other
 entity: `quantity_per_batch > 0` mirrors `RecipeLine` — a consumption row of
@@ -74,6 +76,15 @@ class ModifierOption(Base):
     name: Mapped[str] = mapped_column()  # "No onions", "Extra cheese", "Almond milk for dairy"
     # Whole cents, never a float; 0 is allowed and means "no price change".
     price_delta_cents: Mapped[int] = mapped_column()
+    # The substitution marker (order-modifiers spec): an option marked so
+    # expresses a substitution — removing one component and adding another
+    # ("Almond milk for dairy") — and an order line records the substitution
+    # by recording its selection of the option (5.1).
+    is_substitution: Mapped[bool] = mapped_column(default=False)
+
+    # overlaps="options": ModifierGroup.options already writes this FK; declaring
+    # the back-reference is the pair's business, not this side's.
+    group: Mapped["ModifierGroup"] = relationship(overlaps="options")
 
     ingredients: Mapped[list["ModifierOptionIngredient"]] = relationship(
         order_by="ModifierOptionIngredient.id"

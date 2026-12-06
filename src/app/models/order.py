@@ -9,7 +9,10 @@ moves it forward, and `cancelled` is terminal. Revenue is a separate record
 (D1): a `Sale` is written when the order reaches `paid`, so no money column
 on the order itself can be rewritten by a later edit — the line prices are
 snapshots taken at intake (INV-5), exactly as `SaleLine` pins them at sale
-time.
+time. Lines also carry their modifier selections (5.1): each selected option
+is recorded as an `OrderLineModifier` snapshotting the option's price delta at
+intake, and a line's total is the unit price plus those deltas times the
+plates.
 
 Every transition — and every comp — appends an `OrderEvent` (D2, D5): actor,
 reason, from→to states, and timestamp, in the same `BEGIN IMMEDIATE`
@@ -29,12 +32,13 @@ that would still break the rule — whole plates, non-negative money.
 from datetime import datetime
 from enum import Enum
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, UniqueConstraint
 from sqlalchemy import Enum as SQLAlchemyEnum
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
 from app.models import utc_now
+from app.models.modifier import ModifierOption
 from app.models.recipe import RecipeVersion
 from app.models.user import User
 
@@ -102,8 +106,10 @@ class OrderLine(Base):
 
     The price is a snapshot taken at intake (INV-5): a later change to the
     dish's price never rewrites the line, exactly as `SaleLine` pins it at
-    sale time. `line_total_cents` is `unit_price_cents` × `plates` at write
-    time — the "line total" the settlement sums (D5). Lines are editable
+    sale time. `line_total_cents` is the line's whole charge at write time —
+    the unit price plus the price deltas of the modifier options selected on
+    it (5.1), times the plates — the "line total" the settlement sums (D5).
+    Lines are editable
     while the order is `received` or `accepted` and frozen at `fired` (D7);
     the service enforces that window, the `CHECK`s refuse a row that would
     still break the rule.
@@ -130,11 +136,57 @@ class OrderLine(Base):
     recipe_version_id: Mapped[int] = mapped_column(ForeignKey("recipe_version.id"))
     plates: Mapped[int] = mapped_column()
     unit_price_cents: Mapped[int] = mapped_column()  # version's selling_price_cents at intake
-    # unit_price_cents × plates: exact, because both factors are integers.
+    # (unit_price_cents + Σ selection deltas) × plates: exact, because every
+    # factor is an integer.
     line_total_cents: Mapped[int] = mapped_column()
 
     order: Mapped["Order"] = relationship(back_populates="lines")
     recipe_version: Mapped[RecipeVersion] = relationship()
+    # The modifier options selected on this line (5.1): each selection row
+    # snapshots the option's price delta at intake, so a later change to the
+    # option can never rewrite the recorded line (INV-5). The selections die
+    # with the line: a removed line leaves no selection behind.
+    modifier_selections: Mapped[list["OrderLineModifier"]] = relationship(
+        order_by="OrderLineModifier.id",
+        back_populates="order_line",
+        cascade="all, delete-orphan",
+    )
+
+
+class OrderLineModifier(Base):
+    """One modifier option selected on one order line (5.1, order-modifiers spec).
+
+    The selection is the order's record of the customization: it names the
+    option the customer chose and snapshots the option's `price_delta_cents`
+    as it was at intake (INV-5) — a later change to the option, however it
+    came about, can never rewrite the recorded line, exactly as the line's
+    own price snapshot is never rewritten. The delta joins the line's charge
+    per plate: `line_total_cents` is `(unit_price_cents + Σ deltas) ×
+    plates`, so the charged total (D5) and the settlement carry the
+    customization without a second figure.
+
+    The same option twice on one line is refused by the service and by the
+    UNIQUE constraint: a selection is a choice, not a quantity. A
+    substitution option ("Almond milk for dairy") is an ordinary selection of
+    an option marked `is_substitution` — the line records the substitution by
+    recording the selection.
+    """
+
+    __tablename__ = "order_line_modifier"
+    __table_args__ = (
+        # One selection of an option per line: a choice, not a quantity.
+        UniqueConstraint("order_line_id", "modifier_option_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    order_line_id: Mapped[int] = mapped_column(ForeignKey("order_line.id"))
+    modifier_option_id: Mapped[int] = mapped_column(ForeignKey("modifier_option.id"))
+    # The option's price delta snapshotted at intake (INV-5); the sign is the
+    # option's, so a discount option may carry a negative delta.
+    price_delta_cents: Mapped[int] = mapped_column()
+
+    order_line: Mapped["OrderLine"] = relationship(back_populates="modifier_selections")
+    modifier_option: Mapped[ModifierOption] = relationship()
 
 
 class OrderEvent(Base):

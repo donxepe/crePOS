@@ -22,7 +22,14 @@ def utc_now() -> datetime:
 from app.models.ingredient import Ingredient, IngredientPrice, IngredientStock
 from app.models.modifier import ModifierGroup, ModifierOption, ModifierOptionIngredient
 from app.models.movement import MovementType, StockMovement
-from app.models.order import Order, OrderChannel, OrderEvent, OrderLine, OrderStatus
+from app.models.order import (
+    Order,
+    OrderChannel,
+    OrderEvent,
+    OrderLine,
+    OrderLineModifier,
+    OrderStatus,
+)
 from app.models.production import ProductionEntry, ProductionLine
 from app.models.recipe import Recipe, RecipeLine, RecipeVersion
 from app.models.sale import PaymentMethod, Sale, SaleLine
@@ -40,6 +47,7 @@ __all__ = [
     "OrderChannel",
     "OrderEvent",
     "OrderLine",
+    "OrderLineModifier",
     "OrderStatus",
     "PaymentMethod",
     "ProductionEntry",
@@ -178,6 +186,33 @@ def _migrate_order_lifecycle(engine: Engine) -> None:
             )
 
 
+def _migrate_modifiers(engine: Engine) -> None:
+    """Add the modifier columns an existing kitchen is missing (5.1).
+
+    `modifier_option.is_substitution` (order-modifiers spec): the marker that
+    lets an option express a substitution — removing one component and adding
+    another ("Almond milk for dairy") — and that order lines record their
+    selection of, with the price delta snapshotted at intake (5.1). Idempotent
+    like every migration here: a database whose `modifier_option` already
+    carries the column is left alone, and one with no `modifier_option` table
+    at all is left to `create_all` below. The column is `NOT NULL DEFAULT 0`,
+    so every option a shipped kitchen already carries reads back as the
+    ordinary option it is — the flag changes nothing for a catalog that has
+    not opted in, and SQLite fills the rows that exist today, so no table copy
+    is needed. The `order_line_modifier` table (5.1) is new, so `create_all`
+    builds it; no migration is needed for it.
+    """
+    inspector = inspect(engine)
+    if "modifier_option" not in inspector.get_table_names():
+        return
+    if "is_substitution" in _column_names(inspector, "modifier_option"):
+        return
+    with engine.begin() as connection:
+        connection.execute(
+            text("ALTER TABLE modifier_option ADD COLUMN is_substitution BOOLEAN NOT NULL DEFAULT 0")
+        )
+
+
 def create_schema(engine: Engine) -> None:
     """Create every entity table on `engine`, idempotently (data-model.md).
 
@@ -192,4 +227,5 @@ def create_schema(engine: Engine) -> None:
     _migrate_recipe_lines(engine)
     _migrate_ingredient_display_unit(engine)
     _migrate_order_lifecycle(engine)
+    _migrate_modifiers(engine)
     Base.metadata.create_all(engine)

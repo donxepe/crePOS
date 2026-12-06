@@ -78,7 +78,7 @@ def create_sales_ui_router() -> APIRouter:
             request,
             "ticket.html",
             {
-                "sale": sale,
+                "ticket": sale,
                 "ticket_lines": ticket_lines(sale),
             },
         )

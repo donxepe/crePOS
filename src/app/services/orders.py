@@ -119,6 +119,13 @@ order, found by account — never by session — so a page reload and a
 session expiry with signing in again both restore it, D8) answer through
 that same renderer, so the order a client reads and the order a clerk
 sees cannot disagree.
+
+The kitchen's read is the ticket (5.3, order-modifiers spec): `get_order`
+fetches the order row itself — the ticket page needs the row, not the
+money-rendered dict — and `order_ticket_lines` renders what the kitchen
+ticket prints: per line, the dish, its plate count, and the modifier
+options selected on it. A ticket is a work order, not a bill, so no money
+figure — no unit price, no delta, no total — appears on it.
 """
 
 from collections.abc import Mapping, Sequence
@@ -142,7 +149,7 @@ from app.models.recipe import Recipe, RecipeVersion
 from app.models.sale import PaymentMethod, Sale
 from app.models.user import User, UserRole
 from app.times import format_timestamp
-from app.units import format_cents
+from app.units import format_cents, format_plates
 
 CHANNEL_NAMES = [channel.value for channel in OrderChannel]
 
@@ -1214,6 +1221,42 @@ def get_order_row(session: Session, order_id: int) -> dict[str, object]:
     if order is None:
         raise DomainError(NOT_FOUND, f"order {order_id} does not exist")
     return order_row(session, order)
+
+def get_order(session: Session, order_id: int) -> Order:
+    """The `Order` row with its lines and modifier selections loaded, or a
+    404 refusal.
+
+    The ticket page needs the row itself (not the money-rendered dict): a
+    kitchen ticket prints dishes, plate counts, and the selected modifiers,
+    never prices — exactly the reason `get_sale` exists for the sale ticket.
+    """
+    order = session.execute(_order_query().where(Order.id == order_id)).scalar_one_or_none()
+    if order is None:
+        raise DomainError(NOT_FOUND, f"order {order_id} does not exist")
+    return order
+
+
+def order_ticket_lines(order: Order) -> list[dict[str, object]]:
+    """The dishes a kitchen ticket must show (5.3): the dish, its plate
+    count, and the modifier options selected on the line — nothing else.
+
+    A ticket is a work order, not a bill — no money figure appears on it, so
+    the kitchen can neither see nor leak what a customer was charged: the
+    option's price delta stays in the line's snapshot, off the ticket. Each
+    line carries its own selections in the order they were recorded, so the
+    same dish twice with different customizations prints twice, each with
+    its own, and an unmodified line carries an empty list. Plate counts
+    render as whole numbers (`app.units.format_plates`), exactly as the
+    sale ticket's do.
+    """
+    return [
+        {
+            "recipe_name": line.recipe_version.recipe.name,
+            "plates": format_plates(line.plates),
+            "modifiers": [selection.modifier_option.name for selection in line.modifier_selections],
+        }
+        for line in order.lines
+    ]
 
 
 def open_order_row(session: Session, user_id: int) -> dict[str, object]:

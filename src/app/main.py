@@ -61,6 +61,7 @@ from app.models import create_schema
 from app.services.stock import list_stock
 from app.services.summaries import stock_valuation
 from app.ui.layout import add_page_auth, render_page
+from app.ui.orders import create_orders_ui_router
 from app.ui.production import create_production_ui_router
 from app.ui.recipes import create_recipes_ui_router
 from app.ui.reports import create_reports_ui_router
@@ -234,6 +235,7 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
     app.include_router(create_stock_router())
     app.include_router(create_recipes_ui_router())
     app.include_router(create_production_ui_router())
+    app.include_router(create_orders_ui_router())
     app.include_router(create_sales_ui_router())
     app.include_router(create_reports_ui_router())
     # The shared stylesheet and script (research R9: Starlette is vendored by

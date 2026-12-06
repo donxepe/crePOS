@@ -257,16 +257,20 @@ def get_sale(session: Session, sale_id: int) -> Sale:
 
 
 def ticket_lines(sale: Sale) -> list[dict[str, object]]:
-    """The dishes a kitchen ticket must show: name, plates, nothing else.
+    """The dishes a kitchen ticket must show: name, plates, and no modifiers.
 
     A ticket is a work order, not a bill — no money figure appears on it, so a
     kitchen cannot see (or leak) what a customer was charged. Plate counts
-    render as whole numbers (`app.units.format_plates`).
+    render as whole numbers (`app.units.format_plates`). A sale records no
+    modifier selections, so every line's `modifiers` is empty: the modifiers
+    a kitchen works from ride on the order's ticket (5.3), which renders the
+    same line shape with the selections filled in.
     """
     return [
         {
             "recipe_name": line.recipe_version.recipe.name,
             "plates": format_plates(line.plates),
+            "modifiers": [],
         }
         for line in sale.lines
     ]

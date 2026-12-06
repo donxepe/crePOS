@@ -2,6 +2,35 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## The kitchen ticket carries the modifiers each line selected (5.3)
+
+- The kitchen ticket — `GET /orders/{order_id}/ticket` — now prints, for
+  every line of an order, the dish, its plate count, and the modifier
+  options the customer selected on that line ("Extra cheese", "No onions",
+  a substitution by its option name), so the cook makes the dish exactly
+  as ordered.
+- The ticket is still a work order, not a bill: no price or delta appears
+  on it — the dish, the plates, and the customizations only — so the
+  kitchen never sees (or leaks) what a customer was charged.
+- What the ticket shows is exactly what the order recorded at intake: the
+  selections print in the order they were recorded, each line keeps its
+  own (the same dish twice with different customizations prints twice),
+  and an unmodified line prints its dish alone. A later catalog change
+  cannot rewrite what the kitchen sees.
+- The sale ticket prints the same shape with no modifiers — a sale records
+  no selections — and both tickets keep the print hook and the dated
+  ticket header they already had.
+- Verified in `tests/unit/test_order_ticket.py` (6 tests) and
+  `tests/integration/test_order_ticket_ui.py` (5 tests): a fired modified
+  order's ticket shows the dish name and its selected modifiers, an
+  unmodified line prints its dish alone, the same dish twice keeps each
+  line's selections, a substitution prints by name, an empty order tickets
+  no dishes, and an unknown order is the `NOT_FOUND` refusal; over the
+  wire the page carries the negotiation (sign-in redirect, 401 envelope)
+  and no money figure. The touched sales, order, modifier, contract, and
+  persistence suites are 308 passed in total, the whole suite is 869
+  passed, and `ruff check src tests` is clean.
+
 ## Production entries deduct the ingredients the customer selected (`order_line_id`) (5.2)
 
 - Production can now be logged against a specific order line: the

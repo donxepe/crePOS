@@ -1,4 +1,4 @@
-"""Contract coverage for the order endpoints (change 4.1; tests first — Principle II).
+"""Contract coverage for the order endpoints (changes 4.1–4.2; tests first — Principle II).
 
 Pinned at the HTTP boundary against `specs/order-lifecycle/` and the change's
 design:
@@ -11,6 +11,8 @@ design:
 * `GET /api/orders` answers newest-first, filtered by `channel` and `status`,
   an empty filter value leaving that side open; `GET /api/orders/{id}` answers
   the order the intake wrote, and an unknown id is 404;
+* `GET /api/orders/open` answers the clerk's open order by account — the
+  restore read of 4.2 — and is a 404 when the clerk has none;
 * `POST /api/orders/{id}/transition` moves one step along the forward path and
   appends exactly one event (D2); a skipped state names the one allowed step,
   and `paid`/`cancelled` are refused as targets — settlement's and
@@ -385,6 +387,40 @@ class TestGetOrder:
 
     def test_requires_a_session(self, client):
         envelope(client.get("/api/orders/1"), "UNAUTHORIZED")
+
+
+class TestOpenOrder:
+    """`GET /api/orders/open` — the intake screen's restore read (4.2):
+    the clerk's open order by account, the same order row every other
+    read answers, and a 404 when the clerk has none."""
+
+    def test_answers_the_open_order_as_the_same_order_row(self, session):
+        order = intake(session, plates=2)
+        response = session.get("/api/orders/open")
+        assert response.status_code == 200, response.text
+        assert response.json() == order, "the restore read answers the same renderer every read uses"
+
+    def test_a_clerk_with_no_open_order_is_404(self, session):
+        envelope(session.get("/api/orders/open"), "NOT_FOUND")
+
+    def test_an_order_outside_the_edit_window_is_no_longer_open(self, session):
+        order = intake(session)
+        transition(session, order["id"], "accepted")
+        transition(session, order["id"], "fired")
+        envelope(session.get("/api/orders/open"), "NOT_FOUND")
+
+    def test_a_cancelled_order_is_not_open(self, session):
+        order = intake(session)
+        cancelled = session.post(
+            f"/api/orders/{order['id']}/cancel",
+            json={"reason": "the customer called it off"},
+            headers=ORIGIN,
+        )
+        assert cancelled.status_code == 200, cancelled.text
+        envelope(session.get("/api/orders/open"), "NOT_FOUND")
+
+    def test_requires_a_session(self, client):
+        envelope(client.get("/api/orders/open"), "UNAUTHORIZED")
 
 
 class TestTransition:

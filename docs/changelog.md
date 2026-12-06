@@ -2,6 +2,37 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Open orders survive a reload and a session expiry (`GET /api/orders/open`) (4.2)
+
+- The open order lives only on the server now: `GET /api/orders/open`
+  answers the signed-in clerk's order in progress, found by the account
+  — never by the session — so a page reload and a session expiry
+  followed by signing in again both restore the same order exactly as
+  it was left, lines, event log, and charged total included (D8,
+  replacing 008's client-side cart that died with the tab).
+- "Open" is D7's edit window: an order is open while it is `received`
+  or `accepted` — the states whose dish lines can still be edited. An
+  order that has moved on (`fired` onward), been cancelled, or been
+  settled is no longer the intake screen's to restore.
+- A clerk with no open order is a 404 `NOT_FOUND`, not an empty order —
+  the answer an unknown order id gives — and one clerk's open order
+  never answers another's: the restore is keyed by the account.
+- `src/app/services/orders.py` adds `open_order_row` — the newest open
+  order of a clerk, rendered by the same `order_row` every other read
+  answers — and the endpoint is registered before `/{order_id}` so the
+  literal `open` never reaches the id path's integer parse.
+- Verified in `tests/integration/test_orders_persistence.py` (7 tests):
+  a reload restores the edited order as it was left; an expired session
+  plus signing in again restores the same order; an order that moved on
+  or was cancelled is no longer restorable; a clerk with none is 404;
+  clerks are isolated from each other's orders; and the read requires a
+  session — all at the HTTP boundary over a throwaway database. The
+  contract suite gains `TestOpenOrder` (5 tests) pinning the shape and
+  the refusals. The focused run of the two order suites and
+  `tests/unit/test_orders.py` is 260 passed, and `ruff check src tests`
+  is clean.
+
+
 ## Order comp: manager-gated, unpaid only (`comp_order`) (3.5)
 
 - `src/app/services/orders.py` adds `comp_order` — the operation the

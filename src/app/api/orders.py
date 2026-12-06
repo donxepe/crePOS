@@ -1,4 +1,4 @@
-"""Order endpoints (order-lifecycle change 4.1; design D1–D5).
+"""Order endpoints (order-lifecycle change 4.1–4.2; design D1–D8).
 
 `/api/orders` mounts the order lifecycle service as thin adapters: every
 endpoint converts its body and renders the service's answer through the
@@ -19,6 +19,9 @@ The endpoints, and the service operation each adapts:
 * `GET /api/orders?channel&status` — the order list, newest first,
   optionally filtered by channel and state (`list_orders`); an empty
   filter value leaves that side open, as leaving the parameter out does;
+* `GET /api/orders/open` — the clerk's open order, found by account so a
+  page reload and a session expiry with signing in again both restore it
+  (`open_order_row`, 4.2, D8); a clerk with no open order is a 404;
 * `GET /api/orders/{order_id}` — one order (`get_order_row`);
 * `POST /api/orders/{order_id}/transition` — one step along the forward
   path, `{to_status}` (`transition_order`); `paid` and `cancelled` are
@@ -56,6 +59,7 @@ from app.services.orders import (
     get_order_row,
     intake_order,
     list_orders,
+    open_order_row,
     order_row,
     settle_order,
     transition_order,
@@ -174,6 +178,24 @@ def create_orders_router() -> APIRouter:
             channel=channel if channel else None,
             status=status if status else None,
         )
+
+    @router.get("/open")
+    def open_order(
+        session: Annotated[Session, Depends(get_session)],
+        user: Annotated[User, Depends(current_user)],
+    ) -> dict[str, object]:
+        """The clerk's open order — the intake screen's restore read (4.2, D8).
+
+        The order is found by the signed-in account, never by a session,
+        so a page reload and a session expiry followed by signing in
+        again both answer the same open order exactly as it was left. A
+        clerk with no open order — one whose order has left the
+        `received`/`accepted` window, or none at all — is a 404
+        `NOT_FOUND`, not an empty order. Registered before
+        `/{order_id}` so the literal `open` never reaches the id path's
+        integer parse.
+        """
+        return open_order_row(session, user.id)
 
     @router.get("/{order_id}")
     def read_order(

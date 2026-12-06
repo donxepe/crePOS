@@ -96,13 +96,16 @@ can be settled: `paid` and `closed` are already settled, `cancelled` is
 terminal, and an order that has not been handed off cannot be paid — every
 refusal leaves the order, its log, and the Sale table untouched.
 
-The read side (4.1) renders orders for the API and the intake screen:
+The read side (4.1–4.2) renders orders for the API and the intake screen:
 `order_row` answers one order in the shape every order endpoint returns —
 its channel, state, submitting clerk, snapshot lines, event log, and the
 charged total `charged_total_cents` computes — and `list_orders` (newest
-first, optionally filtered by channel and state) and `get_order_row`
-(one order by id, 404 when unknown) answer through that same renderer,
-so the order a client reads and the order a clerk sees cannot disagree.
+first, optionally filtered by channel and state), `get_order_row` (one
+order by id, 404 when unknown), and `open_order_row` (the clerk's open
+order, found by account — never by session — so a page reload and a
+session expiry with signing in again both restore it, D8) answer through
+that same renderer, so the order a client reads and the order a clerk
+sees cannot disagree.
 """
 
 from collections.abc import Mapping, Sequence
@@ -1033,4 +1036,32 @@ def get_order_row(session: Session, order_id: int) -> dict[str, object]:
     order = session.execute(_order_query().where(Order.id == order_id)).scalar_one_or_none()
     if order is None:
         raise DomainError(NOT_FOUND, f"order {order_id} does not exist")
+    return order_row(session, order)
+
+
+def open_order_row(session: Session, user_id: int) -> dict[str, object]:
+    """The clerk's open order — the restore read of 4.2 (D8).
+
+    "Open" is D7's edit window: an order whose dish lines can still be
+    edited — `received` or `accepted` — attributed to `user_id`. The
+    order is found by the clerk's account, never by a session, so a page
+    reload and a session expiry followed by signing in again both
+    restore the same order exactly as it was left: lines, event log,
+    and charged total included. The newest open order answers when a
+    clerk holds more than one — the intake screen builds one order at a
+    time, and the list stays the way to see the rest. An order that has
+    left the window — `fired` onward, or `cancelled` — is no longer the
+    intake screen's to restore, and a clerk with no open order is a 404,
+    not an empty order: the answer `get_order_row` gives an unknown id.
+    """
+    order = session.execute(
+        _order_query()
+        .where(Order.user_id == user_id, Order.status.in_(EDITABLE_ORDER_STATUSES))
+        .order_by(Order.created_at.desc(), Order.id.desc())
+    ).scalars().first()
+    if order is None:
+        raise DomainError(
+            NOT_FOUND,
+            f"clerk {user_id} has no open order — an order is open while it is received or accepted",
+        )
     return order_row(session, order)

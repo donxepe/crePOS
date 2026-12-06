@@ -95,12 +95,20 @@ exactly one `OrderEvent` is appended (D2). Only an order in `handed_off`
 can be settled: `paid` and `closed` are already settled, `cancelled` is
 terminal, and an order that has not been handed off cannot be paid — every
 refusal leaves the order, its log, and the Sale table untouched.
+
+The read side (4.1) renders orders for the API and the intake screen:
+`order_row` answers one order in the shape every order endpoint returns —
+its channel, state, submitting clerk, snapshot lines, event log, and the
+charged total `charged_total_cents` computes — and `list_orders` (newest
+first, optionally filtered by channel and state) and `get_order_row`
+(one order by id, 404 when unknown) answer through that same renderer,
+so the order a client reads and the order a clerk sees cannot disagree.
 """
 
 from collections.abc import Mapping, Sequence
 
 from sqlalchemy import func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.db import begin_immediate
 from app.errors import NOT_FOUND, VALIDATION_ERROR, DomainError
@@ -109,6 +117,8 @@ from app.models.order import Order, OrderChannel, OrderEvent, OrderLine, OrderSt
 from app.models.recipe import Recipe, RecipeVersion
 from app.models.sale import PaymentMethod, Sale
 from app.models.user import User, UserRole
+from app.times import format_timestamp
+from app.units import format_cents
 
 CHANNEL_NAMES = [channel.value for channel in OrderChannel]
 
@@ -918,3 +928,109 @@ def settle_order(session: Session, order_id: int, payment_method: object, *, use
         session.add(sale)
         session.flush()
         return sale
+
+
+def _order_query():
+    """The base query: orders with their clerk, lines, and event log loaded,
+    dish joins ready, so a row renders without a query per line."""
+    return (
+        select(Order)
+        .options(
+            selectinload(Order.user),
+            selectinload(Order.lines).joinedload(OrderLine.recipe_version).joinedload(RecipeVersion.recipe),
+            selectinload(Order.events).joinedload(OrderEvent.actor),
+        )
+    )
+
+
+def order_row(session: Session, order: Order) -> dict[str, object]:
+    """One order, in the shape the API answers and the intake screen prints.
+
+    Nothing here is recomputed: the line prices and totals are the intake
+    snapshots (INV-5), and the one figure computed — `charged_total` — is
+    `charged_total_cents`, the sum of line totals minus the sum of the comp
+    amounts the log records (D5), read fresh so a comp written in the same
+    breath is included. Money renders as the contract's 2 dp strings and
+    every timestamp through `format_timestamp` (research R3), exactly as
+    `sale_row` does, so an order row and a sale row cannot disagree about
+    what they mean. The event log is the order's audit trail (D2): one
+    entry per transition and per comp, oldest first.
+    """
+    return {
+        "id": order.id,
+        "channel": order.channel.value,
+        "status": order.status.value,
+        "user": {
+            "id": order.user.id,
+            "login_name": order.user.login_name,
+            "display_name": order.user.display_name,
+        },
+        "created_at": format_timestamp(order.created_at),
+        "charged_total": format_cents(charged_total_cents(session, order)),
+        "lines": [
+            {
+                "id": line.id,
+                "recipe_id": line.recipe_version.recipe_id,
+                "recipe_name": line.recipe_version.recipe.name,
+                "recipe_version_id": line.recipe_version_id,
+                "version": line.recipe_version.version,
+                "plates": line.plates,
+                "unit_price": format_cents(line.unit_price_cents),
+                "line_total": format_cents(line.line_total_cents),
+            }
+            for line in order.lines
+        ],
+        "events": [
+            {
+                "id": event.id,
+                "actor": {
+                    "id": event.actor.id,
+                    "login_name": event.actor.login_name,
+                    "display_name": event.actor.display_name,
+                },
+                # a comp is not a transition: it carries no from→to states (D5)
+                "from_status": event.from_status.value if event.from_status is not None else None,
+                "to_status": event.to_status.value if event.to_status is not None else None,
+                "reason": event.reason,
+                "comp_order_line_id": event.comp_order_line_id,
+                "comp_amount": (
+                    format_cents(event.comp_amount_cents) if event.comp_amount_cents is not None else None
+                ),
+                "created_at": format_timestamp(event.created_at),
+            }
+            for event in order.events
+        ],
+    }
+
+
+def list_orders(session: Session, *, channel: object = None, status: object = None) -> list[dict[str, object]]:
+    """Every order, newest first, optionally filtered by channel and state (4.1).
+
+    The filters are the intake and kitchen's two questions — "what came in
+    through uber_eats" and "what is still pending" — and both are applied in
+    the query, not by the caller. A filter value outside its set is refused
+    by the same parser a transition uses, naming the allowed set, so a
+    filter can never silently match nothing. `None` — and only `None`; the
+    API turns an empty query value into `None` — leaves that side open.
+    """
+    query = _order_query()
+    if channel is not None:
+        query = query.where(Order.channel == _parse_channel(channel))
+    if status is not None:
+        query = query.where(Order.status == _parse_status(status))
+    rows = session.execute(query.order_by(Order.created_at.desc(), Order.id.desc())).scalars()
+    return [order_row(session, order) for order in rows]
+
+
+def get_order_row(session: Session, order_id: int) -> dict[str, object]:
+    """One order by id, in the same shape the list answers (4.1).
+
+    This is the read the intake screen's reload and session-expiry restore
+    (4.2) will use: the open order comes back exactly as it was left, lines,
+    log, and charged total included. An unknown id is a 404, not an empty
+    order.
+    """
+    order = session.execute(_order_query().where(Order.id == order_id)).scalar_one_or_none()
+    if order is None:
+        raise DomainError(NOT_FOUND, f"order {order_id} does not exist")
+    return order_row(session, order)

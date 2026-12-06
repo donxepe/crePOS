@@ -725,3 +725,42 @@ def test_production_entries_are_returned_newest_first(session: TestClient):
         ordered = [datetime.fromisoformat(stamp) for stamp in stamps]
         assert ordered == sorted(ordered, reverse=True), f"entries must be newest-first: {stamps!r}"
     assert _entry_id(entries[0]) == _entry_id(logged[-1]), f"the newest entry must be the last one logged: {entries!r}"
+
+# --- the optional link to an order line (5.2): the new field's shapes -----------
+#
+# `POST /api/production` accepts an optional `order_line_id`: logging against the
+# line of an order expands the run with the selected options' ingredient rows
+# (design D6). The linked happy path is pinned in `tests/unit/test_production.py`
+# — no endpoint exposes modifier option ids to a client yet, so an order line
+# selecting an option cannot be built over HTTP alone. What the boundary owes is
+# the field's own shapes: an id that names nothing is a 404, a malformed one a
+# 400 naming the field, both before any stock is touched.
+
+
+def test_an_unknown_order_line_is_refused_404_and_stores_nothing(session: TestClient):
+    crepe = _recipe(session, CREPE_NAME)["id"]
+    before = _state(session)
+
+    response = session.post(
+        "/api/production",
+        json={"recipe_id": crepe, "plates": 5, "order_line_id": 999},
+        headers=ORIGIN,
+    )
+
+    error = assert_error_envelope(response, "NOT_FOUND")
+    assert "999" in error["message"]
+    assert _state(session) == before  # conformance #3: a refusal leaves zero observable state
+
+
+@pytest.mark.parametrize("bad", ["abc", 0, 1.5, True])
+def test_a_malformed_order_line_is_refused_400_naming_the_field(session: TestClient, bad):
+    crepe = _recipe(session, CREPE_NAME)["id"]
+
+    response = session.post(
+        "/api/production",
+        json={"recipe_id": crepe, "plates": 5, "order_line_id": bad},
+        headers=ORIGIN,
+    )
+
+    error = assert_error_envelope(response, "VALIDATION_ERROR")
+    assert "order_line_id" in error["message"]

@@ -20,7 +20,7 @@ data-model.md states for them:
 
 Interface these tests pin (RED until T034/T035 exist):
 
-    log_production(session, recipe_id, plates, *, user_id) -> ProductionEntry
+    log_production(session, recipe_id, plates, *, user_id, order_line_id=None) -> ProductionEntry
 
 The entry carries `id`, `recipe_version_id` (the recipe's current version, pinned),
 `plates`, `total_cost_cents`; its lines carry `ingredient_id`, `quantity_used`,
@@ -34,13 +34,22 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db import build_engine, session_factory
-from app.errors import INSUFFICIENT_STOCK, VALIDATION_ERROR, DomainError
+from app.errors import (
+    INSUFFICIENT_STOCK,
+    MISSING_PRICE,
+    NOT_FOUND,
+    VALIDATION_ERROR,
+    DomainError,
+)
 from app.models import create_schema
 from app.models.ingredient import Ingredient, IngredientPrice, IngredientStock
+from app.models.modifier import ModifierOption
 from app.models.movement import MovementType, StockMovement
+from app.models.order import OrderLine
 from app.models.production import ProductionEntry, ProductionLine
 from app.models.recipe import Recipe, RecipeVersion
 from app.models.user import User, hash_password
+from app.services.orders import intake_order
 from app.services.production import log_production
 from app.services.recipes import requirements, save_version
 from app.units import UNIT_SCALE, ceil_quantity, format_quantity, round_half_up
@@ -440,3 +449,379 @@ def test_the_logged_deduction_equals_the_requirements_projection(session, chef):
         # The quantity the cook is told to need renders the same stored integer the
         # entry deducted: "the projection equals what logging will actually take".
         assert required["quantity"] == format_quantity(line.quantity_used, units[line.ingredient_id])
+
+# --- Linked production: modifier-option consumption (5.2) -----------------------
+#
+# Spec (order-modifiers, "Ingredient-consuming modifiers deduct stock"): "A modifier
+# option that consumes ingredients SHALL cause those ingredients to be deducted when
+# the dish is produced, through the production entry for that dish. An option that
+# consumes no ingredients SHALL have no stock effect." Design D6: the entry's
+# consumption = the version's lines **plus** the selected options' ingredient rows;
+# unlinked (batch) production is unchanged.
+
+
+def _cheese(session: Session, *, balance: int = 2_000_000, unit_cost_cents: int = 400) -> Ingredient:
+    """The ingredient the "Extra cheese" option consumes: 2.000 kg on the shelf."""
+    return _item(session, "Cheese", "kg", balance=balance, unit_cost_cents=unit_cost_cents)
+
+
+def _extras(
+    cheese: Ingredient, *, quantity_per_batch: int = 100_000, extra_options: list[dict] | None = None
+) -> list[dict]:
+    """The "Extras" modifier payload: an "Extra cheese" option consuming cheese per
+    batch — the consumption row that links production to the order line — plus any
+    further options the test needs."""
+    return [
+        {
+            "name": "Extras",
+            "options": [
+                {
+                    "name": "Extra cheese",
+                    "price_delta_cents": 50,
+                    "ingredients": [{"ingredient_id": cheese.id, "quantity_per_batch": quantity_per_batch}],
+                },
+                *(extra_options or []),
+            ],
+        }
+    ]
+
+
+def _dish_with_extras(
+    session: Session,
+    *,
+    cheese: Ingredient,
+    quantity_per_batch: int = 100_000,
+    extra_options: list[dict] | None = None,
+    plates_per_batch: int = 10,
+    base_lines: list[dict[str, int]],
+    name: str = "Cheese crêpe",
+) -> Recipe:
+    """A dish whose current version offers the "Extra cheese" option (design D6)."""
+    recipe = Recipe(name=name)
+    session.add(recipe)
+    session.commit()
+    save_version(
+        session,
+        recipe.id,
+        plates_per_batch=plates_per_batch,
+        selling_price_cents=300,
+        lines=base_lines,
+        modifiers=_extras(cheese, quantity_per_batch=quantity_per_batch, extra_options=extra_options),
+    )
+    session.refresh(recipe)
+    return recipe
+
+
+def _option(session: Session, dish: Recipe, name: str) -> ModifierOption:
+    """The option of the dish's current version with this name."""
+    return next(
+        option
+        for group in dish.current_version.modifier_groups
+        for option in group.options
+        if option.name == name
+    )
+
+
+def _order_line(session: Session, chef: User, dish: Recipe, *, plates: int = 10, options=()) -> OrderLine:
+    """One intake order line for the dish selecting the given options; the line pins
+    the version in force at intake, as every order line does (5.1)."""
+    order = intake_order(
+        session,
+        "whatsapp",
+        [{"recipe_id": dish.id, "plates": plates, "modifiers": [option.id for option in options]}],
+        user_id=chef.id,
+    )
+    return order.lines[0]
+
+
+def test_extra_cheese_deducts_cheese_through_a_linked_entry(session, chef):
+    """The spec's first scenario: the production entry for a dish with "Extra cheese"
+    selected deducts the additional cheese, on top of the recipe's own lines. The
+    option's row scales by the INV-6 batch rule and flows through the same pricing,
+    line, movement and shortfall machinery as a recipe line — no special case."""
+    cheese = _cheese(session)
+    flour = _item(session, "Flour", "kg", balance=5_000_000, unit_cost_cents=60)
+    dish = _dish_with_extras(session, cheese=cheese, base_lines=[_line(flour, 400_000)])
+    line = _order_line(session, chef, dish, plates=10, options=[_option(session, dish, "Extra cheese")])
+
+    entry = log_production(session, dish.id, 10, user_id=chef.id, order_line_id=line.id)
+
+    assert entry.order_line_id == line.id
+    assert entry.recipe_version_id == dish.current_version_id
+    lines = {row.ingredient_id: row for row in _entry_lines(session, entry.id)}
+    assert lines[cheese.id].quantity_used == 100_000  # ceil(100_000 × 10 ÷ 10), INV-6
+    assert lines[cheese.id].unit_cost_cents == 400
+    assert lines[cheese.id].line_cost_cents == 40  # round_half_up(400 × 100_000 ÷ 1e6)
+    assert lines[flour.id].quantity_used == 400_000  # the base line, unchanged
+    assert lines[flour.id].line_cost_cents == 24
+    assert entry.total_cost_cents == 64  # the total sums the already-rounded line values
+    assert _balance(session, cheese.id) == 1_900_000
+    assert _balance(session, flour.id) == 4_600_000
+    movements = [
+        row for row in _movement_rows(session, cheese.id) if row.type == MovementType.PRODUCTION_USAGE
+    ]
+    assert len(movements) == 1
+    assert movements[0].quantity_signed == -100_000
+    assert str(movements[0].source_ref) == str(entry.id)
+
+
+def test_no_onions_deducts_nothing_extra(session, chef):
+    """The spec's second scenario: an option that consumes no ingredients has no
+    stock effect — the linked entry's lines, quantities and total are what the same
+    plates log unlinked."""
+    cheese = _cheese(session)
+    flour = _item(session, "Flour", "kg", balance=5_000_000, unit_cost_cents=60)
+    dish = _dish_with_extras(
+        session,
+        cheese=cheese,
+        base_lines=[_line(flour, 400_000)],
+        extra_options=[{"name": "No onions", "price_delta_cents": 0}],
+    )
+    line = _order_line(session, chef, dish, plates=10, options=[_option(session, dish, "No onions")])
+
+    linked = log_production(session, dish.id, 10, user_id=chef.id, order_line_id=line.id)
+    unlinked = log_production(session, dish.id, 10, user_id=chef.id)
+
+    assert linked.order_line_id == line.id
+    assert [
+        (row.ingredient_id, row.quantity_used, row.line_cost_cents) for row in _entry_lines(session, linked.id)
+    ] == [(row.ingredient_id, row.quantity_used, row.line_cost_cents) for row in _entry_lines(session, unlinked.id)]
+    assert linked.total_cost_cents == unlinked.total_cost_cents
+    assert _balance(session, cheese.id) == 2_000_000  # nothing touched
+
+
+def test_option_consumption_rounds_up_per_plate(session, chef):
+    """INV-6 over the option's own row: 1 g of cheese per 3-plate batch, 2 plates →
+    ceil(2 000 ÷ 3) = 667 mg, never the truncated 666 (the rounding trap: pin the
+    stored integer, not the rendered string)."""
+    cheese = _cheese(session, balance=1_000_000)
+    flour = _item(session, "Flour", "kg", balance=10 * KG, unit_cost_cents=60)
+    dish = _dish_with_extras(
+        session, cheese=cheese, quantity_per_batch=1_000, plates_per_batch=3, base_lines=[_line(flour, 3)]
+    )
+    line = _order_line(session, chef, dish, plates=2, options=[_option(session, dish, "Extra cheese")])
+
+    entry = log_production(session, dish.id, 2, user_id=chef.id, order_line_id=line.id)
+
+    lines = {row.ingredient_id: row for row in _entry_lines(session, entry.id)}
+    assert lines[cheese.id].quantity_used == 667
+    assert _balance(session, cheese.id) == 999_333
+
+
+def test_two_options_consuming_the_same_ingredient_book_one_line(session, chef):
+    """"Extra cheese" + "Double cheese" both consume cheese: the entry books one
+    cheese line with the summed shares. `ProductionLine`'s primary key is the
+    (entry, ingredient) pair — two rows for one ingredient could not be written —
+    so the merge happens before the lines are planned."""
+    cheese = _cheese(session)
+    flour = _item(session, "Flour", "kg", balance=5_000_000, unit_cost_cents=60)
+    dish = _dish_with_extras(
+        session,
+        cheese=cheese,
+        base_lines=[_line(flour, 400_000)],
+        quantity_per_batch=50_000,
+        extra_options=[
+            {
+                "name": "Double cheese",
+                "price_delta_cents": 25,
+                "ingredients": [{"ingredient_id": cheese.id, "quantity_per_batch": 30_000}],
+            }
+        ],
+    )
+    line = _order_line(
+        session,
+        chef,
+        dish,
+        plates=10,
+        options=[_option(session, dish, "Extra cheese"), _option(session, dish, "Double cheese")],
+    )
+
+    entry = log_production(session, dish.id, 10, user_id=chef.id, order_line_id=line.id)
+
+    cheese_rows = [row for row in _entry_lines(session, entry.id) if row.ingredient_id == cheese.id]
+    assert len(cheese_rows) == 1
+    assert cheese_rows[0].quantity_used == 80_000  # 50_000 + 30_000, per batch of 10
+    assert _balance(session, cheese.id) == 1_920_000
+
+
+def test_a_linked_entry_short_on_the_option_ingredient_is_refused_naming_it(session, chef):
+    """V-1 covers the option's ingredient like any other line: a run short on cheese
+    is refused 409 naming cheese, and nothing is written (conformance #3)."""
+    cheese = _cheese(session, balance=50_000)
+    flour = _item(session, "Flour", "kg", balance=5_000_000, unit_cost_cents=60)
+    dish = _dish_with_extras(session, cheese=cheese, base_lines=[_line(flour, 400_000)])
+    line = _order_line(session, chef, dish, plates=10, options=[_option(session, dish, "Extra cheese")])
+    before = _balances(session)
+
+    with pytest.raises(DomainError) as refused:
+        log_production(session, dish.id, 10, user_id=chef.id, order_line_id=line.id)
+
+    error = refused.value
+    assert error.code == INSUFFICIENT_STOCK
+    assert len(error.details) == 1
+    assert error.details[0]["name"] == "Cheese"
+    assert error.details[0]["available"] == "0.050"
+    assert error.details[0]["required"] == "0.100"
+    assert _all_entries(session) == []
+    assert _movement_rows(session, cheese.id) == []
+    assert _balances(session) == before
+
+
+def test_an_unpriced_option_ingredient_is_refused(session, chef):
+    """FR-014 over the option's row: `save_version` exempts modifier consumption from
+    the price rule (design D6 keeps it out of costing), but logging cannot invent a
+    number — a run whose option names an unpriced ingredient is refused 400 naming
+    it, and nothing is written."""
+    cheese = Ingredient(name="Cheese", unit_of_measure="kg", min_stock_quantity=0)
+    cheese.stock = IngredientStock(quantity=2_000_000)
+    session.add(cheese)
+    session.commit()
+    flour = _item(session, "Flour", "kg", balance=5_000_000, unit_cost_cents=60)
+    dish = _dish_with_extras(session, cheese=cheese, base_lines=[_line(flour, 400_000)])
+    line = _order_line(session, chef, dish, plates=10, options=[_option(session, dish, "Extra cheese")])
+
+    with pytest.raises(DomainError) as refused:
+        log_production(session, dish.id, 10, user_id=chef.id, order_line_id=line.id)
+
+    assert refused.value.code == MISSING_PRICE
+    assert "Cheese" in refused.value.message
+    assert _all_entries(session) == []
+    assert _movement_rows(session, cheese.id) == []
+
+
+def test_an_unknown_order_line_is_refused_and_stores_nothing(session, chef):
+    cheese = _cheese(session)
+    flour = _item(session, "Flour", "kg", balance=5_000_000, unit_cost_cents=60)
+    dish = _dish_with_extras(session, cheese=cheese, base_lines=[_line(flour, 400_000)])
+
+    with pytest.raises(DomainError) as refused:
+        log_production(session, dish.id, 10, user_id=chef.id, order_line_id=999)
+
+    assert refused.value.code == NOT_FOUND
+    assert "999" in refused.value.message
+    assert _all_entries(session) == []
+    assert _movement_rows(session, cheese.id) == []
+    assert _balance(session, cheese.id) == 2_000_000
+
+
+def test_a_line_of_another_recipe_is_refused_and_stores_nothing(session, chef):
+    """The line is the dish the kitchen fired: logging it against another recipe is
+    a caller mistake, refused before any write (the same vocabulary 5.1 gives an
+    option that is not this dish's to select)."""
+    cheese = _cheese(session)
+    flour = _item(session, "Flour", "kg", balance=5_000_000, unit_cost_cents=60)
+    dish = _dish_with_extras(session, cheese=cheese, base_lines=[_line(flour, 400_000)])
+    other = _dish(session, "Plain crêpe", 10, [_line(flour, 400_000)])
+    line = _order_line(session, chef, other, plates=10)
+
+    with pytest.raises(DomainError) as refused:
+        log_production(session, dish.id, 10, user_id=chef.id, order_line_id=line.id)
+
+    assert refused.value.code == NOT_FOUND
+    assert f"recipe {other.id}" in refused.value.message
+    assert _all_entries(session) == []
+    assert _balance(session, cheese.id) == 2_000_000
+
+
+def test_a_linked_entry_with_an_unselected_line_matches_unlinked(session, chef):
+    """The link alone changes nothing: a line with no selections produces exactly
+    what the same plates log unlinked, and the entry records the link."""
+    cheese = _cheese(session)
+    flour = _item(session, "Flour", "kg", balance=5_000_000, unit_cost_cents=60)
+    dish = _dish_with_extras(session, cheese=cheese, base_lines=[_line(flour, 400_000)])
+    line = _order_line(session, chef, dish, plates=10)
+
+    linked = log_production(session, dish.id, 10, user_id=chef.id, order_line_id=line.id)
+    unlinked = log_production(session, dish.id, 10, user_id=chef.id)
+
+    assert linked.order_line_id == line.id
+    assert [(row.ingredient_id, row.quantity_used) for row in _entry_lines(session, linked.id)] == [
+        (row.ingredient_id, row.quantity_used) for row in _entry_lines(session, unlinked.id)
+    ]
+    assert linked.total_cost_cents == unlinked.total_cost_cents
+    assert _balance(session, cheese.id) == 2_000_000
+
+
+def test_a_substitution_option_deducts_its_new_ingredient(session, chef):
+    """"Almond milk for dairy" (is_substitution) consumes almond milk: the linked
+    entry deducts the almond, and the dairy line it replaces is untouched — a
+    substitution is a selection like any other (5.1)."""
+    almond = _item(session, "Almond milk", "L", balance=2_000, unit_cost_cents=120)
+    milk = _item(session, "Milk", "L", balance=4_000, unit_cost_cents=90)
+    recipe = Recipe(name="Almond crêpe")
+    session.add(recipe)
+    session.commit()
+    save_version(
+        session,
+        recipe.id,
+        plates_per_batch=10,
+        selling_price_cents=300,
+        lines=[_line(milk, 400)],
+        modifiers=[
+            {
+                "name": "Milk",
+                "options": [
+                    {
+                        "name": "Almond milk for dairy",
+                        "price_delta_cents": 0,
+                        "is_substitution": True,
+                        "ingredients": [{"ingredient_id": almond.id, "quantity_per_batch": 800}],
+                    }
+                ],
+            }
+        ],
+    )
+    session.refresh(recipe)
+    option = next(option for group in recipe.current_version.modifier_groups for option in group.options)
+    line = _order_line(session, chef, recipe, plates=10, options=[option])
+
+    entry = log_production(session, recipe.id, 10, user_id=chef.id, order_line_id=line.id)
+
+    lines = {row.ingredient_id: row for row in _entry_lines(session, entry.id)}
+    assert lines[almond.id].quantity_used == 800
+    assert lines[milk.id].quantity_used == 400
+    assert _balance(session, almond.id) == 1_200
+    assert _balance(session, milk.id) == 3_600
+
+
+def test_a_linked_entry_pins_the_version_the_line_ordered(session, chef):
+    """The line is the customer's dish snapshot: the entry pins the version the line
+    ordered — and the selected options hang off that same version, so the consumption
+    scales by its batch size — never a version saved after intake."""
+    cheese = _cheese(session)
+    flour = _item(session, "Flour", "kg", balance=5_000_000, unit_cost_cents=60)
+    dish = Recipe(name="Late edit crêpe")
+    session.add(dish)
+    session.commit()
+    save_version(
+        session,
+        dish.id,
+        plates_per_batch=10,
+        selling_price_cents=300,
+        lines=[_line(flour, 100_000)],
+        modifiers=_extras(cheese),
+    )
+    session.refresh(dish)
+    first_version = dish.current_version_id
+    line = _order_line(session, chef, dish, plates=10, options=[_option(session, dish, "Extra cheese")])
+
+    # The recipe moves on after intake: a second version, different batch size and
+    # quantities — the fired line must not follow it.
+    save_version(
+        session,
+        dish.id,
+        plates_per_batch=5,
+        selling_price_cents=350,
+        lines=[_line(flour, 200_000)],
+        modifiers=_extras(cheese, quantity_per_batch=300_000),
+    )
+    session.refresh(dish)
+    assert dish.current_version_id != first_version
+
+    entry = log_production(session, dish.id, 10, user_id=chef.id, order_line_id=line.id)
+
+    assert entry.recipe_version_id == first_version
+    assert entry.order_line_id == line.id
+    lines = {row.ingredient_id: row for row in _entry_lines(session, entry.id)}
+    assert lines[flour.id].quantity_used == 100_000  # v1's ceil(100_000 × 10 ÷ 10), not v2's 400_000
+    assert lines[cheese.id].quantity_used == 100_000  # v1's option row at v1's batch size

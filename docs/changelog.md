@@ -2,6 +2,43 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Production entries deduct the ingredients the customer selected (`order_line_id`) (5.2)
+
+- Production can now be logged against a specific order line: the
+  `POST /api/production` body takes an optional `order_line_id`, and the
+  logged run is linked to that line of the order — a `ProductionEntry`
+  gains an `order_line_id`, null for an ordinary batch log.
+- A linked run deducts what the customer actually ordered: the recipe's
+  lines plus every selected modifier option's ingredient rows — an
+  "Extra cheese" option consumes cheese on top of the recipe's own
+  flour and milk. Each option row scales by the same round-up batch rule
+  the recipe's lines follow (INV-6), two options consuming the same
+  ingredient merge into one line of the entry, and the entry pins the
+  recipe version the line ordered — a recipe edit saved after intake
+  cannot rewrite what was fired.
+- An option that consumes no ingredient ("no onions") has no stock
+  effect: the linked run's lines, quantities and total are exactly what
+  the same plates log unlinked, and unlinked batch production is
+  unchanged.
+- The link is validated before anything is written: an `order_line_id`
+  naming no order line is a 404, a line of another recipe is a 404, a
+  malformed id is a 400 naming the field — every refusal leaves no
+  entry, no lines, no movements, no balance change (conformance #3).
+  The run's ordinary guards cover the option's ingredients too: a short
+  ingredient is a 409 naming it, an unpriced one a 400 (FR-014).
+- The production log and the production page render `order_line_id`
+  next to the version the entry pinned; the production UI itself is
+  unchanged (batch logging posts no line id).
+- Verified in `tests/unit/test_production.py` (36 tests, 11 new):
+  "extra cheese" deducts cheese through the linked entry, "no onions"
+  deducts nothing extra, option consumption rounds up per plate, two
+  options on one ingredient book one line, a short or unpriced option
+  ingredient refuses with nothing stored, an unknown or foreign line
+  refuses, a substitution deducts its new ingredient, and the entry pins
+  the version the line ordered. The touched production, order, modifier,
+  contract, and persistence suites are 367 passed in total, the whole
+  suite is 858 passed, and `ruff check src tests` is clean.
+
 ## Modifier selections on order lines, priced at intake (`order_line_modifier`) (5.1)
 
 - Order lines now record the modifiers the customer picked: each line

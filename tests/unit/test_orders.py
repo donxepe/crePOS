@@ -24,6 +24,14 @@ delta states for them:
   an edit is not a transition, so no `OrderEvent` is appended; and once the
   order has left the window (`fired` onward, and `cancelled`), every edit is
   refused and the order is exactly as it was.
+* transitions (3.3, D2) — an order moves one step at a time along
+  `received → accepted → fired → ready → handed_off → paid → closed`, and
+  each allowed step appends exactly one `OrderEvent` — actor, from→to,
+  timestamp — in the same transaction as the state change; a skipped state,
+  a backward move, a repeat of the current state, a move from the terminal
+  `cancelled` or `closed`, a target that is not a state, an unknown order,
+  and an unknown actor are all refused, leaving the order and its log
+  exactly as they were;
 
 Interface these tests pin (RED until the service exists):
 
@@ -31,6 +39,7 @@ Interface these tests pin (RED until the service exists):
     add_order_line(session, order_id, recipe_id, plates) -> OrderLine
     adjust_order_line(session, order_id, order_line_id, plates) -> OrderLine
     remove_order_line(session, order_id, order_line_id) -> None
+    transition_order(session, order_id, to_status, *, user_id) -> Order
 
 `channel` is a channel value string (`"whatsapp"`) or an `OrderChannel`;
 `lines` is a sequence of `{"recipe_id": int, "plates": int}` mappings. The
@@ -57,6 +66,7 @@ from app.services.orders import (
     adjust_order_line,
     intake_order,
     remove_order_line,
+    transition_order,
 )
 from app.services.recipes import save_version
 
@@ -124,6 +134,15 @@ def _lines_of(session: Session, order: Order) -> list[OrderLine]:
     return list(
         session.scalars(
             select(OrderLine).where(OrderLine.order_id == order.id).order_by(OrderLine.id)
+        )
+    )
+
+
+def _events_of(session: Session, order: Order) -> list[OrderEvent]:
+    """The order's events, read fresh — never a stale relationship cache."""
+    return list(
+        session.scalars(
+            select(OrderEvent).where(OrderEvent.order_id == order.id).order_by(OrderEvent.id)
         )
     )
 
@@ -482,3 +501,186 @@ class TestEditOrderLineRefusals:
         assert exc.value.code == NOT_FOUND
         assert "Mystery Dish" in str(exc.value)
         assert len(_lines_of(session, order)) == 1  # nothing written
+
+
+class TestTransitionOrder:
+    """3.3 / D2: the allowed forward path — one `OrderEvent` per transition."""
+
+    @pytest.mark.parametrize(
+        ("state", "target"),
+        [
+            (OrderStatus.RECEIVED, OrderStatus.ACCEPTED),
+            (OrderStatus.ACCEPTED, OrderStatus.FIRED),
+            (OrderStatus.FIRED, OrderStatus.READY),
+            (OrderStatus.READY, OrderStatus.HANDLED_OFF),
+            (OrderStatus.HANDLED_OFF, OrderStatus.PAID),
+            (OrderStatus.PAID, OrderStatus.CLOSED),
+        ],
+    )
+    def test_each_allowed_step_moves_the_order_and_appends_one_event(self, session, clerk, state, target):
+        """The spec's forward scenario: an order in `accepted` moved to
+        `fired` — the system records the transition and the order is in
+        `fired`; every step of the path takes the same shape."""
+        crepe = _dish(session, "Crêpe Classique", 300)
+        order = _order_in_state(session, clerk, state, [(crepe, 2)])
+        transition_order(session, order.id, target, user_id=clerk.id)
+        assert order.status == target
+        assert len(_events_of(session, order)) == 1
+        event = _events_of(session, order)[0]
+        assert (event.from_status, event.to_status) == (state, target)
+        assert event.actor_id == clerk.id
+        assert event.reason is None  # a forward transition carries no reason
+        assert event.comp_order_line_id is None  # a transition is not a comp
+        assert event.comp_amount_cents is None
+        assert event.created_at is not None
+
+    def test_a_full_walk_of_the_path_records_every_transition_in_order(self, session, clerk):
+        """The log is the audit trail behind `Order.status` (D2): walking
+        the whole path appends one event per step, in order, and rewrites
+        nothing — the append-only pattern `StockMovement` established."""
+        crepe = _dish(session, "Crêpe Classique", 300)
+        order = intake_order(
+            session, "counter", [{"recipe_id": crepe.id, "plates": 1}], user_id=clerk.id
+        )
+        targets = [
+            OrderStatus.ACCEPTED,
+            OrderStatus.FIRED,
+            OrderStatus.READY,
+            OrderStatus.HANDLED_OFF,
+            OrderStatus.PAID,
+            OrderStatus.CLOSED,
+        ]
+        for target in targets:
+            transition_order(session, order.id, target, user_id=clerk.id)
+        assert order.status == OrderStatus.CLOSED
+        events = _events_of(session, order)
+        assert [(event.from_status, event.to_status) for event in events] == list(
+            zip([OrderStatus.RECEIVED, *targets[:-1]], targets)
+        )
+        assert [event.id for event in events] == sorted(event.id for event in events)
+
+    def test_accepts_the_target_state_as_its_spec_name(self, session, clerk):
+        """The state arrives as its spec name — the string the API will
+        carry (4.1) — exactly as the channel does at intake (D4)."""
+        crepe = _dish(session, "Crêpe Classique", 300)
+        order = _order_in_state(session, clerk, OrderStatus.ACCEPTED, [(crepe, 1)])
+        transition_order(session, order.id, "fired", user_id=clerk.id)
+        assert order.status == OrderStatus.FIRED
+        assert _events_of(session, order)[0].to_status == OrderStatus.FIRED
+
+
+class TestTransitionRefusals:
+    """3.3: a move is allowed only when it is the one step the path allows;
+    every refusal leaves the order and its event log exactly as they were
+    (conformance #3)."""
+
+    @pytest.mark.parametrize(
+        ("state", "target"),
+        [
+            (OrderStatus.RECEIVED, OrderStatus.FIRED),
+            (OrderStatus.RECEIVED, OrderStatus.PAID),  # the spec's skip scenario
+            (OrderStatus.RECEIVED, OrderStatus.CLOSED),
+            (OrderStatus.ACCEPTED, OrderStatus.READY),
+            (OrderStatus.ACCEPTED, OrderStatus.PAID),
+            (OrderStatus.FIRED, OrderStatus.PAID),
+            (OrderStatus.READY, OrderStatus.CLOSED),
+        ],
+    )
+    def test_refuses_a_skipped_state(self, session, clerk, state, target):
+        crepe = _dish(session, "Crêpe Classique", 300)
+        order = _order_in_state(session, clerk, state, [(crepe, 1)])
+        with pytest.raises(DomainError) as exc:
+            transition_order(session, order.id, target, user_id=clerk.id)
+        assert exc.value.code == VALIDATION_ERROR
+        assert order.status == state  # the order stays put
+        assert len(_events_of(session, order)) == 0  # nothing appended
+
+    @pytest.mark.parametrize(
+        ("state", "target"),
+        [
+            (OrderStatus.FIRED, OrderStatus.ACCEPTED),
+            (OrderStatus.READY, OrderStatus.FIRED),
+            (OrderStatus.PAID, OrderStatus.HANDLED_OFF),
+        ],
+    )
+    def test_refuses_a_backward_transition(self, session, clerk, state, target):
+        crepe = _dish(session, "Crêpe Classique", 300)
+        order = _order_in_state(session, clerk, state, [(crepe, 1)])
+        with pytest.raises(DomainError) as exc:
+            transition_order(session, order.id, target, user_id=clerk.id)
+        assert exc.value.code == VALIDATION_ERROR
+        assert order.status == state
+        assert len(_events_of(session, order)) == 0
+
+    def test_refuses_moving_an_order_to_the_state_it_is_already_in(self, session, clerk):
+        crepe = _dish(session, "Crêpe Classique", 300)
+        order = _order_in_state(session, clerk, OrderStatus.ACCEPTED, [(crepe, 1)])
+        with pytest.raises(DomainError) as exc:
+            transition_order(session, order.id, OrderStatus.ACCEPTED, user_id=clerk.id)
+        assert exc.value.code == VALIDATION_ERROR
+        assert order.status == OrderStatus.ACCEPTED
+        assert len(_events_of(session, order)) == 0
+
+    @pytest.mark.parametrize(
+        "target", [OrderStatus.ACCEPTED, OrderStatus.FIRED, OrderStatus.PAID, OrderStatus.CLOSED]
+    )
+    def test_refuses_any_transition_from_cancelled(self, session, clerk, target):
+        """`cancelled` is terminal (D2): no transition moves it further —
+        cancelling happens before the state is reached, as 3.4's operation."""
+        crepe = _dish(session, "Crêpe Classique", 300)
+        order = _order_in_state(session, clerk, OrderStatus.CANCELLED, [(crepe, 1)])
+        with pytest.raises(DomainError) as exc:
+            transition_order(session, order.id, target, user_id=clerk.id)
+        assert exc.value.code == VALIDATION_ERROR
+        assert order.status == OrderStatus.CANCELLED
+        assert len(_events_of(session, order)) == 0
+
+    @pytest.mark.parametrize("target", [OrderStatus.ACCEPTED, OrderStatus.FIRED, OrderStatus.PAID])
+    def test_refuses_any_transition_from_closed(self, session, clerk, target):
+        """`closed` ends the path: the order is done."""
+        crepe = _dish(session, "Crêpe Classique", 300)
+        order = _order_in_state(session, clerk, OrderStatus.CLOSED, [(crepe, 1)])
+        with pytest.raises(DomainError) as exc:
+            transition_order(session, order.id, target, user_id=clerk.id)
+        assert exc.value.code == VALIDATION_ERROR
+        assert order.status == OrderStatus.CLOSED
+        assert len(_events_of(session, order)) == 0
+
+    def test_refuses_cancelling_through_a_transition(self, session, clerk):
+        """Cancellation is not a transition: it is 3.4's operation, and it
+        carries the reason, the actor, and the permission gate a forward
+        transition does not."""
+        crepe = _dish(session, "Crêpe Classique", 300)
+        order = _order_in_state(session, clerk, OrderStatus.ACCEPTED, [(crepe, 1)])
+        with pytest.raises(DomainError) as exc:
+            transition_order(session, order.id, OrderStatus.CANCELLED, user_id=clerk.id)
+        assert exc.value.code == VALIDATION_ERROR
+        assert order.status == OrderStatus.ACCEPTED
+        assert len(_events_of(session, order)) == 0
+
+    @pytest.mark.parametrize("target", ["telegram", "PAID", "", None, 42])
+    def test_refuses_a_target_that_is_not_a_state(self, session, clerk, target):
+        crepe = _dish(session, "Crêpe Classique", 300)
+        order = _order_in_state(session, clerk, OrderStatus.RECEIVED, [(crepe, 1)])
+        with pytest.raises(DomainError) as exc:
+            transition_order(session, order.id, target, user_id=clerk.id)
+        assert exc.value.code == VALIDATION_ERROR
+        assert "received" in str(exc.value)  # the refusal names the states
+        assert order.status == OrderStatus.RECEIVED
+        assert len(_events_of(session, order)) == 0
+
+    def test_refuses_a_transition_of_an_order_that_does_not_exist(self, session, clerk):
+        with pytest.raises(DomainError) as exc:
+            transition_order(session, 9999, OrderStatus.FIRED, user_id=clerk.id)
+        assert exc.value.code == NOT_FOUND
+
+    def test_refuses_a_transition_by_an_unknown_actor(self, session, clerk):
+        """The event records its actor (D2): an unknown account is refused
+        before any row is written (FR-003's rule, onto the transition)."""
+        crepe = _dish(session, "Crêpe Classique", 300)
+        order = _order_in_state(session, clerk, OrderStatus.RECEIVED, [(crepe, 1)])
+        with pytest.raises(DomainError) as exc:
+            transition_order(session, order.id, OrderStatus.ACCEPTED, user_id=9999)
+        assert exc.value.code == VALIDATION_ERROR
+        assert order.status == OrderStatus.RECEIVED
+        assert len(_events_of(session, order)) == 0

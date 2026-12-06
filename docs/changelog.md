@@ -3,6 +3,35 @@
 User-visible changes, newest first (constitution: Definition of Done).
 
 
+## Order transitions: one event per allowed forward step (`transition_order`) (3.3)
+
+- `src/app/services/orders.py` adds `transition_order` — the state machine
+  the order-lifecycle spec describes (D2): an order moves one step at a
+  time along `received → accepted → fired → ready → handed_off → paid →
+  closed`, and nothing else. Each allowed step appends exactly one
+  `OrderEvent` — actor, `from_status` → `to_status`, timestamp — in the
+  same `BEGIN IMMEDIATE` transaction as the state change, the append-only
+  pattern `StockMovement` established, so the log is the audit trail
+  behind `Order.status`.
+- Everything off the path is refused with a 400 and leaves the order and
+  its log exactly as they were (conformance #3): a skipped state (an order
+  in `received` moved directly to `paid` stays in `received`), a backward
+  move, a repeat of the current state, any move from the terminal
+  `cancelled` or `closed`, a target that is not a state (the refusal names
+  the set), an unknown order (404), and an unknown actor. `cancelled` is
+  not a transition target: cancellation is 3.4's operation, carrying the
+  reason, the actor, and the permission gate.
+- The target arrives as its spec name (the string the API will carry) or
+  its `OrderStatus`, exactly as the channel does at intake. No endpoint or
+  screen mounts this yet: the order endpoints (4.1) and the intake screen
+  (6.1) come later.
+- Verified in `tests/unit/test_orders.py` (34 tests): each of the six
+  allowed steps, a full walk of the path recording all six transitions in
+  order, the string target, and every refusal above — each leaving the
+  order and its event log untouched. The unit suite (323 tests), the
+  contract suite (81), and `ruff check src tests` are green.
+
+
 ## Open order lines are editable until fired (`add_order_line`, `adjust_order_line`, `remove_order_line`) (3.2)
 
 - While an order is `received` or `accepted`, its dish lines are editable

@@ -1,5 +1,5 @@
-"""The order lifecycle service: intake, and the edits an open order allows
-(order-lifecycle spec; design D1, D2, D4, D7).
+"""The order lifecycle service: intake, the edits an open order allows, and
+its forward transitions (order-lifecycle spec; design D1, D2, D4, D7).
 
 `intake_order` is the recorder: one channel, its snapshotted lines, and the
 `received` state every order starts in (D2, D4). While the order is
@@ -38,6 +38,17 @@ Edits follow the same rules inside the edit window (D7):
 * an edit is not a transition: no `OrderEvent` is appended — the log records
   transitions (3.3).
 
+Transitions follow the state machine (D2): `transition_order` moves an
+order one step at a time along `received → accepted → fired → ready →
+handed_off → paid → closed`, and refuses anything else — a skipped state,
+a backward move, a repeat of the current state, or any move from the
+terminal `cancelled` or `closed`. Each allowed step appends exactly one
+`OrderEvent` — actor, from→to, timestamp — in the same `BEGIN IMMEDIATE`
+transaction as the state change, the append-only pattern `StockMovement`
+established, so the log is the audit trail behind `Order.status` and a
+refusal leaves both untouched. Cancellation is not a transition: it is
+3.4's operation, carrying the reason, the actor, and the permission gate.
+
 Unlike a `Sale` — a receipt, where the same dish twice would read as two
 dishes nobody ordered — intake does not merge repeated dishes: an order is
 mutable work, and the same version can legitimately appear twice with
@@ -45,9 +56,10 @@ different selections ("no onions" and "extra cheese", 5.1). Each submitted
 line becomes one `OrderLine`.
 
 Intake starts the order in `received` (D2) and appends no `OrderEvent`;
-edits likewise append none — the event log records transitions (3.3).
-Revenue stays a separate record (D1): nothing here writes a `Sale`;
-settlement happens when the order reaches `paid` (3.6).
+edits likewise append none. The log records transitions: `transition_order`
+appends exactly one event per allowed step (3.3). Revenue stays a separate
+record (D1): nothing here writes a `Sale`; settlement happens when the
+order reaches `paid` (3.6).
 """
 
 from collections.abc import Mapping, Sequence
@@ -57,13 +69,27 @@ from sqlalchemy.orm import Session
 from app.db import begin_immediate
 from app.errors import NOT_FOUND, VALIDATION_ERROR, DomainError
 from app.models import utc_now
-from app.models.order import Order, OrderChannel, OrderLine, OrderStatus
+from app.models.order import Order, OrderChannel, OrderEvent, OrderLine, OrderStatus
 from app.models.recipe import Recipe, RecipeVersion
 from app.models.user import User
 
 CHANNEL_NAMES = [channel.value for channel in OrderChannel]
 
 EDITABLE_ORDER_STATUSES: tuple[OrderStatus, ...] = (OrderStatus.RECEIVED, OrderStatus.ACCEPTED)
+
+# D2: the allowed forward path — one step at a time. `cancelled` is terminal
+# and reachable only through cancellation (3.4), never through a transition.
+FORWARD_PATH: tuple[OrderStatus, ...] = (
+    OrderStatus.RECEIVED,
+    OrderStatus.ACCEPTED,
+    OrderStatus.FIRED,
+    OrderStatus.READY,
+    OrderStatus.HANDLED_OFF,
+    OrderStatus.PAID,
+    OrderStatus.CLOSED,
+)
+FORWARD_PATH_NAMES = " → ".join(status.value for status in FORWARD_PATH)
+STATUS_NAMES = [status.value for status in OrderStatus]
 
 
 def _parse_channel(value: object) -> OrderChannel:
@@ -181,6 +207,37 @@ def _order_line_of(session: Session, order: Order, order_line_id: object) -> Ord
             NOT_FOUND, f"order line {order_line_id} is not a line of order {order.id}"
         )
     return line
+
+
+def _parse_status(value: object) -> OrderStatus:
+    """The target state as the enum the database stores, or the refusal that
+    names the set. Exact spec names, no case folding — as the channel is."""
+    if isinstance(value, OrderStatus):
+        return value
+    if not isinstance(value, str):
+        raise DomainError(
+            VALIDATION_ERROR,
+            f"target state must be one of {', '.join(STATUS_NAMES)}, got {type(value).__name__} ({value!r})",
+        )
+    try:
+        return OrderStatus(value.strip())
+    except ValueError:
+        raise DomainError(
+            VALIDATION_ERROR,
+            f"target state {value!r} is not an order state; the states are {', '.join(STATUS_NAMES)}",
+        ) from None
+
+
+def _forward_step(current: OrderStatus) -> OrderStatus | None:
+    """The one state `current` may move to on the forward path, or `None`
+    when it is terminal (D2: `cancelled` and `closed` end the path)."""
+    try:
+        index = FORWARD_PATH.index(current)
+    except ValueError:
+        return None  # `cancelled` is terminal
+    if index + 1 == len(FORWARD_PATH):
+        return None  # `closed` ends the path
+    return FORWARD_PATH[index + 1]
 
 
 def intake_order(session: Session, channel: object, lines: object, *, user_id: int) -> Order:
@@ -304,3 +361,67 @@ def remove_order_line(session: Session, order_id: int, order_line_id: int) -> No
         order = _editable_order(session, order_id)
         line = _order_line_of(session, order, order_line_id)
         session.delete(line)
+
+
+def transition_order(session: Session, order_id: int, to_status: object, *, user_id: int) -> Order:
+    """Move `order_id` one step along the forward path, made by `user_id` (D2).
+
+    The only move allowed from a state is its successor in `received →
+    accepted → fired → ready → handed_off → paid → closed`. Each allowed
+    step appends exactly one `OrderEvent` — actor, `from_status` →
+    `to_status`, timestamp — in the same `BEGIN IMMEDIATE` transaction as
+    the state change (D2, the append-only pattern `StockMovement`
+    established), so the log is the audit trail behind `Order.status`.
+    Returns the flushed `Order`. Raises `DomainError` and writes nothing —
+    no state change, no event — when the target is not a state (400,
+    naming the set), the order does not exist (404), the actor does not
+    exist (400), or the move is not the one allowed step: a skipped state,
+    a backward move, a repeat of the current state, or any move from the
+    terminal `cancelled` or `closed` (400, naming the path). Cancellation
+    is not a transition: it is 3.4's operation, carrying the reason, the
+    actor, and the permission gate, so `cancelled` is refused as a target.
+    """
+    target = _parse_status(to_status)
+    if target is OrderStatus.CANCELLED:
+        raise DomainError(
+            VALIDATION_ERROR,
+            "cancelling an order is a separate operation that records the reason, the "
+            f"actor, and the permission gate; a transition moves an order only along "
+            f"{FORWARD_PATH_NAMES}",
+        )
+    with begin_immediate(session):
+        order = session.get(Order, order_id)
+        if order is None:
+            raise DomainError(NOT_FOUND, f"order {order_id} does not exist")
+        if session.get(User, user_id) is None:
+            raise DomainError(
+                VALIDATION_ERROR,
+                f"user {user_id} does not exist; every transition must record its actor",
+            )
+        previous = order.status
+        expected = _forward_step(previous)
+        if expected is None:
+            raise DomainError(
+                VALIDATION_ERROR,
+                f"order {order.id} is {previous.value}, which is terminal — no transition "
+                "moves it further",
+            )
+        if target is not expected:
+            raise DomainError(
+                VALIDATION_ERROR,
+                f"order {order.id} is {previous.value}; from there the only allowed move is "
+                f"to {expected.value} — an order moves one state at a time along "
+                f"{FORWARD_PATH_NAMES}, so {target.value} is refused",
+            )
+        order.status = target
+        session.add(
+            OrderEvent(
+                order_id=order.id,
+                actor_id=user_id,
+                from_status=previous,
+                to_status=target,
+                created_at=utc_now(),
+            )
+        )
+        session.flush()
+        return order

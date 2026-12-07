@@ -353,7 +353,7 @@ class TestIntakeRefusals:
 
     def test_refuses_a_dish_with_no_saved_version(self, session, clerk):
         """A dish nobody has costed has no price to snapshot; refusing beats
-        inventing a charge (FR-014's spirit, and record_sale's rule)."""
+        inventing a charge (FR-014's spirit, and the sales record's rule)."""
         mystery = Recipe(name="Mystery Dish")
         session.add(mystery)
         session.commit()

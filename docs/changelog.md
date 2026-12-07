@@ -2,6 +2,31 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## The sales page is the sales record; recording happens on the order intake screen (6.2)
+
+- The **Sales** page is now the record of what the kitchen has charged, newest
+  first: each sale with its total, its payment method, and a link to its
+  kitchen ticket. The tap-to-order cart and the "record a sale" form are gone
+  from it — it writes nothing.
+- Recording a sale happens where the order is built. On the **Orders** screen,
+  settle the order and the settlement writes the sale: one path, one number, and
+  the amount charged is the order's own total, less anything comped on it.
+- A settled sale's ticket prints the order's dishes and plate counts, with no
+  prices, exactly as before. The sale row no longer keeps its own copy of the
+  lines, so the order's record is the single source of truth for what was sold —
+  the order, its lines, and its event log already say it, twice over.
+- The direct "record a sale" endpoint is gone: the sales API now only reads, and
+  a request that tries to write a sale there is refused. Anything that still
+  pointed at it — the sales page's own form and its browser-side cart — is gone
+  with it, with no compatibility shim left behind.
+- Verified: the sales page lists a settled sale with its total, method, and
+  ticket; the ticket prints the ordered dishes and carries no prices; the old
+  write endpoint is refused and records nothing. `tests/integration/
+  test_sales_ui.py` (11 tests), `tests/integration/test_sales_flow.py` (6),
+  `tests/contract/test_sales_contract.py` (6), and `tests/unit/test_sales.py`
+  (5) pin the migrated surface; the whole suite is 855 passed and
+  `ruff check src tests` is clean.
+
 ## The order intake screen builds, fires, and settles orders (`/orders`) (6.1)
 
 - New **Orders** page: the clerk's order in progress — the newest one they

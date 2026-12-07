@@ -57,12 +57,13 @@ class PaymentMethod(Enum):
 class Sale(Base):
     """One recorded order: what was sold, the amount charged, and how it was paid.
 
-    A sale is written two ways: the counter path (`services/sales.py`,
-    feature 005) records a walk-in order with its snapshot lines, and order
-    settlement (`services/orders.py::settle_order`, 3.6) writes the settlement
-    row when an order reaches `paid` — referencing the order via `order_id`
-    (D1), carrying its charged total, and writing no `SaleLine` rows: the
-    order's lines and event log are the record of the dishes.
+    Order settlement (`services/orders.py::settle_order`, 3.6) is the writer:
+    when an order reaches `paid` it writes the settlement row, referencing the
+    order via `order_id` (D1) and carrying its charged total. A settlement
+    writes no `SaleLine` rows — the order's lines and event log are the record
+    of the dishes — so `SaleLine` belongs to the sales that predate orders (the
+    counter path, feature 005): they keep NULL `order_id` and stay valid
+    (migration 1.3).
     """
 
     __tablename__ = "sale"

@@ -10,7 +10,7 @@ adjustment is limited to the manager-gated comp and cancellation (3.4, 3.5).
 
 Every rule is checked before the first row is written, inside one `BEGIN IMMEDIATE`
 transaction, so a refused operation leaves no order, no lines and no events
-behind — the conformance #3 rule `record_sale` established, carried onto the
+behind — the conformance #3 rule the sales record was built on, carried onto the
 mutable unit of work:
 
 * `channel` is exactly one of `OrderChannel` — `whatsapp`, `uber_eats`, or
@@ -310,8 +310,8 @@ def _resolve_priced_version(session: Session, recipe_id: object) -> RecipeVersio
     The dish must exist and have a saved version: the line snapshots the
     version in force at the moment it is recorded and its
     `selling_price_cents` (INV-3, INV-5) — a dish nobody has costed has no
-    price to snapshot, and refusing beats inventing one (FR-014's spirit,
-    and record_sale's rule).
+    price to snapshot, and refusing beats inventing one (FR-014's spirit, and
+    the sales record's rule).
     """
     recipe = session.get(Recipe, recipe_id)
     if recipe is None:

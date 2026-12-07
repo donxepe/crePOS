@@ -51,9 +51,12 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 from app.cli import seed_demo
+from app.db import build_engine, session_factory
 from app.main import create_app
+from app.models.recipe import Recipe, RecipeVersion
 from app.units import (
     UNIT_SCALE,
     ceil_quantity,
@@ -497,3 +500,93 @@ def test_a_line_naming_both_sources_is_a_validation_error(session: TestClient):
     error = assert_error_envelope(response, "VALIDATION_ERROR")
     assert "one source" in error["message"], error
     assert not any(dish["name"] == "Ambiguous dish" for dish in _recipes(session)), "a refused save wrote nothing"
+
+
+# --- Modifier groups and options on the save payload (change 2.1) --------------
+
+
+def test_a_recipe_save_carries_modifier_groups_and_options(session: TestClient, db_path: Path):
+    """The contract's `modifiers` field lands on the saved version as a snapshot."""
+    butter = _ingredient(session, "Butter")
+    response = session.post(
+        "/api/recipes",
+        json={
+            "name": "Crêpe Suprême",
+            "plates_per_batch": 10,
+            "selling_price": "5.00",
+            "lines": [{"ingredient_id": butter["id"], "quantity_per_batch": "0.200"}],
+            "modifiers": [
+                {
+                    "name": "Toppings",
+                    "options": [
+                        {"name": "No butter", "price_delta_cents": 0},
+                        {
+                            "name": "Extra butter",
+                            "price_delta_cents": 50,
+                            "ingredients": [{"ingredient_id": butter["id"], "quantity_per_batch": "0.050"}],
+                        },
+                    ],
+                }
+            ],
+        },
+        headers=ORIGIN,
+    )
+    assert response.status_code == 201, response.text
+
+    # The read shapes do not render modifiers yet, so the snapshot is checked against
+    # the rows the save wrote — that is the contract's promise: immutable per version.
+    with session_factory(build_engine(db_path))() as db:
+        version = db.scalar(
+            select(RecipeVersion).join(Recipe, RecipeVersion.recipe_id == Recipe.id).where(Recipe.name == "Crêpe Suprême")
+        )
+        assert version is not None, "the save did not create the version"
+        groups = list(version.modifier_groups)
+        assert [group.name for group in groups] == ["Toppings"]
+        options = {option.name: option for option in groups[0].options}
+        assert options["No butter"].price_delta_cents == 0
+        assert options["No butter"].ingredients == []
+        assert options["Extra butter"].price_delta_cents == 50
+        consumed = options["Extra butter"].ingredients
+        assert [(row.ingredient_id, row.quantity_per_batch) for row in consumed] == [(butter["id"], 50_000)]
+
+
+def test_modifier_payloads_are_refused_with_the_contract_envelope(session: TestClient):
+    """A bad modifier payload is the envelope, names what was wrong, and writes nothing."""
+    butter = _ingredient(session, "Butter")
+    recipe_id = _create_recipe(session, "Crêpe Refusée", 10, "5.00", [{"ingredient_id": butter["id"], "quantity_per_batch": "0.200"}])
+    versions_before = _versions(session, recipe_id)
+    payload = {
+        "plates_per_batch": 10,
+        "selling_price": "5.00",
+        "lines": [{"ingredient_id": butter["id"], "quantity_per_batch": "0.200"}],
+    }
+    cases = (
+        ({"name": "Toppings", "options": [], "dish": "x"}, "VALIDATION_ERROR", "dish"),
+        (
+            {
+                "name": "Toppings",
+                "options": [
+                    {"name": "X", "price_delta_cents": 0, "ingredients": [{"ingredient_id": 999999, "quantity_per_batch": "0.050"}]}
+                ],
+            },
+            "NOT_FOUND",
+            "999999",
+        ),
+        (
+            {
+                "name": "Toppings",
+                "options": [
+                    {"name": "X", "price_delta_cents": 0, "ingredients": [{"ingredient_id": butter["id"], "quantity_per_batch": "0.000"}]}
+                ],
+            },
+            "VALIDATION_ERROR",
+            "quantity_per_batch",
+        ),
+    )
+    for modifiers, code, named in cases:
+        response = session.put(f"/api/recipes/{recipe_id}", json={**payload, "modifiers": [modifiers]}, headers=ORIGIN)
+        error = assert_error_envelope(response, code)
+        assert named in error["message"] or any(named in str(detail) for detail in error["details"]), (
+            f"the refusal must name what was wrong: {error!r}"
+        )
+    assert _versions(session, recipe_id) == versions_before, "a refused modifier save appended a version or repointed the recipe"

@@ -640,6 +640,20 @@ ol.unpriced-list li,
   font-size: 0.85rem;
 }
 
+.visually-hidden {
+  /* Screen-reader-only text: the actions column's label, where a visible
+     header would name a column of icon buttons (axe empty-table-header). */
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 /* ------------------------------------------------------- micro-feedback */
 /* After a successful write the page reloads from the database and briefly flashes
    the row/item that changed. The animation is gated behind `prefers-reduced-motion:
@@ -663,64 +677,76 @@ ol.unpriced-list li,
   }
 }
 
-/* --------------------------------------------------------------- sales page */
-/* Feature 005: dishes are tap targets, so they inherit the filled-button and
-   44 px tap rules above; the grid only lays them out. */
-.dish-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
-  gap: 0.5rem;
-  margin: 0.5rem 0 1rem;
-}
-
-button.dish {
-  display: flex;
-  flex-direction: column;
-  gap: 0.15rem;
-  text-align: left;
-}
-
-button.dish .dish-name {
-  font-weight: 600;
-}
-
-button.dish .dish-price {
-  font-weight: 400;
-  font-size: 0.85rem;
-  opacity: 0.85;
-}
-
-button.dish.unavailable {
-  background: var(--surface-alt);
-  border-color: var(--field-border);
-  border-style: dashed;
-  color: var(--muted);
-  font-weight: 400;
-}
-
-/* Feature 008: the cart edit controls are phone taps too — the same 44 px bar
-   at every width the dish buttons get (003 research R13). */
-button.cart-dec,
-button.cart-inc,
-button.cart-remove,
-button.cart-clear {
-  min-height: 2.75rem;
-  min-width: 2.75rem;
-}
-
-.cart {
-  margin: 0.5rem 0 1rem;
-}
-
-.cart-empty {
-  color: var(--muted);
-  font-size: 0.85rem;
-}
-
 .sale-lines {
   list-style: none;
   margin: 0.5rem 0;
   padding: 0;
+}
+
+/* ----------------------------------------------------------- order intake */
+/* Change 6.1: the working order's screen. `.order-lines` is the roomy table
+   the order's lines print in, and the order's own controls follow the 44 px
+   tap-target bar (FR-018). The lifecycle forms (transition, cancel, comp,
+   settle) are the clerk's operations on the order: they sit in one wrapping
+   row of their own under the lines, each a labelled reason field and its
+   action. */
+
+.order-lines {
+  margin: 0.5rem 0 1rem;
+}
+
+button.order-dec,
+button.order-inc,
+button.order-remove {
+  /* The line steppers and remove are tap targets: a finger-sized control,
+     never a text link. */
+  min-height: 2.75rem;
+  min-width: 2.75rem;
+}
+
+.order-line .actions {
+  /* The line's remove and per-line comp forms, side by side, wrapping on
+     narrow screens. */
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.order-line .actions form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.order-line .actions input[name="reason"] {
+  /* A comp needs a reason (3.5); the field stays usable on a phone. */
+  max-width: 12rem;
+}
+
+.order-add,
+.order-lifecycle,
+.order-lifecycle form,
+.entry form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.order-lifecycle {
+  margin-top: 1rem;
+}
+
+.order-lifecycle input[name="reason"] {
+  max-width: 12rem;
+}
+
+.order .modifiers {
+  /* The selected modifier options, printed after the dish name as the
+     kitchen ticket reads them. */
+  color: var(--muted);
 }
 
 /* ------------------------------------------------------------- kitchen ticket */

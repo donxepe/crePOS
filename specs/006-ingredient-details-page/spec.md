@@ -6,7 +6,7 @@
 
 **Status**: Draft
 
-**Input**: User description: "Option B — additive ingredient details page modeled on the recipe pages: new GET route (shell, unknown-id page, forms posting to existing API endpoints), full movement ledger backed by the existing cursor-paged movements query (`before=` cursor + `limit`), display-unit form relocated there; reachable from each stock table row. `/stock` keeps shipped R6 history behavior and FR-012 confirmation untouched." Full handoff: `.specify/assessments/ingredient-details-page/decision.md`.
+**Input**: User description: "Option B — additive ingredient details page modeled on the recipe pages: new GET route (shell, unknown-id page, forms posting to existing API endpoints), full movement ledger backed by the existing cursor-paged movements query (`before=` cursor + `limit`), display-unit form relocated there; reachable from each stock table row. `/stock` keeps shipped R6 history behavior and FR-012 confirmation untouched." Full handoff: `docs/assessments/ingredient-details-page/decision.md`.
 
 ## User Scenarios & Testing *(mandatory)*
 

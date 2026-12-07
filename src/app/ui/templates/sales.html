@@ -1,135 +1,63 @@
-<!doctype html>
 {#
-  The sales entry page (feature 005).
+  The sales record (feature 005; migrated to the intake screen by change 6.2).
 
   Extends `base.html` — the shell owns `<head>`, nav, the message region and
   the one stylesheet/one defer script (contracts/pages.md §2), so this page
-  carries no inline `<style>`/`<script>`: the tap-to-order cart, form
-  submission, refusal display, in-flight submit disabling (FR-024) and the
-  expired-session refill all live in `/static/app.js`.
+  carries no inline `<style>`/`<script>`.
 
-  Markup hooks the shared script and the tests parse:
-  - `form.sales[action="/api/sales"][data-method="POST"]` — the single write
-    path; the page has no page-only route (INV-1);
-  - `button.dish[data-recipe-id][data-price][data-name]` — one tap adds a
-    plate; `data-price` is the server-rendered selling price, the cart preview
-    multiplies it, and the amount actually charged is the server's snapshot
-    arithmetic re-read after the reload (FR-012);
-  - a dish with no saved version is stated, not offered (US3 scenario 5 as on
-    the production page): its button is disabled and says so, so a dish nobody
-    has costed cannot be sold;
-  - `#sales-cart` with `#sales-total`, `select[name=payment_method]` with the
-    three contract payment methods, `p.sales-status[role=status]`;
-  - `tr.cart-line[data-recipe-id]` — one row per pending line, emitted by
-    `renderCart()` in first-tap order (the cart `Map` is keyed by recipe id in
-    insertion order, so editing a line never reorders the others); the row is
-    the hook the cart edit controls attach to — `button.cart-dec` and
-    `button.cart-inc`, native `type="button"` steppers rendered in the row's
-    Plates cell, labelled `aria-label="Decrease plates of {name}"` /
-    `"Increase plates of {name}"`, and `button.cart-remove`, the line's
-    remove control rendered in its Line total cell, labelled
-    `aria-label="Remove {name} from the order"` (FR-012: keyboard-operable
-    and focusable for free; `type="button"` because the row lives inside
-    `form.sales` and a bare button would submit the order);
-  - `button.cart-clear[type="button"][aria-label="Clear the whole order"]` —
-    the "Clear order" control inside `form.sales` (FR-010): a native button
-    that never submits, wired to the shared edit core `clearOrder()`;
-    FR-011 makes a reload restore the order, so this is the only way to
-    discard a pending order;
+  The page records nothing. An order is built, edited, fired and settled on
+  the order intake screen (`/orders`), and the settlement is what writes the
+  sale (order-intake-lifecycle D9) — so the tap-to-order cart, the dish grid
+  and the `POST /api/sales` form that used to live here are gone with the
+  endpoint. What is left is the record: what was charged, by whom, when, and
+  the kitchen ticket of each sale.
+
+  Markup hooks the tests parse:
   - `article.sale[data-sale-id]` with its `a.ticket[href="/sales/{id}/ticket"]`
-    print link, and the `<a href="/api/sales">full list</a>`.
+    print link, and the `<a href="/api/sales">full list</a>`;
+  - the empty state names the one action the page has: the intake screen.
 #}
 {% extends "base.html" %}
 
 {% block title %}Sales{% endblock %}
 
 {% block content %}
-  <h1>Record a sale</h1>
+  <h1>Sales</h1>
   <p>
-    Tap the dishes to add plates to the order, pick how the customer paid, and
-    record it. The total shown while you tap is a preview of the same arithmetic
-    the server applies at the moment you record — the amount charged is the
-    snapshot of each dish's price when the sale was written, printed below from
-    the database.
+    What the kitchen has charged, newest first. An order is built, edited, fired
+    and settled on the <a href="/orders">order intake screen</a>; the settlement
+    is what records the sale, so this page records nothing itself.
   </p>
 
-  {% if dishes %}
-    <section class="entry">
-      <h2>New order</h2>
-      <form class="sales" action="/api/sales" data-method="POST">
-        <div class="dish-grid">
-          {% for dish in dishes %}
-            {% if dish.version %}
-              <button type="button" class="dish" data-recipe-id="{{ dish.id }}" data-price="{{ dish.selling_price }}" data-name="{{ dish.name }}">
-                <span class="dish-name">{{ dish.name }}</span>
-                <span class="dish-price">{{ dish.selling_price }} {{ currency }} / plate</span>
-              </button>
-            {% else %}
-              {# A dish with no saved version has no price to charge: stated, not offered. #}
-              <button type="button" class="dish unavailable" disabled>{{ dish.name }} — no saved version yet; save a version on the recipe page before selling it</button>
-            {% endif %}
-          {% endfor %}
-        </div>
-
-        <table class="cart" id="sales-cart">
-          <thead>
-            <tr>
-              <th>Dish</th>
-              <th>Plates</th>
-              <th>Line total</th>
-            </tr>
-          </thead>
-          <tbody></tbody>
-          <tfoot>
-            <tr>
-              <th colspan="2">Amount to charge</th>
-              <td class="money" id="sales-total" data-currency="{{ currency }}">0.00 {{ currency }}</td>
-            </tr>
-          </tfoot>
-        </table>
-        <p class="cart-empty" id="sales-cart-empty">Nothing tapped yet — tap a dish above to start the order.</p>
-        <button type="button" class="cart-clear" aria-label="Clear the whole order">Clear order</button>
-
-        <label>Payment method
-          <select name="payment_method" required>
-            {% for method in payment_methods %}
-              <option value="{{ method }}">{{ method }}</option>
-            {% endfor %}
-          </select>
-        </label>
-
-        <button type="submit">Record sale</button>
-        <p class="sales-status" role="status" hidden></p>
-      </form>
-    </section>
-
-    <h2>Recent sales</h2>
-    {% if sales %}
-      {% for sale in sales %}
-        <article class="sale" data-sale-id="{{ sale.id }}">
-          <h3>{{ sale.total }} {{ currency }} — {{ sale.payment_method }}</h3>
-          <p class="meta">
-            recorded {{ sale.created_at }} by {{ sale.user.display_name }} ·
-            <a class="ticket" href="/sales/{{ sale.id }}/ticket">print kitchen ticket</a>
-          </p>
+  <h2>Recent sales</h2>
+  {% if sales %}
+    {% for sale in sales %}
+      <article class="sale" data-sale-id="{{ sale.id }}">
+        <h3>{{ sale.total }} {{ currency }} — {{ sale.payment_method }}</h3>
+        <p class="meta">
+          recorded {{ sale.created_at }} by {{ sale.user.display_name }} ·
+          <a class="ticket" href="/sales/{{ sale.id }}/ticket">print kitchen ticket</a>
+        </p>
+        {# A settlement sale records no lines of its own (D1): the order's lines
+           are the record of the dishes, and its ticket prints them. A sale that
+           predates orders prints the lines it recorded. #}
+        {% if sale.lines %}
           <ul class="sale-lines">
             {% for line in sale.lines %}
               <li>{{ line.plates }} × {{ line.recipe_name }} — {{ line.line_total }} {{ currency }}</li>
             {% endfor %}
           </ul>
-        </article>
-      {% endfor %}
-      {% if total_sales > sales | length %}
-        <p class="older">
-          …and {{ total_sales - (sales | length) }} older sale(s):
-          <a href="/api/sales">full list</a>
-        </p>
-      {% endif %}
-    {% else %}
-      <p class="empty">No sales recorded yet — tap dishes above and record the first order.</p>
+        {% endif %}
+      </article>
+    {% endfor %}
+    {% if total_sales > sales | length %}
+      <p class="older">
+        …and {{ total_sales - (sales | length) }} older sale(s):
+        <a href="/api/sales">full list</a>
+      </p>
     {% endif %}
   {% else %}
-    {# Empty state names the first action instead of offering an empty picker. #}
-    <p class="empty">No dishes yet — add the first dish on the <a href="/recipes">recipe page</a> before recording a sale.</p>
+    {# The empty state names the page's one action instead of offering a picker. #}
+    <p class="empty">No sales recorded yet — build and settle the first order on the <a href="/orders">order intake screen</a>.</p>
   {% endif %}
 {% endblock %}

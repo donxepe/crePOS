@@ -1,30 +1,33 @@
 <!doctype html>
 {#
-  The kitchen ticket for one sale (feature 005).
+  The kitchen ticket: one order's dishes, plate counts, and the modifier
+  options selected on each line (change 5.3).
 
   Extends `base.html` like every page (contracts/pages.md §2: no inline
   `<style>`/`<script>`); the print layout lives in `/static/app.css` under
   `@media print` and the print button is acted on by `/static/app.js` via the
   `button[data-print]` hook.
 
-  A ticket is a work order, not a bill: it prints the sale number, the time,
-  and each dish with its plate count — no money figure anywhere, so the kitchen
-  never sees (or leaks) what a customer was charged. Everything on it is read
-  from the sale row the API serves (`services/sales.py::get_sale`); nothing is
-  computed here.
+  A ticket is a work order, not a bill: it prints the ticket number, the
+  time, and each dish with its plate count and its selected modifiers — no
+  money figure anywhere, so the kitchen never sees (or leaks) what a customer
+  was charged. Everything on it is read from the row the service loads —
+  `services/orders.py::get_order` for an order, `services/sales.py::get_sale`
+  for a legacy sale — and rendered by `order_ticket_lines` / `ticket_lines`;
+  nothing is computed here.
 #}
 {% extends "base.html" %}
 
-{% block title %}Ticket #{{ sale.id }}{% endblock %}
+{% block title %}Ticket #{{ ticket.id }}{% endblock %}
 
 {% block content %}
   <article class="ticket-page">
-    <h1 class="ticket-title">Ticket #{{ sale.id }}</h1>
-    <p class="ticket-time">{{ sale.created_at }}</p>
+    <h1 class="ticket-title">Ticket #{{ ticket.id }}</h1>
+    <p class="ticket-time">{{ ticket.created_at }}</p>
     <hr>
     <ol class="ticket-lines">
       {% for line in ticket_lines %}
-        <li>{{ line.plates }} plate(s) of <span class="ticket-dish">{{ line.recipe_name }}</span></li>
+        <li>{{ line.plates }} plate(s) of <span class="ticket-dish">{{ line.recipe_name }}</span>{% if line.modifiers %} (<span class="ticket-modifiers">{{ line.modifiers | join(", ") }}</span>){% endif %}</li>
       {% endfor %}
     </ol>
     <hr>

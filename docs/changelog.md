@@ -2,6 +2,535 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Orders, their lifecycle, modifiers, cancel and comp are documented for users (6.3)
+
+- The user guide grows an **Orders** section that walks the whole order in
+  user terms: the three channels, the received → accepted → fired → ready →
+  handed_off path one step at a time, the edit window and the freeze firing
+  brings, the kitchen ticket, cancel with its role gate, comp with its
+  recorded reason and amount, and settlement that follows the channel's
+  payment method. Every quoted response is the app's own, from a live run.
+- Modifiers are documented where they live: the recipe save that offers them
+  (including the database read of the option ids, which no endpoint lists
+  yet), the order line that selects them with per-plate deltas and the
+  duplicate/unknown-option refusals, and the linked production run that
+  deducts the extra ingredients — "Extra cheese" deducts cheese.
+- The **Sales** section is rewritten to the record the page became in 6.2:
+  it reads settled sales, prints the order's dishes and selections on the
+  ticket with no prices, and the old write endpoint is gone — its refusal is
+  quoted. The endpoint reference gains the eleven order endpoints and loses
+  the sale-write row; the page table gains `/orders` and `/sales`.
+- Verified: the guide's own standard holds — every quoted output came from a
+  live server over a throwaway seed-demo database (intake → modifiers → fire
+  → kitchen ticket → linked production → cancel → comp → settle → sales
+  record). The change is docs-only: no code and no tests moved.
+
+## The sales page is the sales record; recording happens on the order intake screen (6.2)
+
+- The **Sales** page is now the record of what the kitchen has charged, newest
+  first: each sale with its total, its payment method, and a link to its
+  kitchen ticket. The tap-to-order cart and the "record a sale" form are gone
+  from it — it writes nothing.
+- Recording a sale happens where the order is built. On the **Orders** screen,
+  settle the order and the settlement writes the sale: one path, one number, and
+  the amount charged is the order's own total, less anything comped on it.
+- A settled sale's ticket prints the order's dishes and plate counts, with no
+  prices, exactly as before. The sale row no longer keeps its own copy of the
+  lines, so the order's record is the single source of truth for what was sold —
+  the order, its lines, and its event log already say it, twice over.
+- The direct "record a sale" endpoint is gone: the sales API now only reads, and
+  a request that tries to write a sale there is refused. Anything that still
+  pointed at it — the sales page's own form and its browser-side cart — is gone
+  with it, with no compatibility shim left behind.
+- Verified: the sales page lists a settled sale with its total, method, and
+  ticket; the ticket prints the ordered dishes and carries no prices; the old
+  write endpoint is refused and records nothing. `tests/integration/
+  test_sales_ui.py` (11 tests), `tests/integration/test_sales_flow.py` (6),
+  `tests/contract/test_sales_contract.py` (6), and `tests/unit/test_sales.py`
+  (5) pin the migrated surface; the whole suite is 855 passed and
+  `ruff check src tests` is clean.
+
+## The order intake screen builds, fires, and settles orders (`/orders`) (6.1)
+
+- New **Orders** page: the clerk's order in progress — the newest one they
+  hold that is not settled, cancelled, or closed — or the start form when
+  they hold none. One page carries the whole lifecycle: build, edit, fire,
+  cancel, comp, settle.
+- Building the order: choose the channel (whatsapp, uber_eats, counter),
+  the first dish, and its plate count. Then add dishes, step plate counts
+  up and down (the minus is disabled at one plate), and remove lines. Every
+  figure on the screen is re-read from the server after each write — the
+  screen holds no order state of its own, and a reload shows the truth.
+- The lifecycle continues on the same page: accept, fire to the kitchen,
+  mark ready, hand off to the customer, then settle. Firing freezes the
+  order's lines (the same freeze a comped line gets), and the cancel form
+  is offered only to those who may cancel — the clerk before firing, the
+  manager from firing up to ready, never after hand-off. Comp is the
+  manager's while the order is unpaid, and a line that is already comped
+  hides its comp control.
+- Settling follows the channel: whatsapp and counter settle with a
+  payment-method choice (CASH, CARD, TRANSFER); uber_eats settles through
+  the platform — no choice is offered, the platform collects the money,
+  and the clerk only records that it did.
+- The order belongs to the clerk's account, not the session: reload the
+  page or sign in again and the same order comes back. A session that
+  expires mid-entry keeps the start form's values and refills them after
+  signing in again.
+- The screen links each order's kitchen ticket (5.3), so the cook's view
+  is one click away.
+- Verified in a browser walkthrough — intake → add/adjust/remove lines →
+  fire → ready → hand off → settle, plus the clerk's cancel, the kitchen
+  ticket, and the expired-session refill — and an axe accessibility audit
+  of the screen reports zero violations.
+  `tests/contract/test_orders_lines_contract.py` (35 tests) and
+  `tests/integration/test_order_intake_ui.py` (19 tests) pin the line
+  endpoints' envelopes and the screen's contract; the order-domain suites
+  and the two new 6.1 suites are 353 passed in total, the whole suite is
+  923 passed, and `ruff check src tests` is clean.
+
+## The kitchen ticket carries the modifiers each line selected (5.3)
+
+- The kitchen ticket — `GET /orders/{order_id}/ticket` — now prints, for
+  every line of an order, the dish, its plate count, and the modifier
+  options the customer selected on that line ("Extra cheese", "No onions",
+  a substitution by its option name), so the cook makes the dish exactly
+  as ordered.
+- The ticket is still a work order, not a bill: no price or delta appears
+  on it — the dish, the plates, and the customizations only — so the
+  kitchen never sees (or leaks) what a customer was charged.
+- What the ticket shows is exactly what the order recorded at intake: the
+  selections print in the order they were recorded, each line keeps its
+  own (the same dish twice with different customizations prints twice),
+  and an unmodified line prints its dish alone. A later catalog change
+  cannot rewrite what the kitchen sees.
+- The sale ticket prints the same shape with no modifiers — a sale records
+  no selections — and both tickets keep the print hook and the dated
+  ticket header they already had.
+- Verified in `tests/unit/test_order_ticket.py` (6 tests) and
+  `tests/integration/test_order_ticket_ui.py` (5 tests): a fired modified
+  order's ticket shows the dish name and its selected modifiers, an
+  unmodified line prints its dish alone, the same dish twice keeps each
+  line's selections, a substitution prints by name, an empty order tickets
+  no dishes, and an unknown order is the `NOT_FOUND` refusal; over the
+  wire the page carries the negotiation (sign-in redirect, 401 envelope)
+  and no money figure. The touched sales, order, modifier, contract, and
+  persistence suites are 308 passed in total, the whole suite is 869
+  passed, and `ruff check src tests` is clean.
+
+## Production entries deduct the ingredients the customer selected (`order_line_id`) (5.2)
+
+- Production can now be logged against a specific order line: the
+  `POST /api/production` body takes an optional `order_line_id`, and the
+  logged run is linked to that line of the order — a `ProductionEntry`
+  gains an `order_line_id`, null for an ordinary batch log.
+- A linked run deducts what the customer actually ordered: the recipe's
+  lines plus every selected modifier option's ingredient rows — an
+  "Extra cheese" option consumes cheese on top of the recipe's own
+  flour and milk. Each option row scales by the same round-up batch rule
+  the recipe's lines follow (INV-6), two options consuming the same
+  ingredient merge into one line of the entry, and the entry pins the
+  recipe version the line ordered — a recipe edit saved after intake
+  cannot rewrite what was fired.
+- An option that consumes no ingredient ("no onions") has no stock
+  effect: the linked run's lines, quantities and total are exactly what
+  the same plates log unlinked, and unlinked batch production is
+  unchanged.
+- The link is validated before anything is written: an `order_line_id`
+  naming no order line is a 404, a line of another recipe is a 404, a
+  malformed id is a 400 naming the field — every refusal leaves no
+  entry, no lines, no movements, no balance change (conformance #3).
+  The run's ordinary guards cover the option's ingredients too: a short
+  ingredient is a 409 naming it, an unpriced one a 400 (FR-014).
+- The production log and the production page render `order_line_id`
+  next to the version the entry pinned; the production UI itself is
+  unchanged (batch logging posts no line id).
+- Verified in `tests/unit/test_production.py` (36 tests, 11 new):
+  "extra cheese" deducts cheese through the linked entry, "no onions"
+  deducts nothing extra, option consumption rounds up per plate, two
+  options on one ingredient book one line, a short or unpriced option
+  ingredient refuses with nothing stored, an unknown or foreign line
+  refuses, a substitution deducts its new ingredient, and the entry pins
+  the version the line ordered. The touched production, order, modifier,
+  contract, and persistence suites are 367 passed in total, the whole
+  suite is 858 passed, and `ruff check src tests` is clean.
+
+## Modifier selections on order lines, priced at intake (`order_line_modifier`) (5.1)
+
+- Order lines now record the modifiers the customer picked: each line
+  carries its selected modifier options as rows of their own
+  (`order_line_modifier`), each holding the option's price delta as it
+  stood at intake. A later change to the option — a re-costed version —
+  can never rewrite a recorded line (INV-5), and the same dish can
+  appear twice on one order with different selections.
+- The selections join the charge: a line's total is the unit price plus
+  the selected deltas, times the plates — exact whole cents (research
+  R3) — and the charged total, comps, and the settled `Sale` all carry
+  the deltas through. A +50-cent option raises the total, a zero-delta
+  option ("no onions") changes nothing.
+- A substitution is recorded on the line by recording the selection of
+  the substitution option: modifier options gain an `is_substitution`
+  flag, set when the version is saved ("Almond milk for dairy"), and an
+  order line records the substitution by selecting it.
+- Selections are validated before anything is written: an option must
+  exist and be a modifier of the version the line pins (an option of
+  another dish, or of an earlier version, is a 404), the same option
+  twice on one line is a 400 (a selection is a choice, not a quantity),
+  and selections that drive the line's charge below zero are a 400 —
+  every refusal leaves no order, no lines, no events, no selection rows
+  (conformance #3).
+- The edit window treats selections like any part of a line: an added
+  line can carry selections, an adjusted line recomputes its total from
+  the snapshotted deltas and the new plate count, and a removed line
+  takes its selections with it. The rendered order row lists each
+  line's selections — option, group, snapshotted delta, substitution
+  flag.
+- Kitchen databases upgrade in place: `create_schema` adds
+  `modifier_option.is_substitution` (existing options read back as not
+  substitutions) and fills in the `order_line_modifier` table; the
+  recipe-save endpoint passes `is_substitution` through on the option
+  payload and refuses a non-boolean.
+- Verified in `tests/unit/test_order_modifiers.py` (28 tests): the
+  +50-cent option raises the total, the zero-delta option does not,
+  the substitution is recorded on the line with its flag, the delta is
+  snapshotted, every refusal leaves nothing stored, the edit window and
+  comp and settlement carry the deltas, and the migration gains the
+  column with its rows surviving. The touched order, recipe, modifier,
+  schema, migration, contract, and persistence suites are 327 passed in
+  total, and `ruff check src tests` is clean.
+
+## Open orders survive a reload and a session expiry (`GET /api/orders/open`) (4.2)
+
+- The open order lives only on the server now: `GET /api/orders/open`
+  answers the signed-in clerk's order in progress, found by the account
+  — never by the session — so a page reload and a session expiry
+  followed by signing in again both restore the same order exactly as
+  it was left, lines, event log, and charged total included (D8,
+  replacing 008's client-side cart that died with the tab).
+- "Open" is D7's edit window: an order is open while it is `received`
+  or `accepted` — the states whose dish lines can still be edited. An
+  order that has moved on (`fired` onward), been cancelled, or been
+  settled is no longer the intake screen's to restore.
+- A clerk with no open order is a 404 `NOT_FOUND`, not an empty order —
+  the answer an unknown order id gives — and one clerk's open order
+  never answers another's: the restore is keyed by the account.
+- `src/app/services/orders.py` adds `open_order_row` — the newest open
+  order of a clerk, rendered by the same `order_row` every other read
+  answers — and the endpoint is registered before `/{order_id}` so the
+  literal `open` never reaches the id path's integer parse.
+- Verified in `tests/integration/test_orders_persistence.py` (7 tests):
+  a reload restores the edited order as it was left; an expired session
+  plus signing in again restores the same order; an order that moved on
+  or was cancelled is no longer restorable; a clerk with none is 404;
+  clerks are isolated from each other's orders; and the read requires a
+  session — all at the HTTP boundary over a throwaway database. The
+  contract suite gains `TestOpenOrder` (5 tests) pinning the shape and
+  the refusals. The focused run of the two order suites and
+  `tests/unit/test_orders.py` is 260 passed, and `ruff check src tests`
+  is clean.
+
+
+## Order comp: manager-gated, unpaid only (`comp_order`) (3.5)
+
+- `src/app/services/orders.py` adds `comp_order` — the operation the
+  order-lifecycle spec describes for comps (D5): a manager zeroes the
+  charge of one line or of the whole order while the order is unpaid,
+  recording the reason and the actor. A comp is not a transition and not
+  a mutation of the line: it appends exactly one `OrderEvent` carrying
+  the comped scope — the line, or the whole order when
+  `comp_order_line_id` is null — and the amount, in the same `BEGIN
+  IMMEDIATE` transaction, and the lines keep their intake snapshots
+  (INV-5).
+- The charged total is computed, never stored: `charged_total_cents`
+  returns the sum of line totals minus the sum of comp amounts — the
+  figure settlement (3.6) will write onto the `Sale`. The receipt shows
+  the comp rather than hiding it.
+- The gates: only a manager can comp (D3); only while the order is
+  unpaid — every state before `paid` takes a comp, and `paid`, `closed`,
+  and `cancelled` refuse it. The comped amount is whatever is still
+  chargeable in the scope, so a scope already fully comped is refused
+  and the charged total can never go negative. A comped line is frozen
+  against the edit window: it can be neither adjusted nor removed, so
+  the figure the log records stays true.
+- Every refusal leaves the order and its event log exactly as they were
+  (conformance #3): a missing, blank, or non-text reason (400), an
+  unknown order (404), an unknown actor (400), a clerk (400, naming the
+  manager gate), an order at `paid` (400) or `closed`/`cancelled` (400),
+  a line that is not a line of this order (404), and a line or order
+  already comped (400).
+- Verified in `tests/unit/test_orders.py` (23 tests): a manager comps a
+  line in every unpaid state and the whole order, the charged total
+  tracks the log, comped lines freeze against edits, and every refusal
+  above — each leaving the order and its log untouched. The unit suite
+  (368 tests), the contract suite (81), and `ruff check src tests` are
+  green. No endpoint or screen mounts this yet: the order endpoints
+  (4.1) and the intake screen (6.1) come later.
+
+
+## Order cancellation: required reason, role-gated actor (`cancel_order`) (3.4)
+
+- `src/app/services/orders.py` adds `cancel_order` — the operation that
+  takes an order out of the forward path (spec: cancellation with reason
+  and permission). An order that has not reached `handed_off` can be
+  cancelled: a clerk cancels only before the order is `fired`, and at or
+  after `fired` only a manager can (D3); at or after `handed_off` the
+  order is the customer's, so cancellation is refused, as it is from the
+  terminal `cancelled`.
+- The reason is required free text: a cancellation submitted without one
+  is refused with a 400 — the reason is what makes the event worth
+  auditing. It is stored as given, without surrounding whitespace, and
+  validated before the first row is written.
+- The allowed cancellation appends exactly one `OrderEvent` — actor,
+  reason, `from_status` → `cancelled`, timestamp — in the same `BEGIN
+  IMMEDIATE` transaction as the state change, so the log records why the
+  order was cancelled and by whom. The order's lines stay as the record
+  of what was cancelled, and a `cancelled` order is frozen for edits (D7).
+- Every refusal leaves the order and its event log exactly as they were
+  (conformance #3): a missing, blank, or non-text reason (400), an unknown
+  order (404), an unknown actor (400), a clerk at or after `fired` (400,
+  naming the manager gate), an order at or after `handed_off` (400), and
+  re-cancelling an already `cancelled` order (400).
+- Verified in `tests/unit/test_orders.py` (22 tests): a clerk cancels
+  before firing, a manager cancels at or after firing (and before it too),
+  the lines stay, and every refusal above — each leaving the order and its
+  event log untouched. The unit suite (345 tests), the contract suite (81),
+  and `ruff check src tests` are green. No endpoint or screen mounts this
+  yet: the order endpoints (4.1) and the intake screen (6.1) come later.
+
+
+## Order transitions: one event per allowed forward step (`transition_order`) (3.3)
+
+- `src/app/services/orders.py` adds `transition_order` — the state machine
+  the order-lifecycle spec describes (D2): an order moves one step at a
+  time along `received → accepted → fired → ready → handed_off → paid →
+  closed`, and nothing else. Each allowed step appends exactly one
+  `OrderEvent` — actor, `from_status` → `to_status`, timestamp — in the
+  same `BEGIN IMMEDIATE` transaction as the state change, the append-only
+  pattern `StockMovement` established, so the log is the audit trail
+  behind `Order.status`.
+- Everything off the path is refused with a 400 and leaves the order and
+  its log exactly as they were (conformance #3): a skipped state (an order
+  in `received` moved directly to `paid` stays in `received`), a backward
+  move, a repeat of the current state, any move from the terminal
+  `cancelled` or `closed`, a target that is not a state (the refusal names
+  the set), an unknown order (404), and an unknown actor. `cancelled` is
+  not a transition target: cancellation is 3.4's operation, carrying the
+  reason, the actor, and the permission gate.
+- The target arrives as its spec name (the string the API will carry) or
+  its `OrderStatus`, exactly as the channel does at intake. No endpoint or
+  screen mounts this yet: the order endpoints (4.1) and the intake screen
+  (6.1) come later.
+- Verified in `tests/unit/test_orders.py` (34 tests): each of the six
+  allowed steps, a full walk of the path recording all six transitions in
+  order, the string target, and every refusal above — each leaving the
+  order and its event log untouched. The unit suite (323 tests), the
+  contract suite (81), and `ruff check src tests` are green.
+
+
+## Open order lines are editable until fired (`add_order_line`, `adjust_order_line`, `remove_order_line`) (3.2)
+
+- While an order is `received` or `accepted`, its dish lines are editable
+  (design D7 — 008's edit behavior carried onto the server-side order): a
+  clerk can add a dish line, remove a line, or change a line's plate count.
+  An added line snapshots the recipe version in force at the moment it is
+  added and its `selling_price_cents` (INV-3, INV-5) — a dish re-costed
+  after intake is priced at the new price on the added line, while the
+  lines already on the order keep their own snapshots.
+- Adjusting a line changes only the plate count: the line keeps the price
+  snapshot taken when it was recorded, and its `line_total_cents` is the
+  exact product of that snapshot and the new count, so the order's charged
+  total reflects the edit. Removing the last line is allowed — an open
+  order is work in progress, and the clerk can add the dish back.
+- Once the order has left the window — `fired` onward, and `cancelled` —
+  every edit is refused with a 400 naming the rule: after firing, only the
+  manager-gated comp and cancellation (3.4, 3.5) can adjust an order. An
+  edit is not a transition, so no `OrderEvent` is appended — the event log
+  records transitions (3.3).
+- Verified in `tests/unit/test_orders.py` (38 tests): adjust, add, and
+  remove in `received` and `accepted`; the snapshot rules; and every
+  refusal — the frozen states past the window for each operation, unknown
+  orders, lines belonging to another order, plate counts below one, and
+  unknown or unpriced dishes — each leaving the order exactly as it was.
+  The unit suite (289 tests), the contract suite (81), and `ruff check src
+  tests` are green. No endpoint or screen mounts these yet: the order
+  endpoints (4.1) and the intake screen (6.1) come later.
+
+
+## Order intake: `received` orders with channel and snapshot lines (`intake_order`) (3.1)
+
+- `src/app/services/orders.py` adds `intake_order` — the only write path
+  into the order tables — recording an intake as an `Order` in the
+  `received` state (D2): its channel (`whatsapp` / `uber_eats` / `counter`,
+  D4 — stored, not inferred), the submitting staff account, and one
+  `OrderLine` per submitted dish line, pinned to the recipe version in
+  force at intake and its `selling_price_cents` snapshot (INV-3, INV-5),
+  with `line_total_cents` the exact product of the snapshot price and the
+  plate count. Unlike a sale, intake merges nothing: an order is mutable
+  work, and the same dish may appear twice with different selections (5.1).
+- Every rule is checked before the first row, inside one `BEGIN IMMEDIATE`
+  transaction, so a refused intake stores nothing (conformance #3): an
+  unknown channel is refused naming the allowed set, and an empty order, a
+  plate count below one (or not a whole number), a malformed line, an
+  unknown dish, a dish with no saved version to price, and an unknown
+  staff account are all refused — including when the refusal comes after
+  good lines, which leave nothing behind.
+- No `OrderEvent` on intake: the event log records transitions (3.3), and
+  intake is not one. Nothing writes a `Sale` here — revenue is the
+  settlement written when the order reaches `paid` (3.6, D1). No endpoint
+  or screen mounts this yet: the order endpoints (4.1) and the intake
+  screen (6.1) come later.
+- Verified in `tests/unit/test_orders.py` (26 tests): all three channels
+  take the same happy path; the version and price in force at intake are
+  pinned and a later price change cannot rewrite a recorded line; the same
+  dish twice stays two lines; and each refusal — unknown channel (naming
+  the set), empty order, plate count below one or not whole, malformed
+  line, unknown dish, dish with no saved version, unknown staff account —
+  stores no order, line, or event. The unit and contract suites (332
+  tests) and `ruff check src tests` are green.
+
+## Modifier groups and options on recipe-version saves (`modifiers` on the recipe save payload) (2.1)
+
+- `POST /api/recipes` and `PUT /api/recipes/{recipe_id}` accept an
+  optional `modifiers` field: the customization groups a dish offers —
+  each group has a `name` and `options`, each option a `name`, a
+  `price_delta_cents` (whole cents, any sign), and optionally the
+  `ingredients` it consumes (`ingredient_id` plus
+  `quantity_per_batch`, the same 3-dp string a recipe line uses, in the
+  ingredient's unit). Unknown fields at any level are refused by name;
+  an unknown ingredient id is a 404; a zero or non-positive consumption
+  quantity, a float delta, or a duplicate group/option name is a 400 —
+  all before anything is written.
+- The groups and options are snapshotted onto the version that was
+  saved and never repointed: editing a modifier is a save, so earlier
+  versions keep their own snapshot and the order lines that reference
+  them are untouched (order-modifiers spec, design D6, INV-3). Modifier
+  consumption is exempt from the FR-014 price rule — design D6 keeps it
+  out of costing, so a modifier may name an ingredient with no price row.
+- The read shapes (`version_summary`, version history) do not render
+  modifiers yet — no consumer needs them yet; 5.x/6.x define the shape.
+- Verified in `tests/unit/test_recipes.py` (a saved version snapshots
+  its groups and options; an edit leaves the earlier snapshot and an
+  order line pinned to it unchanged; unknown ingredient, zero quantity,
+  duplicate group name, and float delta are refused without a trace)
+  and `tests/contract/test_recipes_contract.py` (the payload round-trips
+  to the snapshot; bad payloads are the error envelope and write
+  nothing); the unit and contract suites (306 tests) and
+  `ruff check src tests` are green.
+
+## User role, order links, and the platform payment method (`user.role`, `sale.order_id`, `production_entry.order_line_id`) (1.3)
+
+- `src/app/models/user.py` adds `User.role` — the staff role (D3):
+  `clerk` / `manager` (`UserRole`), the gate for the manager-only
+  transitions — cancelling an order at or after `fired`, and comping
+  (3.4, 3.5); every other transition is a clerk's. New accounts default
+  to `clerk`; the 1.3 migration backfills every pre-change account to
+  `manager`, so no current user is locked out. The stored text is the
+  enum member's name — what SQLAlchemy's `Enum` persists and resolves —
+  so the backfill writes `MANAGER`, not the value `manager`; the API
+  renders the lowercase value.
+- `src/app/models/sale.py` gains the nullable `order_id` foreign key →
+  `order` (D1): the settlement link a `Sale` written at `paid` carries.
+  The sales that predate orders keep `NULL` and stay valid — the
+  migration adds the column and never rewrites a row. `PaymentMethod`
+  gains `PLATFORM` (D5), the uber_eats settlement method; the enum
+  column carries no CHECK constraint, so an upgraded database accepts it
+  without a table rebuild.
+- `src/app/models/production.py` gains the nullable `order_line_id`
+  foreign key → `order_line` (D6): the link 5.2 uses to expand a linked
+  entry's consumption with the selected options' ingredient rows.
+  Unlinked batch production keeps `NULL` and is unchanged.
+- `app.models._migrate_order_lifecycle` adds the three columns to an
+  existing kitchen, idempotently — a column that already exists is left
+  alone, and all three ALTERs run in one transaction. The `REFERENCES`
+  clauses resolve once `create_all` builds `order` and `order_line`;
+  existing rows are never checked against them.
+- Verified in `tests/unit/test_order_lifecycle_migration.py`: an
+  existing database gains the three columns with its accounts backfilled
+  to `manager` and its sale and production entry staying valid; a fresh
+  database gets the same shape with new accounts defaulting to `clerk`;
+  `create_schema` is idempotent; the role enum holds exactly {clerk,
+  manager}; a `PLATFORM` sale round-trips on a migrated database; and
+  the new foreign keys refuse a dangling link while allowing NULL.
+- RED by design: nothing reads `role` yet — the permission gates (3.4,
+  3.5) come later; nothing links a sale to an order yet — the settlement
+  (3.6) and the order endpoints (4.1) come later; nothing links a
+  production entry to an order line yet — 5.2 comes later; the full
+  suite (545 tests) and `ruff check src tests` are green.
+
+## Order, order line, and order event tables (`order`, `order_line`, `order_event`) (1.2)
+
+- `src/app/models/order.py` adds the three entities the order-lifecycle
+  spec and design D1/D2/D4/D5 describe, so orders have a home before the
+  intake service (3.1–3.6) and the order endpoints (4.1) that write and
+  read them:
+  - `Order`: `channel` (`whatsapp` / `uber_eats` / `counter`, D4 — stored,
+    not inferred), `status` (the `received → accepted → fired → ready →
+    handed_off → paid → closed` lifecycle, plus terminal `cancelled`, D2),
+    the submitting clerk (`user_id`), and `created_at`. No money column on
+    the order itself: revenue is the settlement `Sale` written at `paid`
+    (D1), so a later edit can never rewrite it.
+  - `OrderLine`: the version in force at intake, `plates`
+    (`CHECK (plates >= 1)`), and the price snapshot taken at intake —
+    `unit_price_cents` and `line_total_cents`, both non-negative (INV-5).
+    Lines are editable while the order is `received` or `accepted` and
+    frozen at `fired` (D7, service-enforced); the line carries its own id
+    because a production entry (1.3/5.2) and modifier selections (5.1)
+    link to one line, and the same dish can appear twice with different
+    selections.
+  - `OrderEvent`: the append-only log — actor, reason, `from_status` →
+    `to_status`, timestamp — one row per transition, appended in the same
+    transaction as the state change (D2). A comp is an event, not a line
+    mutation: `comp_order_line_id` (null for the whole order) and
+    `comp_amount_cents` (non-negative) carry the comped scope and amount
+    (D5); the charged total is Σ line totals − Σ comp amounts at
+    settlement.
+- The entities are registered in `app.models`, so `create_schema` builds
+  the three tables additively — an existing database gains them on the
+  next run and a second run changes nothing. No migration function is
+  needed: the tables are pure additions.
+- Verified in `tests/unit/test_order_schema.py`: a fresh database gets
+  the three tables with the columns the spec names; an existing database
+  gains them without losing its rows; `create_schema` is idempotent; the
+  channel and status enums hold exactly the spec's sets; an order
+  round-trips with its lines, a transition event, and a comp event; and a
+  row that breaks a CHECK — a zero-plate line, negative money, a negative
+  comp amount — is refused with nothing stored.
+- RED by design: nothing reads or writes these tables yet — the intake
+  service (3.1–3.6), the endpoints (4.1), and the production link
+  (1.3/5.2) come later; the full suite (535 tests) and `ruff check src
+  tests` are green.
+
+## Modifier group and option tables (`modifier_group`, `modifier_option`, `modifier_option_ingredient`) (1.1)
+
+- `src/app/models/modifier.py` adds the three entities the order-modifiers
+  spec and design D6 describe, so modifiers have a home before the recipe
+  save path (2.1) that snapshots them and the order lines (5.1) that select
+  them:
+  - `ModifierGroup`: `recipe_version_id` fk → `recipe_version` — the group is
+    part of that version's immutable snapshot and is never repointed (INV-3);
+    `name`, unique per version ("Onions" appears once).
+  - `ModifierOption`: `modifier_group_id` fk → `modifier_group`, `name`, and
+    `price_delta_cents` — whole cents, the price adjustment a line selecting
+    the option adds (0 for "No onions" leaves the price unchanged, +50 for
+    "Extra cheese" adds 50 cents); never a standalone sellable product.
+  - `ModifierOptionIngredient`: mirrors `RecipeLine` — `ingredient_id` fk
+    plus `quantity_per_batch` in the ingredient's minor unit (research R3),
+    with `CHECK (quantity_per_batch > 0)` as the second line of defence. The
+    rows are optional: an option with none ("No onions") has no stock effect,
+    and the rows that exist deduct through the production entry once it is
+    linked to an order line (5.2, INV-1).
+- `RecipeVersion.modifier_groups` exposes the snapshot; the entities are
+  registered in `app.models`, so `create_schema` builds the three tables
+  additively — an existing database gains them on the next run and a second
+  run changes nothing. No migration function is needed: nothing existing is
+  rewritten, the tables are pure additions.
+- Verified in `tests/unit/test_modifier_schema.py`: a fresh database gets the
+  three tables with the columns the spec names; an existing database gains
+  them without losing its rows; `create_schema` is idempotent; a group
+  attaches to a version with its delta and optional consumption rows; and a
+  zero-quantity consumption row is refused.
+- RED by design: nothing reads or writes these tables yet — the save path
+  (2.1), the order lines (5.1), and the production link (5.2) come later;
+  the full suite (526 tests) and `ruff check src tests` are green.
 
 ## Edit the pending order on `/sales` before recording it (feature 008, T016)
 

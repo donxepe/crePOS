@@ -20,6 +20,13 @@ The order of operations *is* the guarantee (INV-1, V-1, conformance #3):
    line, through `services/stock.py::apply_movement` (T019), the one stock mutation
    path, with `source_ref` = the production entry id.
 
+When the run is logged against an order line (`order_line_id`, 5.2), the
+consumption is the version's lines **plus** the selected options' ingredient rows
+(spec order-modifiers §"Ingredient-consuming modifiers deduct stock", design D6):
+each option row scales by the same INV-6 batch rule, merges per ingredient into the
+flattened leaves, and prices through the same rule as any recipe line. An unlinked
+batch log is unchanged.
+
 `begin_immediate` reuses a transaction the caller already opened, so each
 `apply_movement` joins this transaction instead of committing its own: the entry,
 its lines and its movements commit together or not at all, and a refusal leaves
@@ -47,6 +54,7 @@ from app.errors import (
 from app.models import utc_now
 from app.models.ingredient import Ingredient, IngredientStock
 from app.models.movement import MovementType
+from app.models.order import OrderLine
 from app.models.production import ProductionEntry, ProductionLine
 from app.models.recipe import Recipe, RecipeVersion
 from app.models.user import User
@@ -58,7 +66,7 @@ from app.services.costing import (
 )
 from app.services.stock import apply_movement
 from app.times import format_timestamp
-from app.units import format_cents, format_quantity
+from app.units import ceil_quantity, format_cents, format_quantity
 
 
 @dataclass(frozen=True)
@@ -87,19 +95,25 @@ def _unit_of(ingredient: Ingredient) -> str:
     return ingredient.unit_of_measure
 
 
-def _plan(session: Session, recipe: Recipe, plate_count: int, at: datetime) -> list[PlannedLine]:
+def _plan(
+    session: Session,
+    version: RecipeVersion,
+    plate_count: int,
+    at: datetime,
+    extra: dict[int, int] | None = None,
+) -> list[PlannedLine]:
     """Every line of the run, with its quantity and snapshot price, before anything is written.
 
-    Raises `NOT_FOUND` for an unknown recipe or an unsaved version, `MISSING_PRICE`
-    for a line whose ingredient has no price in force (FR-014: crePOS never invents
-    a number for an ingredient nobody has bought — a version saved through
-    `save_version` cannot reach this, but a version row written by hand could).
+    Raises `MISSING_PRICE` for a line whose ingredient has no price in force
+    (FR-014: crePOS never invents a number for an ingredient nobody has bought — a
+    version saved through `save_version` cannot reach this, but a version row
+    written by hand could, and an option's consumption row is exempt from the
+    price rule at save time by design D6). `extra` carries the option-consumption
+    shares of a linked run (5.2): they merge into the flattened leaves per
+    ingredient, so one ingredient is one line however many selections name it —
+    `ProductionLine`'s primary key is the entry/ingredient pair — and every line,
+    recipe row or option row, prices through the same rule.
     """
-    version = recipe.current_version
-    if version is None:
-        # Not reachable through the API or the CLI: a recipe is created with version 1.
-        raise DomainError(NOT_FOUND, f"recipe {recipe.id} has no saved version to log production against")
-
     planned: list[PlannedLine] = []
     # Nested dishes are expanded to the ingredients they are made of, so the entry
     # books flour, milk and eggs rather than "plates of Crepa base": a dish has no
@@ -108,6 +122,9 @@ def _plan(session: Session, recipe: Recipe, plate_count: int, at: datetime) -> l
     # `flatten_version` the requirement projection uses decides the quantities (INV-6,
     # conformance #4).
     leaves = flatten_version(session, version, plate_count, round_up=True)
+    if extra:
+        for ingredient_id, quantity in extra.items():
+            leaves[ingredient_id] = leaves.get(ingredient_id, 0) + quantity
     ingredients = ingredients_by_id(session, leaves)
     for ingredient_id, quantity in leaves.items():
         ingredient = ingredients.get(ingredient_id)
@@ -124,6 +141,19 @@ def _plan(session: Session, recipe: Recipe, plate_count: int, at: datetime) -> l
             PlannedLine(ingredient, quantity, unit_cost, line_cost_cents(unit_cost, quantity, _unit_of(ingredient)))
         )
     return planned
+
+
+def _option_extra(line: OrderLine, plate_count: int, version: RecipeVersion) -> dict[int, int]:
+    """The option-consumption shares a linked run adds (5.2, design D6): every
+    selection's ingredient rows, scaled by the INV-6 batch rule — the same rule the
+    version's own lines follow — summed per ingredient, because the entry books one
+    line per ingredient however many options name it."""
+    extra: dict[int, int] = {}
+    for selection in line.modifier_selections:
+        for row in selection.modifier_option.ingredients:
+            share = ceil_quantity(row.quantity_per_batch, plate_count, version.plates_per_batch)
+            extra[row.ingredient_id] = extra.get(row.ingredient_id, 0) + share
+    return extra
 
 
 def _shortfalls(session: Session, planned: list[PlannedLine]) -> list[dict[str, object]]:
@@ -160,16 +190,24 @@ def _shortfalls(session: Session, planned: list[PlannedLine]) -> list[dict[str, 
     return details
 
 
-def log_production(session: Session, recipe_id: int, plates: object, *, user_id: int) -> ProductionEntry:
+def log_production(
+    session: Session, recipe_id: int, plates: object, *, user_id: int, order_line_id: int | None = None
+) -> ProductionEntry:
     """Log one production run: `plates` plates of the recipe's current version (FR-008).
 
-    Returns the flushed `ProductionEntry` — pinned to the version in force at log
-    time (INV-3), with its lines and one `PRODUCTION_USAGE` movement per line
+    `order_line_id`, when given, links the run to the line of an order (5.2): the
+    entry then pins the version **the line ordered** — the customer's dish snapshot
+    — and its consumption includes the selected options' ingredient rows (design
+    D6, spec order-modifiers §"Ingredient-consuming modifiers deduct stock"). An
+    unlinked run is unchanged: it pins the recipe's current version.
+
+    Returns the flushed `ProductionEntry` — pinned to the version it was logged
+    against (INV-3), with its lines and one `PRODUCTION_USAGE` movement per line
     (`source_ref` = the entry id, INV-1). Raises `DomainError` and writes nothing
-    at all when the run is refused: unknown recipe (404), unknown user (400,
-    FR-003), `plates` not a whole number >= 1 (400), unpriced line (400, FR-014),
-    or insufficient stock (409, V-1) with the per-ingredient shortfalls in
-    `error.details`.
+    at all when the run is refused: unknown recipe (404), unknown order line or a
+    line of another recipe (404), unknown user (400, FR-003), `plates` not a whole
+    number >= 1 (400), unpriced line (400, FR-014), or insufficient stock (409,
+    V-1) with the per-ingredient shortfalls in `error.details`.
     """
     plate_count = _plate_count(plates)
 
@@ -183,11 +221,33 @@ def log_production(session: Session, recipe_id: int, plates: object, *, user_id:
                 f"user {user_id} does not exist; every production entry must be attributed (FR-003)",
             )
 
+        # The line is the customer's dish snapshot (5.2): a linked run pins the
+        # version the line ordered and expands its consumption with the selected
+        # options' ingredient rows (design D6); an unlinked run pins the recipe's
+        # current version, unchanged.
+        line = session.get(OrderLine, order_line_id) if order_line_id is not None else None
+        if order_line_id is not None:
+            if line is None:
+                raise DomainError(NOT_FOUND, f"order line {order_line_id} does not exist")
+            version = line.recipe_version
+            if version.recipe_id != recipe.id:
+                raise DomainError(
+                    NOT_FOUND,
+                    f"order line {line.id} is a line of recipe {version.recipe_id}, not recipe {recipe.id}",
+                )
+            extra = _option_extra(line, plate_count, version)
+        else:
+            version = recipe.current_version
+            if version is None:
+                # Not reachable through the API or the CLI: a recipe is created with version 1.
+                raise DomainError(NOT_FOUND, f"recipe {recipe.id} has no saved version to log production against")
+            extra = None
+
         # One instant for the whole run: the quantities, the prices and the entry's
         # timestamp are taken together, so the line costs and the movement snapshots
         # cannot disagree (INV-5).
         now = utc_now()
-        planned = _plan(session, recipe, plate_count, now)
+        planned = _plan(session, version, plate_count, now, extra)
 
         shortfalls = _shortfalls(session, planned)
         if shortfalls:
@@ -199,7 +259,8 @@ def log_production(session: Session, recipe_id: int, plates: object, *, user_id:
             )
 
         entry = ProductionEntry(
-            recipe_version_id=recipe.current_version_id,
+            recipe_version_id=version.id,
+            order_line_id=order_line_id,
             plates=plate_count,
             user_id=user_id,
             created_at=now,
@@ -243,6 +304,9 @@ def production_row(entry: ProductionEntry, recipe_name: str) -> dict[str, object
     was logged against (INV-3, FR-007). Quantities render as the contract's 3 dp
     strings in the ingredient's unit and money as 2 dp strings (research R3).
 
+    `order_line_id` is null for a batch log and names the order line a linked run
+    was logged against (5.2).
+
     `recipe_name` is passed in rather than walked from the relationship: `ProductionEntry`
     links to the version, and the version's dish is a join the caller already has.
     """
@@ -253,6 +317,7 @@ def production_row(entry: ProductionEntry, recipe_name: str) -> dict[str, object
         "recipe_name": recipe_name,
         "version": version.version,
         "recipe_version_id": entry.recipe_version_id,
+        "order_line_id": entry.order_line_id,
         "plates": entry.plates,
         "user": {
             "id": entry.user.id,

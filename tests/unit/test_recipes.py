@@ -23,17 +23,24 @@ Interface these tests pin (RED until T028 exists):
 and `quantity_per_batch`, where quantities are integer minor units (research R3).
 A refused save raises `DomainError` and leaves no `RecipeVersion` or
 `RecipeLine` row and does not repoint the recipe.
+
+Change 2.1 extends the interface with an optional `modifiers` keyword — the
+customization groups and options this version offers, snapshotted onto it and
+never repointed (order-modifiers spec, design D6).
 """
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.db import build_engine, session_factory
-from app.errors import MISSING_PRICE, VALIDATION_ERROR, DomainError
+from app.errors import MISSING_PRICE, NOT_FOUND, VALIDATION_ERROR, DomainError
 from app.models import create_schema
 from app.models.ingredient import Ingredient, IngredientPrice, IngredientStock
+from app.models.modifier import ModifierGroup, ModifierOption, ModifierOptionIngredient
+from app.models.order import Order, OrderChannel, OrderLine, OrderStatus
 from app.models.recipe import Recipe, RecipeLine, RecipeVersion
+from app.models.user import User, hash_password
 from app.services.recipes import save_version
 
 
@@ -65,6 +72,29 @@ def _recipe(session: Session, name: str) -> Recipe:
 
 def _line(ingredient: Ingredient, quantity_per_batch: int) -> dict[str, int]:
     return {"ingredient_id": ingredient.id, "quantity_per_batch": quantity_per_batch}
+
+
+def _modifier_group(name: str, options: list[dict]) -> dict:
+    return {"name": name, "options": options}
+
+
+def _modifier_option(name: str, price_delta_cents: int, ingredients: list[dict] | None = None) -> dict:
+    option: dict = {"name": name, "price_delta_cents": price_delta_cents}
+    if ingredients is not None:
+        option["ingredients"] = ingredients
+    return option
+
+
+def _consumption(ingredient: Ingredient, quantity_per_batch: int) -> dict:
+    return {"ingredient_id": ingredient.id, "quantity_per_batch": quantity_per_batch}
+
+
+def _modifier_rows(session: Session) -> list[int]:
+    """Row counts across the three modifier tables — the trace a refused save must not leave."""
+    return [
+        session.scalar(select(func.count()).select_from(table))
+        for table in (ModifierGroup, ModifierOption, ModifierOptionIngredient)
+    ]
 
 
 def _versions(session: Session, recipe_id: int) -> list[RecipeVersion]:
@@ -302,3 +332,220 @@ def test_missing_price_is_rejected_even_when_other_lines_are_priced(session):
     assert error.code == MISSING_PRICE
     assert "Vanilla pod" in error.message or "Vanilla pod" in str(error.details)
     _has_no_version_state(session, recipe)
+
+
+# --- Modifier catalog (change 2.1): versions snapshot their modifier groups ----
+
+
+def test_a_saved_version_snapshots_its_modifier_groups_and_options(session):
+    flour = _ingredient(session, "Flour")
+    cheese = _ingredient(session, "Cheese")
+    session.add(IngredientPrice(ingredient_id=flour.id, unit_cost_cents=60))
+    session.commit()
+
+    recipe = _recipe(session, "Crêpe Classique")
+    version = save_version(
+        session,
+        recipe.id,
+        plates_per_batch=20,
+        selling_price_cents=300,
+        lines=[_line(flour, 1_000_000)],
+        modifiers=[
+            _modifier_group(
+                "Onions",
+                [
+                    _modifier_option("No onions", 0),
+                    _modifier_option("Extra cheese", 50, [_consumption(cheese, 50_000)]),
+                ],
+            )
+        ],
+    )
+
+    groups = list(version.modifier_groups)
+    assert [group.name for group in groups] == ["Onions"]
+    options = {option.name: option for option in groups[0].options}
+    assert set(options) == {"No onions", "Extra cheese"}
+    assert options["No onions"].price_delta_cents == 0
+    assert options["No onions"].ingredients == []
+    assert options["Extra cheese"].price_delta_cents == 50
+    consumed = options["Extra cheese"].ingredients
+    assert [(row.ingredient_id, row.quantity_per_batch) for row in consumed] == [(cheese.id, 50_000)]
+    # A modifier is a customization of a dish, never a dish of its own.
+    assert session.scalar(select(Recipe.id).where(Recipe.name == "Extra cheese")) is None
+
+
+def test_editing_a_modifier_saves_a_new_version_and_leaves_the_earlier_snapshot_unchanged(session):
+    flour = _ingredient(session, "Flour")
+    cheese = _ingredient(session, "Cheese")
+    session.add(IngredientPrice(ingredient_id=flour.id, unit_cost_cents=60))
+    session.commit()
+
+    recipe = _recipe(session, "Crêpe Classique")
+    first = save_version(
+        session,
+        recipe.id,
+        plates_per_batch=20,
+        selling_price_cents=300,
+        lines=[_line(flour, 1_000_000)],
+        modifiers=[_modifier_group("Onions", [_modifier_option("Extra cheese", 50, [_consumption(cheese, 50_000)])])],
+    )
+    second = save_version(
+        session,
+        recipe.id,
+        plates_per_batch=20,
+        selling_price_cents=350,
+        lines=[_line(flour, 1_000_000)],
+        modifiers=[_modifier_group("Onions", [_modifier_option("Extra cheese", 70, [_consumption(cheese, 60_000)])])],
+    )
+
+    assert [version.version for version in _versions(session, recipe.id)] == [1, 2]
+    session.refresh(recipe)
+    assert recipe.current_version_id == second.id
+    # The earlier version keeps its own snapshot: the edit appended rows, it never
+    # repointed or mutated the ones the first save wrote (order-modifiers spec).
+    first_options = {option.name: option for option in first.modifier_groups[0].options}
+    second_options = {option.name: option for option in second.modifier_groups[0].options}
+    assert first_options["Extra cheese"].price_delta_cents == 50
+    assert first_options["Extra cheese"].ingredients[0].quantity_per_batch == 50_000
+    assert second_options["Extra cheese"].price_delta_cents == 70
+    assert second_options["Extra cheese"].ingredients[0].quantity_per_batch == 60_000
+    assert first.modifier_groups[0].id != second.modifier_groups[0].id
+    assert first.selling_price_cents == 300
+    assert second.selling_price_cents == 350
+
+
+def test_an_order_line_on_the_earlier_version_keeps_its_snapshot_after_a_modifier_edit(session):
+    flour = _ingredient(session, "Flour")
+    session.add(IngredientPrice(ingredient_id=flour.id, unit_cost_cents=60))
+    session.commit()
+
+    recipe = _recipe(session, "Crêpe Classique")
+    first = save_version(
+        session,
+        recipe.id,
+        plates_per_batch=20,
+        selling_price_cents=300,
+        lines=[_line(flour, 1_000_000)],
+        modifiers=[_modifier_group("Onions", [_modifier_option("Extra cheese", 50)])],
+    )
+
+    clerk = User(login_name="clerk", display_name="Clerk", password_hash=hash_password("test-password"))
+    session.add(clerk)
+    session.commit()
+    order = Order(channel=OrderChannel.WHATSAPP, status=OrderStatus.RECEIVED, user_id=clerk.id)
+    session.add(order)
+    session.commit()
+    line = OrderLine(
+        order_id=order.id,
+        recipe_version_id=first.id,
+        plates=2,
+        unit_price_cents=300,
+        line_total_cents=600,
+    )
+    session.add(line)
+    session.commit()
+
+    save_version(
+        session,
+        recipe.id,
+        plates_per_batch=20,
+        selling_price_cents=350,
+        lines=[_line(flour, 1_000_000)],
+        modifiers=[_modifier_group("Onions", [_modifier_option("Extra cheese", 70)])],
+    )
+
+    session.refresh(line)
+    session.refresh(first)
+    assert line.recipe_version_id == first.id, "an order line pins the version it was taken on"
+    assert (line.unit_price_cents, line.line_total_cents) == (300, 600)
+    options = {option.name: option for option in first.modifier_groups[0].options}
+    assert options["Extra cheese"].price_delta_cents == 50, "the earlier snapshot is never rewritten"
+    assert first.selling_price_cents == 300
+
+
+def test_a_modifier_consumption_naming_an_unknown_ingredient_is_refused_without_a_trace(session):
+    flour = _ingredient(session, "Flour")
+    session.add(IngredientPrice(ingredient_id=flour.id, unit_cost_cents=60))
+    session.commit()
+
+    recipe = _recipe(session, "Crêpe Classique")
+    with pytest.raises(DomainError) as exc:
+        save_version(
+            session,
+            recipe.id,
+            plates_per_batch=10,
+            selling_price_cents=300,
+            lines=[_line(flour, 1_000_000)],
+            modifiers=[_modifier_group("Onions", [_modifier_option("Extra cheese", 50, [{"ingredient_id": 999, "quantity_per_batch": 50_000}])])],
+        )
+
+    assert exc.value.code == NOT_FOUND
+    _has_no_version_state(session, recipe)
+    assert _modifier_rows(session) == [0, 0, 0]
+
+
+def test_a_non_positive_modifier_consumption_quantity_is_refused(session):
+    flour = _ingredient(session, "Flour")
+    cheese = _ingredient(session, "Cheese")
+    session.add(IngredientPrice(ingredient_id=flour.id, unit_cost_cents=60))
+    session.commit()
+
+    recipe = _recipe(session, "Crêpe Classique")
+    with pytest.raises(DomainError) as exc:
+        save_version(
+            session,
+            recipe.id,
+            plates_per_batch=10,
+            selling_price_cents=300,
+            lines=[_line(flour, 1_000_000)],
+            modifiers=[_modifier_group("Onions", [_modifier_option("Extra cheese", 50, [_consumption(cheese, 0)])])],
+        )
+
+    assert exc.value.code == VALIDATION_ERROR
+    _has_no_version_state(session, recipe)
+    assert _modifier_rows(session) == [0, 0, 0]
+
+
+def test_a_duplicate_modifier_group_name_is_refused(session):
+    flour = _ingredient(session, "Flour")
+    session.add(IngredientPrice(ingredient_id=flour.id, unit_cost_cents=60))
+    session.commit()
+
+    recipe = _recipe(session, "Crêpe Classique")
+    with pytest.raises(DomainError) as exc:
+        save_version(
+            session,
+            recipe.id,
+            plates_per_batch=10,
+            selling_price_cents=300,
+            lines=[_line(flour, 1_000_000)],
+            modifiers=[
+                _modifier_group("Onions", [_modifier_option("No onions", 0)]),
+                _modifier_group("Onions", [_modifier_option("Pickles", 0)]),
+            ],
+        )
+
+    assert exc.value.code == VALIDATION_ERROR
+    _has_no_version_state(session, recipe)
+    assert _modifier_rows(session) == [0, 0, 0]
+
+
+def test_a_modifier_price_delta_must_be_a_whole_number(session):
+    flour = _ingredient(session, "Flour")
+    session.add(IngredientPrice(ingredient_id=flour.id, unit_cost_cents=60))
+    session.commit()
+
+    recipe = _recipe(session, "Crêpe Classique")
+    with pytest.raises(DomainError) as exc:
+        save_version(
+            session,
+            recipe.id,
+            plates_per_batch=10,
+            selling_price_cents=300,
+            lines=[_line(flour, 1_000_000)],
+            modifiers=[_modifier_group("Onions", [_modifier_option("Extra cheese", 0.5)])],
+        )
+
+    assert exc.value.code == VALIDATION_ERROR
+    _has_no_version_state(session, recipe)
+    assert _modifier_rows(session) == [0, 0, 0]

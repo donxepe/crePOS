@@ -27,6 +27,13 @@ are converted to integer minor units here, the last place a string still exists
 whose quantity is a whole number of plates of it (`app.units.PLATES`) — the API
 resolves that to the sub-recipe's version in force, which the saved line snapshots
 so editing the nested dish later cannot reprice this version (FR-007, INV-3).
+
+Modifier groups ride the same saves: `modifiers` (optional) carries the customization
+groups and options snapshotted onto the version, never repointed (order-modifiers spec,
+design D6). An option's consumption quantities arrive as the same 3 dp strings and are
+converted here; `price_delta_cents` is a whole number of cents and passes through, and
+an option may carry `is_substitution` — the marker that lets it express a substitution
+("Almond milk for dairy") — which passes through and `save_version` validates.
 """
 
 from collections.abc import Mapping
@@ -51,16 +58,23 @@ from app.services.recipes import (
     version_summary,
 )
 
-RECIPE_FIELDS = ("name", "plates_per_batch", "selling_price", "lines")
+RECIPE_FIELDS = ("name", "plates_per_batch", "selling_price", "lines", "modifiers")
 LINE_FIELDS = ("ingredient_id", "recipe_id", "quantity_per_batch")
+MODIFIER_GROUP_FIELDS = ("name", "options")
+MODIFIER_OPTION_FIELDS = ("name", "price_delta_cents", "ingredients", "is_substitution")
+MODIFIER_INGREDIENT_FIELDS = ("ingredient_id", "quantity_per_batch")
 
 
 class RecipeSave(BaseModel):
-    """`{name, plates_per_batch, selling_price, lines}` (contracts §Recipes).
+    """`{name, plates_per_batch, selling_price, lines, modifiers}` (contracts §Recipes).
 
     `name` is required by `POST` and optional by `PUT` — the contract's "same body as
     POST minus name changes optional". Unknown keys are refused by name below rather
-    than by Pydantic, so the message names what the cook sent.
+    than by Pydantic, so the message names what the cook sent. `modifiers` (optional)
+    are the customization groups this version offers — `[{name, options: [{name,
+    price_delta_cents, ingredients, is_substitution?}]}]` — snapshotted onto the saved
+    version and never repointed (order-modifiers spec, design D6); each consumption
+    quantity is a 3 dp string in the ingredient's unit.
     """
 
     model_config = ConfigDict(extra="allow")
@@ -69,6 +83,7 @@ class RecipeSave(BaseModel):
     plates_per_batch: int | str
     selling_price: StrictStr
     lines: list[object]
+    modifiers: list[object] | None = None
 
 
 class RequirementPayload(BaseModel):
@@ -175,6 +190,100 @@ def _convert_lines(session: Session, lines: list[object]) -> list[dict[str, int]
     return parsed
 
 
+def _convert_modifier_rows(session: Session, rows: object, name: str) -> list[dict[str, int]]:
+    """An option's consumption rows: each quantity a 3 dp string becoming integer minor
+    units, and each id resolved so an unknown ingredient is a 404 here, in the
+    request's terms, like a line's. Shape, duplicates and the delta itself are the
+    service's (`save_version`), which is also the CLI's write path.
+    """
+    if rows is None:
+        return []
+    if not isinstance(rows, list):
+        raise DomainError(VALIDATION_ERROR, f"{name} ingredients must be a list of {{ingredient_id, quantity_per_batch}} objects")
+    parsed: list[dict[str, int]] = []
+    for position, row in enumerate(rows, start=1):
+        row_name = f"{name} ingredient {position}"
+        if not isinstance(row, Mapping):
+            raise DomainError(VALIDATION_ERROR, f"{row_name} must be an object with ingredient_id and quantity_per_batch, got {type(row).__name__}")
+        if set(row) - set(MODIFIER_INGREDIENT_FIELDS):
+            sent = ", ".join(sorted(set(row) - set(MODIFIER_INGREDIENT_FIELDS)))
+            raise DomainError(
+                VALIDATION_ERROR,
+                f"{row_name} accepts only {', '.join(MODIFIER_INGREDIENT_FIELDS)}; {sent} is not a field of a modifier ingredient",
+            )
+        if "ingredient_id" not in row:
+            raise DomainError(VALIDATION_ERROR, f"{row_name} is missing ingredient_id")
+        ingredient_id = parse_count(row["ingredient_id"], f"{row_name} ingredient_id", minimum=1)
+        ingredient = session.get(Ingredient, ingredient_id)
+        if ingredient is None:
+            raise DomainError(NOT_FOUND, f"{row_name} names ingredient {ingredient_id}, which does not exist")
+        if "quantity_per_batch" not in row:
+            raise DomainError(VALIDATION_ERROR, f"{row_name} is missing quantity_per_batch")
+        quantity = parse_quantity(row["quantity_per_batch"], ingredient.unit_of_measure, f"{row_name} quantity_per_batch")
+        if quantity <= 0:
+            raise DomainError(VALIDATION_ERROR, f"{row_name} quantity_per_batch {row['quantity_per_batch']!r} must be greater than 0")
+        parsed.append({"ingredient_id": ingredient_id, "quantity_per_batch": quantity})
+    return parsed
+
+
+def _convert_modifiers(session: Session, modifiers: list[object] | None) -> list[dict[str, object]]:
+    """The contract's modifier groups, with each consumption quantity in the form the
+    database stores.
+
+    Mirrors `_convert_lines`: a group names its options, an option its price delta in
+    whole cents — passed through, `save_version` validates whole-number-ness — its
+    optional `is_substitution` marker, also passed through, and the ingredients it
+    consumes. Reading each ingredient is also what turns an unknown id into a 404
+    naming the option.
+    """
+    if modifiers is None:
+        return []
+    if not isinstance(modifiers, list):
+        raise DomainError(VALIDATION_ERROR, f"modifiers must be a list of modifier groups, got {type(modifiers).__name__}")
+    parsed: list[dict[str, object]] = []
+    for position, group in enumerate(modifiers, start=1):
+        if not isinstance(group, Mapping):
+            raise DomainError(VALIDATION_ERROR, f"modifier group {position} must be an object with name and options, got {type(group).__name__}")
+        if set(group) - set(MODIFIER_GROUP_FIELDS):
+            sent = ", ".join(sorted(set(group) - set(MODIFIER_GROUP_FIELDS)))
+            raise DomainError(
+                VALIDATION_ERROR,
+                f"modifier group {position} accepts only {', '.join(MODIFIER_GROUP_FIELDS)}; {sent} is not a field of a modifier group",
+            )
+        if "name" not in group:
+            raise DomainError(VALIDATION_ERROR, f"modifier group {position} is missing name")
+        if "options" not in group:
+            raise DomainError(VALIDATION_ERROR, f"modifier group {position} is missing options")
+        options = group["options"]
+        if not isinstance(options, list):
+            raise DomainError(VALIDATION_ERROR, f"modifier group {position} options must be a list of option objects, got {type(options).__name__}")
+        parsed_options: list[dict[str, object]] = []
+        for option_position, option in enumerate(options, start=1):
+            option_name = f"option {option_position} of modifier group {position}"
+            if not isinstance(option, Mapping):
+                raise DomainError(VALIDATION_ERROR, f"{option_name} must be an object with name and price_delta_cents, got {type(option).__name__}")
+            if set(option) - set(MODIFIER_OPTION_FIELDS):
+                sent = ", ".join(sorted(set(option) - set(MODIFIER_OPTION_FIELDS)))
+                raise DomainError(
+                    VALIDATION_ERROR,
+                    f"{option_name} accepts only {', '.join(MODIFIER_OPTION_FIELDS)}; {sent} is not a field of a modifier option",
+                )
+            if "name" not in option:
+                raise DomainError(VALIDATION_ERROR, f"{option_name} is missing name")
+            if "price_delta_cents" not in option:
+                raise DomainError(VALIDATION_ERROR, f"{option_name} is missing price_delta_cents")
+            parsed_options.append(
+                {
+                    "name": option["name"],
+                    "price_delta_cents": option["price_delta_cents"],
+                    "ingredients": _convert_modifier_rows(session, option.get("ingredients"), option_name),
+                    "is_substitution": option.get("is_substitution", False),
+                }
+            )
+        parsed.append({"name": group["name"], "options": parsed_options})
+    return parsed
+
+
 def _current_version(session: Session, recipe_id: int) -> RecipeVersion:
     """The recipe a caller named, and the version in force — 404 if either is missing."""
     recipe = session.get(Recipe, recipe_id)
@@ -210,6 +319,7 @@ def create_recipes_router() -> APIRouter:
         plates_per_batch = parse_count(payload.plates_per_batch, "plates_per_batch", minimum=1)
         selling_price = parse_money(payload.selling_price, "selling_price")
         lines = _convert_lines(session, payload.lines)
+        modifiers = _convert_modifiers(session, payload.modifiers)
 
         try:
             with begin_immediate(session):
@@ -227,6 +337,7 @@ def create_recipes_router() -> APIRouter:
                     plates_per_batch=plates_per_batch,
                     selling_price_cents=selling_price,
                     lines=lines,
+                    modifiers=modifiers,
                 )
                 return recipe_header(session, recipe)
         except IntegrityError:
@@ -246,6 +357,7 @@ def create_recipes_router() -> APIRouter:
         plates_per_batch = parse_count(payload.plates_per_batch, "plates_per_batch", minimum=1)
         selling_price = parse_money(payload.selling_price, "selling_price")
         lines = _convert_lines(session, payload.lines)
+        modifiers = _convert_modifiers(session, payload.modifiers)
         name = _clean_name(payload.name) if payload.name is not None else None
 
         try:
@@ -264,6 +376,7 @@ def create_recipes_router() -> APIRouter:
                     plates_per_batch=plates_per_batch,
                     selling_price_cents=selling_price,
                     lines=lines,
+                    modifiers=modifiers,
                 )
                 if name is not None:
                     recipe.name = name

@@ -8,7 +8,7 @@
 
 **Input**: `/speckit.specify` invoked with no text as the GO handoff directed;
 feature description taken from the assessment record
-`.specify/assessments/db-backup/decision.md` (verdict: go, option B), grounded
+`docs/assessments/db-backup/decision.md` (verdict: go, option B), grounded
 in `intake.md`, `research.md`, `problem.md`, and `concept.md` in the same
 directory. Original owner ask: "database backing up should be built into the
 platform".

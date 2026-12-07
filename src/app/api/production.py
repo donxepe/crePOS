@@ -1,8 +1,9 @@
 """Production-log endpoints (T036; contracts/http-api.md §Production & reports; FR-008, FR-003).
 
 `POST /api/production` is a thin adapter over `services/production.py::log_production`
-(T035): it converts the contract body `{recipe_id, plates}` into an integer id and a
-plate count and renders the entry the service wrote. It repeats no stock check —
+(T035): it converts the contract body `{recipe_id, plates}`, plus the optional
+`order_line_id` that links the run to the line of an order (5.2), into integer ids
+and a plate count, and renders the entry the service wrote. It repeats no stock check —
 V-1 is validated inside the service's single `BEGIN IMMEDIATE` transaction before the
 first row is written, so a refused run leaves nothing observable behind (conformance
 #3), and every refusal (`NOT_FOUND` for an unknown dish, `VALIDATION_ERROR` for
@@ -37,11 +38,11 @@ from app.models.recipe import Recipe
 from app.models.user import User
 from app.services.production import list_production, log_production, production_row
 
-PRODUCTION_FIELDS = ("recipe_id", "plates")
+PRODUCTION_FIELDS = ("recipe_id", "plates", "order_line_id")
 
 
 class ProductionLog(BaseModel):
-    """`{recipe_id, plates}` (contracts §Production & reports).
+    """`{recipe_id, plates}` plus the optional `order_line_id` (contracts §Production & reports; 5.2).
 
     `extra="allow"` on purpose: unknown keys land in `model_extra` so the refusal can
     name the field the cook actually sent instead of returning Pydantic's 422.
@@ -51,6 +52,8 @@ class ProductionLog(BaseModel):
 
     recipe_id: object
     plates: object
+    # 5.2: the order line this run is logged against; absent (None) is an ordinary batch log.
+    order_line_id: object = None
 
 
 def _reject_extra_fields(extra: dict[str, object] | None) -> None:
@@ -87,14 +90,23 @@ def create_production_router() -> APIRouter:
     ) -> dict[str, object]:
         """Log `plates` plates of the dish's current version (FR-008, FR-003).
 
-        The service pins the version in force at this instant and never repoints it
+        `order_line_id`, when sent, links the run to the line of an order (5.2): the
+        entry then pins the version the line ordered and its consumption includes the
+        selected options' ingredient rows (design D6).
+
+        The service pins the version it logged against and never repoints it
         (INV-3), books one `PRODUCTION_USAGE` movement per line through the single
         mutation path, and refuses the whole run with `INSUFFICIENT_STOCK` naming every
         short ingredient before writing anything (V-1, conformance #3).
         """
         _reject_extra_fields(payload.model_extra)
         recipe_id = parse_count(payload.recipe_id, "recipe_id", minimum=1)
-        entry = log_production(session, recipe_id, payload.plates, user_id=user.id)
+        order_line_id = (
+            parse_count(payload.order_line_id, "order_line_id", minimum=1)
+            if payload.order_line_id is not None
+            else None
+        )
+        entry = log_production(session, recipe_id, payload.plates, user_id=user.id, order_line_id=order_line_id)
         return _entry_row(session, entry)
 
     @router.get("")

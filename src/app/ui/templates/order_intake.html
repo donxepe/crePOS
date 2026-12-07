@@ -1,0 +1,200 @@
+{% extends "base.html" %}
+{% block title %}Orders{% endblock %}
+{% block content %}
+  {#
+    The order intake screen (change 6.1, D8). Every control is a form posting
+    JSON to the API endpoint that owns the operation — app.js supplies the
+    Origin header, the endpoint stays the only write path (INV-1) — and the
+    page reloads after every write to re-read the order from the database
+    (FR-012). The screen holds no order state of its own: every figure is
+    server-rendered from `working_order_row`, the same row the API serves.
+  #}
+  <h1>Order intake</h1>
+
+  {% if order %}
+    <section class="order" data-order-id="{{ order.id }}">
+      <h2>Order #{{ order.id }} — {{ order.status }}</h2>
+      <p class="meta">
+        {{ order.channel }} · received {{ order.created_at }} by {{ order.user.display_name }} ·
+        charged <strong>{{ order.charged_total }} {{ currency }}</strong> ·
+        <a href="/orders/{{ order.id }}/ticket">kitchen ticket</a>
+      </p>
+
+      {% if order.lines %}
+        <table class="order-lines">
+          <thead>
+            <tr>
+              <th>Dish</th>
+              <th>Plates</th>
+              <th>Line total</th>
+              <th><span class="visually-hidden">Actions</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for line in order.lines %}
+              {# A comped line — or a line of an order comped as a whole — is
+                 frozen like a fired order's lines (3.5): its charge is the
+                 audit record, so the screen freezes it with the endpoint
+                 instead of offering a control that would be refused. #}
+              {% set line_editable = editable and not whole_comped and line.id not in comped_line_ids %}
+              <tr class="order-line">
+                <td class="name">
+                  {{ line.recipe_name }}
+                  {% if line.modifiers %}
+                    <span class="modifiers">({% for mod in line.modifiers %}{{ mod.name }}{{ ", " if not loop.last }}{% endfor %})</span>
+                  {% endif %}
+                </td>
+                <td class="count">
+                  {% if line_editable %}
+                    {# The steppers edit the server-side order: a press sets
+                       the form's hidden plate count and submits it through
+                       app.js, so the endpoint stays the only write path. #}
+                    <form class="order order-line-edit" action="/api/orders/{{ order.id }}/lines/{{ line.id }}" data-method="PATCH">
+                      <input type="hidden" name="plates" value="{{ line.plates }}">
+                      <button type="button" class="order-dec ghost" aria-label="Decrease plates of {{ line.recipe_name }}"{% if line.plates <= 1 %} disabled{% endif %}>−</button>
+                      <span class="count">{{ line.plates }}</span>
+                      <button type="button" class="order-inc ghost" aria-label="Increase plates of {{ line.recipe_name }}">+</button>
+                    </form>
+                  {% else %}
+                    <span class="count">{{ line.plates }}</span>
+                  {% endif %}
+                </td>
+                <td class="money">{{ line.line_total }} {{ currency }}</td>
+                <td class="actions">
+                  {% if line_editable %}
+                    <form class="order order-line-remove" action="/api/orders/{{ order.id }}/lines/{{ line.id }}" data-method="DELETE">
+                      <button type="submit" class="order-remove ghost" aria-label="Remove {{ line.recipe_name }} from the order">×</button>
+                    </form>
+                  {% endif %}
+                  {% if comp_allowed and not whole_comped and line.id not in comped_line_ids %}
+                    <form class="order order-comp-line" action="/api/orders/{{ order.id }}/comp" data-line-id="{{ line.id }}">
+                      <label>Reason for comping {{ line.recipe_name }}
+                        <input name="reason" required>
+                      </label>
+                      <button type="submit" class="ghost">Comp line</button>
+                    </form>
+                  {% endif %}
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+          <tfoot>
+            <tr>
+              <th colspan="2">Charged total</th>
+              <td class="money">{{ order.charged_total }} {{ currency }}</td>
+              <td></td>
+            </tr>
+          </tfoot>
+        </table>
+      {% else %}
+        <p class="empty">No lines yet — add the first dish below. An open order is work in progress; the empty-order rule is intake's.</p>
+      {% endif %}
+
+      {% if editable %}
+        {# Add a line: the dish select pins the version in force now (INV-3);
+           a dish with no saved version has no price to charge: stated, not
+           offered, exactly as the sales and production screens do. #}
+        <form class="order order-add" action="/api/orders/{{ order.id }}/lines">
+          <label>Dish
+            <select name="recipe_id" required>
+              {% for dish in dishes %}
+                {% if dish.version %}
+                  <option value="{{ dish.id }}">{{ dish.name }} — {{ dish.selling_price }} {{ currency }} / plate</option>
+                {% else %}
+                  <option value="{{ dish.id }}" disabled>{{ dish.name }} — no saved version yet; save a version on the recipe page before adding it</option>
+                {% endif %}
+              {% endfor %}
+            </select>
+          </label>
+          <label>Plates
+            <input name="plates" type="number" min="1" step="1" value="1" required>
+          </label>
+          <button type="submit">Add line</button>
+        </form>
+      {% endif %}
+
+      {# The lifecycle: each form posts to the endpoint that owns the
+         operation; the page reloads after the write and re-reads the order. #}
+      <div class="order-lifecycle">
+        {% if next_label %}
+          <form class="order order-transition" action="/api/orders/{{ order.id }}/transition" data-to-status="{{ next_step }}">
+            <button type="submit">{{ next_label }}</button>
+          </form>
+        {% endif %}
+
+        {% if show_cancel %}
+          <form class="order order-cancel" action="/api/orders/{{ order.id }}/cancel">
+            <label>Reason for cancelling
+              <input name="reason" required>
+            </label>
+            <button type="submit" class="ghost">Cancel the order</button>
+          </form>
+        {% endif %}
+
+        {% if comp_allowed and not whole_comped %}
+          <form class="order order-comp" action="/api/orders/{{ order.id }}/comp">
+            <label>Reason for the comp
+              <input name="reason" required>
+            </label>
+            <button type="submit" class="ghost">Comp the whole order</button>
+          </form>
+        {% endif %}
+
+        {% if settle_allowed %}
+          <form class="order order-settle" action="/api/orders/{{ order.id }}/settle">
+            {% if payment_methods | length > 1 %}
+              <label>Payment method
+                <select name="payment_method" required>
+                  {% for method in payment_methods %}
+                    <option value="{{ method }}">{{ method }}</option>
+                  {% endfor %}
+                </select>
+              </label>
+            {% else %}
+              {# uber_eats settles as PLATFORM without a method: the platform
+                 collects the money, the clerk only records that it did (D5). #}
+              <p class="meta">This order settles through the platform — the platform collects the money; recording the settlement notes that it did.</p>
+            {% endif %}
+            <button type="submit">Settle the order</button>
+          </form>
+        {% endif %}
+      </div>
+    </section>
+  {% else %}
+    <section class="entry">
+      <h2>Start an order</h2>
+      {% if dishes %}
+        {# The one form whose values are not server-side yet: its entry is the
+           order being built (3.1). `data-kind` names it for the expired-session
+           refill; every figure is still the server's, re-read after the reload. #}
+        <form class="order order-start" action="/api/orders" data-kind="order-start">
+          <label>Channel
+            <select name="channel" required>
+              <option value="">Choose a channel…</option>
+              {% for channel in channels %}
+                <option value="{{ channel }}">{{ channel }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <label>Dish
+            <select name="recipe_id" required>
+              {% for dish in dishes %}
+                {% if dish.version %}
+                  <option value="{{ dish.id }}">{{ dish.name }} — {{ dish.selling_price }} {{ currency }} / plate</option>
+                {% else %}
+                  <option value="{{ dish.id }}" disabled>{{ dish.name }} — no saved version yet; save a version on the recipe page before selling it</option>
+                {% endif %}
+              {% endfor %}
+            </select>
+          </label>
+          <label>Plates
+            <input name="plates" type="number" min="1" step="1" value="1" required>
+          </label>
+          <button type="submit">Start the order</button>
+        </form>
+      {% else %}
+        <p class="empty">No dishes yet — add the first dish on the recipe page before starting an order.</p>
+      {% endif %}
+    </section>
+  {% endif %}
+{% endblock %}

@@ -20,8 +20,10 @@ import hashlib
 import hmac
 import secrets
 from datetime import datetime
+from enum import Enum
 
 from sqlalchemy import DateTime
+from sqlalchemy import Enum as SQLAlchemyEnum
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
@@ -31,6 +33,22 @@ ALGORITHM = "pbkdf2_sha256"
 ITERATIONS = 210_000  # OWASP's recommendation for PBKDF2-SHA256 (research R7)
 SALT_BYTES = 16
 MAX_ITERATIONS = 1_000_000  # upper bound on what a stored hash may ask for
+
+
+class UserRole(Enum):
+    """The staff roles (design D3; order-lifecycle change 1.3).
+
+    Values equal the spec's role names — `clerk` and `manager`, like the
+    order-lifecycle enums — and the text stored in the database is the
+    member name, which is what SQLAlchemy's `Enum` persists and resolves:
+    the 1.3 migration therefore backfills `'MANAGER'`, not the value
+    `manager`. The role is the gate for the manager-only transitions —
+    cancelling an order at or after `fired`, and comping (3.4, 3.5); every
+    other transition is a clerk's.
+    """
+
+    CLERK = "clerk"
+    MANAGER = "manager"
 
 
 class User(Base):
@@ -43,6 +61,11 @@ class User(Base):
     display_name: Mapped[str] = mapped_column()  # shown in movement history
     password_hash: Mapped[str] = mapped_column()  # see the format above
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
+    # The staff role (D3): the manager-only transitions (cancel at/after
+    # `fired`, comp — 3.4/3.5) read this. New accounts default to clerk;
+    # the 1.3 migration backfills every pre-change account to manager, so
+    # no current user is locked out.
+    role: Mapped[UserRole] = mapped_column(SQLAlchemyEnum(UserRole), default=UserRole.CLERK)
 
 
 def hash_password(password: str) -> str:

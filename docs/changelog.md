@@ -2,6 +2,29 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Orders, their lifecycle, modifiers, cancel and comp are documented for users (6.3)
+
+- The user guide grows an **Orders** section that walks the whole order in
+  user terms: the three channels, the received → accepted → fired → ready →
+  handed_off path one step at a time, the edit window and the freeze firing
+  brings, the kitchen ticket, cancel with its role gate, comp with its
+  recorded reason and amount, and settlement that follows the channel's
+  payment method. Every quoted response is the app's own, from a live run.
+- Modifiers are documented where they live: the recipe save that offers them
+  (including the database read of the option ids, which no endpoint lists
+  yet), the order line that selects them with per-plate deltas and the
+  duplicate/unknown-option refusals, and the linked production run that
+  deducts the extra ingredients — "Extra cheese" deducts cheese.
+- The **Sales** section is rewritten to the record the page became in 6.2:
+  it reads settled sales, prints the order's dishes and selections on the
+  ticket with no prices, and the old write endpoint is gone — its refusal is
+  quoted. The endpoint reference gains the eleven order endpoints and loses
+  the sale-write row; the page table gains `/orders` and `/sales`.
+- Verified: the guide's own standard holds — every quoted output came from a
+  live server over a throwaway seed-demo database (intake → modifiers → fire
+  → kitchen ticket → linked production → cancel → comp → settle → sales
+  record). The change is docs-only: no code and no tests moved.
+
 ## The sales page is the sales record; recording happens on the order intake screen (6.2)
 
 - The **Sales** page is now the record of what the kitchen has charged, newest

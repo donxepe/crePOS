@@ -10,10 +10,10 @@ Data rules: [`data-model.md`](../specs/001-dark-kitchen-management/data-model.md
 Runbook for the database file: [`backup.md`](backup.md)
 
 Contents: [Run it](#1-run-it) · [Log in](#2-log-in) · [Stock](#3-stock) ·
-[Recipes](#4-recipes) · [Production](#5-production) · [Sales](#6-sales) ·
-[Reports](#7-reports) · [Why the numbers are exact](#8-why-the-numbers-are-exact) ·
-[Refusals](#9-refusals-you-will-see) ·
-[Endpoint reference](#10-endpoint-reference)
+[Recipes](#4-recipes) · [Production](#5-production) · [Orders](#6-orders) ·
+[Sales](#7-sales) · [Reports](#8-reports) · [Why the numbers are exact](#9-why-the-numbers-are-exact) ·
+[Refusals](#10-refusals-you-will-see) ·
+[Endpoint reference](#11-endpoint-reference)
 
 ---
 
@@ -77,6 +77,8 @@ The pages:
 | `/ingredients/{id}` | one ingredient's details page: its full movement ledger (50 per page, with a "Load older movements" link), the balance, and the display-unit change form |
 | `/recipes` | the dish catalog, the new-dish form, one dish's editor and version history |
 | `/production` | log a run, see what previous runs took out of stock |
+| `/orders` | the order intake screen: build and edit the open order, choose the channel, fire, cancel, comp and settle — the whole order lifecycle on one screen |
+| `/sales` | the sales record: what the kitchen has charged, newest first, each sale with its total, its method and its kitchen ticket; the page records nothing |
 | `/reports` | dish costs and margins, the period summary, the value of the shelf |
 
 ---
@@ -350,6 +352,35 @@ curl -b cookies.txt -X POST http://127.0.0.1:8000/api/recipes/1/requirements \
 Those quantities use the same round-up rule production uses, so the projection is
 exactly what logging the run will deduct.
 
+**A recipe can carry modifier options.** A save accepts `modifiers` — named
+groups of customization options, each option a whole-cent `price_delta_cents`,
+an optional ingredient-consumption row (`{ingredient_id, quantity_per_batch}`,
+counted per batch like a recipe line's) and an optional `is_substitution`
+flag. The groups ride the same version snapshot as the lines: a save appends
+version N+1 carrying them, editing a modifier creates the new version, and
+earlier versions — and the order lines referencing them — keep theirs.
+
+```bash
+curl -b cookies.txt -X PUT http://127.0.0.1:8000/api/recipes/1 \
+  -H 'origin: http://127.0.0.1:8000' -H 'content-type: application/json' \
+  -d '{"name": "Crêpe Classique", "plates_per_batch": 20, "selling_price": "3.00",
+       "lines": [...], "modifiers": [{"name": "Customizations", "options": [
+         {"name": "No onions", "price_delta_cents": 0},
+         {"name": "Extra cheese", "price_delta_cents": 50,
+          "ingredients": [{"ingredient_id": 5, "quantity_per_batch": "0.050"}]},
+         {"name": "Almond milk for dairy", "price_delta_cents": 25, "is_substitution": true}]}]}'
+```
+
+The option ids an order line selects (§6) are not listed by any endpoint yet;
+a script reads them from the database:
+
+```bash
+sqlite3 kitchen.db "select id, name, price_delta_cents, is_substitution from modifier_option;"
+# → 1|No onions|0|0
+#   2|Extra cheese|50|0
+#   3|Almond milk for dairy|25|1
+```
+
 ---
 
 ## 5. Production
@@ -412,92 +443,282 @@ from=2026-11-22T14:00:00+02:00`. Leaving a bound empty leaves that side open.
 
 ---
 
-## 6. Sales
+## 6. Orders
 
-`/sales` is the counter screen. Tap a dish to add one plate of it to the order,
-tap again for another plate, tap other dishes, pick how the customer paid
-(`CASH`, `CARD` or `TRANSFER`), and press **Record sale**. The running total on
-the screen is a preview of the same arithmetic the server applies; the amount
-actually charged is the snapshot of each dish's selling price at the moment you
-record, printed from the database after the reload.
+`/orders` is where an order is born and where it dies. The intake screen shows
+the clerk's order in progress — the newest one they hold that has not settled,
+been cancelled or been closed — or the **Start an order** form when they hold
+none: a channel, a first dish, a plate count. One screen carries the whole
+lifecycle: build, edit, fire, cancel, comp, settle, and the screen names the
+order's next step ("Accept the order", "Fire to the kitchen", "Mark ready",
+"Hand off to the customer") and offers cancel, comp and settle when the state
+allows them. Every control is a form posting to the endpoint an API client
+uses, and every figure it prints — the lines, the charged total, the status —
+is re-read from the database after each write, so the screen and the JSON
+never report two different orders.
 
-The form posts to `POST /api/sales` — the same endpoint a script uses:
+### The three channels
+
+An order names the channel it arrived on — `whatsapp`, `uber_eats` or
+`counter` — and the channel is not just a label: it decides how the order is
+paid at settlement. An unknown channel is refused at intake, before anything
+is written:
+
+```bash
+curl -b cookies.txt -X POST http://127.0.0.1:8000/api/orders \
+  -H 'origin: http://127.0.0.1:8000' -H 'content-type: application/json' \
+  -d '{"channel": "telegram", "lines": [{"recipe_id": 1, "plates": 1}]}'
+# → {"error":{"code":"VALIDATION_ERROR",
+#    "message":"channel 'telegram' is not an order channel crePOS records;
+#    choose one of whatsapp, uber_eats, counter","details":[]}}
+```
+
+An order with no dish lines is not an order — `lines must be a non-empty list
+of {recipe_id, plates} objects — an order with no dish lines is not an order`
+— and neither is a line below one plate: `line 1 plates must be >= 1, got 0`.
+A refused intake stores nothing.
+
+A valid intake starts the order in `received` and pins the recipe version and
+the unit price in force at that moment — the same guarantee a production run
+gets:
+
+```bash
+curl -b cookies.txt -X POST http://127.0.0.1:8000/api/orders \
+  -H 'origin: http://127.0.0.1:8000' -H 'content-type: application/json' \
+  -d '{"channel": "whatsapp", "lines": [{"recipe_id": 1, "plates": 2}]}'
+# → 201, the order row: {"id":1,"channel":"whatsapp","status":"received",
+#    "charged_total":"6.00","lines":[{"recipe_name":"Crêpe Classique",
+#    "version":1,"plates":2,"unit_price":"3.00","line_total":"6.00",
+#    "modifiers":[]}],"events":[]}
+```
+
+### Building the open order
+
+While the order is open its lines grow and shrink, and every write answers the
+whole order row with its recomputed charged total:
+
+- **Add a line.** `POST /api/orders/{id}/lines {recipe_id, plates, modifiers?}`
+  — the new line pins the recipe version in force now.
+- **Adjust a count.** `PATCH /api/orders/{id}/lines/{line_id} {plates}` — the
+  line keeps the price snapshot it was recorded with; the total recomputes.
+- **Remove a line.** `DELETE /api/orders/{id}/lines/{line_id}` drops exactly
+  that dish, and may take the order down to its last line and below — an open
+  order is work in progress, and the empty-order rule is intake's.
+
+A line can carry **modifier selections** — the option ids the recipe was saved
+with (§4) — and each selected option's delta joins the line's total:
+
+```bash
+curl -b cookies.txt -X POST http://127.0.0.1:8000/api/orders/1/lines \
+  -H 'origin: http://127.0.0.1:8000' -H 'content-type: application/json' \
+  -d '{"recipe_id": 1, "plates": 1, "modifiers": [1, 2]}'
+# → 201, the order row with the new line: {"id":2,"plates":1,"unit_price":"3.00",
+#    "line_total":"3.50","modifiers":[{"name":"No onions","group":"Customizations",
+#    "price_delta":"0.00","is_substitution":false},
+#    {"name":"Extra cheese","group":"Customizations","price_delta":"0.50",
+#    "is_substitution":false}]} — 3.00 plus the Extra cheese delta
+```
+
+A selection is a choice, not a quantity: the same option twice on one line is
+refused — `the added line selects modifier option 2 (Extra cheese) more than
+once — a selection is a choice, not a quantity` — and an option that is not a
+modifier of the pinned version is a `404 NOT_FOUND` naming it:
+`modifier option 999 does not exist`.
+
+### The forward path
+
+An order moves one state at a time along
+
+```
+received → accepted → fired → ready → handed_off → paid → closed
+```
+
+Every move appends an event naming who made it, and a skipped state is
+refused:
+
+```
+order 1 is accepted; from there the only allowed move is to fired — an order
+moves one state at a time along received → accepted → fired → ready →
+handed_off → paid → closed, so handed_off is refused
+```
+
+Two destinations are not transitions at all: `paid` is reached by settling and
+`cancelled` by cancelling, because both carry more than a move does — the
+payment method and the sale on one side, the reason and the permission gate on
+the other — and transitioning to either is refused with that explanation.
+
+Firing is the moment the kitchen takes over, and it freezes the order: dish
+lines can only be edited while the order is `received` or `accepted`, and a
+line edited after firing is refused —
+
+```
+order 1 is fired; its dish lines can only be edited while the order is
+received or accepted — once fired, only a manager can comp or cancel it
+```
+
+### The kitchen ticket
+
+`/orders/{id}/ticket` is the work order the kitchen hangs up: ticket number,
+time, and each dish with its plate count and its selected modifiers — no money
+anywhere. It is a plain read of the order's recorded lines, so it cannot show
+a dish or a customization the order did not record, and the intake screen
+links it. The fired modified order of the verification run prints both dish
+lines with their selections — the capture counts `2 Crêpe Classique`,
+`1 Extra cheese` and `1 No onions` in the ticket's HTML.
+
+### A linked production run
+
+A run logged against the order's line — `POST /api/production {recipe_id,
+plates, order_line_id}` — deducts the selected options' extra ingredients
+along with the dish's own. The **Extra cheese** line above, logged as two
+plates, books its cheese too:
+
+```bash
+curl -b cookies.txt -X POST http://127.0.0.1:8000/api/production \
+  -H 'origin: http://127.0.0.1:8000' -H 'content-type: application/json' \
+  -d '{"recipe_id": 1, "plates": 2, "order_line_id": 2}'
+# → 201, the entry with "order_line_id":2 and its Cheese line:
+#    {"name":"Cheese","quantity_used":"0.005","unit_cost":"8.00","line_cost":"0.04"}
+```
+
+A run not linked to an order line is a plain batch run, unchanged (§5).
+
+### Cancel, with its role gate
+
+Cancellation carries a required reason, and the reason is who may give it: a
+clerk before the order is fired, a manager from firing up to ready, and never
+at or after hand-off — the order is the customer's then. Each cancellation
+appends an event naming the actor, the transition and the reason:
+
+```bash
+curl -b cookies.txt -X POST http://127.0.0.1:8000/api/orders/2/cancel \
+  -H 'origin: http://127.0.0.1:8000' -H 'content-type: application/json' \
+  -d '{"reason": "customer changed their mind"}'
+# → the order row, "status":"cancelled", with its event: actor chef,
+#    "from_status":"received","to_status":"cancelled",
+#    "reason":"customer changed their mind"
+```
+
+A clerk trying to cancel a fired order is refused — `order 3 is fired; a clerk
+can cancel only before the order is fired — cancelling at or after fired
+requires a manager` — and the manager's own cancellation, from the manager's
+session, records the same way: actor `admin`, `fired → cancelled`, reason
+`kitchen is behind; manager cancelled`. A cancellation without a reason is
+refused naming the field.
+
+### Comp, the manager's recorded gesture
+
+A comp is a manager's operation on an unpaid order, and it never mutates a
+line: it appends an event carrying the comped scope — one line or the whole
+order — and the amount, and the charged total drops by it. A clerk is refused
+(`comping an order requires a manager — user 2 is a clerk`), a comp without a
+reason is refused naming the field, and an order with nothing left to comp is
+refused too: `order 4 has no charge left to comp — its charged total is
+already zero`. The manager, signed in as themselves, comps the one line of a
+fired order:
+
+```bash
+curl -b manager-cookies.txt -X POST http://127.0.0.1:8000/api/orders/4/comp \
+  -H 'origin: http://127.0.0.1:8000' -H 'content-type: application/json' \
+  -d '{"reason": "loyalty gesture", "order_line_id": 5}'
+# → the order row with "charged_total":"0.00" and its event: actor admin,
+#    "reason":"loyalty gesture","comp_order_line_id":5,"comp_amount":"6.00"
+```
+
+A comped line is frozen like a fired order's lines, and the screen hides the
+comp control once its scope is already comped.
+
+### Settlement follows the channel
+
+Settling is the move to `paid`, made from `handed_off` — an order that has not
+been handed off cannot be paid — and it writes the order's **Sale**, the
+revenue record, with the charged total and the channel's method. whatsapp and
+counter settle with a choice of `CASH`, `CARD` or `TRANSFER`; settle without
+one and the refusal names them: `a whatsapp settlement requires a payment
+method — choose one of CASH, CARD, TRANSFER`.
+
+```bash
+curl -b cookies.txt -X POST http://127.0.0.1:8000/api/orders/1/settle \
+  -H 'origin: http://127.0.0.1:8000' -H 'content-type: application/json' \
+  -d '{"payment_method": "CASH"}'
+# → 201, the Sale the settlement wrote: {"id":2,"payment_method":"CASH",
+#    "total":"13.00","lines":[]} — the order's charged total, less anything comped
+```
+
+uber_eats settles through the platform: no method is offered, the platform
+collects the money, and the clerk only records that it did — settling with an
+empty body writes the Sale as `PLATFORM`. An order comped to zero settles as a
+`0.00` sale. The settlement records no lines of its own: the order's lines and
+event log are the record of the dishes (§7).
+
+### The order survives a reload
+
+The order belongs to the clerk's account, not the session: `GET
+/api/orders/open` answers the order the signed-in account holds, so a page
+reload and a session expiry followed by signing in again both restore the same
+open order exactly as it was left. A clerk holding no open order — one whose
+order has left the edit window, or none at all — gets a `404 NOT_FOUND`, not
+an empty order.
+
+---
+
+## 7. Sales
+
+`/sales` is the sales record: what the kitchen has charged, newest first. Each
+sale shows the amount charged, the payment method, who recorded it and when,
+and a **print kitchen ticket** link — and the count of the older ones links to
+the API's full list. The page records nothing: an order is built, edited, fired
+and settled on the order intake screen (§6), and the settlement is what writes
+the sale.
+
+The old write path is gone with the client-side cart. `POST /api/sales` no
+longer exists, and a request that still tries to record a sale there is
+refused:
 
 ```bash
 curl -b cookies.txt -X POST http://127.0.0.1:8000/api/sales \
   -H 'origin: http://127.0.0.1:8000' -H 'content-type: application/json' \
-  -d '{"lines": [{"recipe_id": 1, "plates": 2}, {"recipe_id": 2, "plates": 1}], "payment_method": "CARD"}'
-# → 201, "total":"6.00" for 2 plates of Crêpe Classique (3.00 each) plus 1 plate of a 0.00-priced dish,
-#   lines each carrying the pinned version, the snapshot unit price and the line total
+  -d '{"lines": [{"recipe_id": 1, "plates": 2}], "payment_method": "CASH"}'
+# → {"error":{"code":"VALIDATION_ERROR","message":"Method Not Allowed",
+#    "details":["POST /api/sales"]}}
 ```
 
-Repeated taps on the same dish merge into one line with the plate counts summed,
-so a receipt never lists the same dish twice. A dish with no saved version is
-shown but disabled — a dish nobody has costed has no price to charge, and selling
-it is refused naming the dish.
+Recording happens where the order is built: settle the order on `/orders` and
+the settlement writes the sale — the order's own charged total, less anything
+comped on it, with the channel's method (§6):
 
-### Edit the pending order
+```bash
+curl -b cookies.txt -X POST http://127.0.0.1:8000/api/orders/1/settle \
+  -H 'origin: http://127.0.0.1:8000' -H 'content-type: application/json' \
+  -d '{"payment_method": "CASH"}'
+# → 201, the Sale: {"id":2,"payment_method":"CASH","total":"13.00","lines":[]}
+```
 
-Nothing is sent to the server until **Record sale** is pressed, so the order on
-screen can be corrected while it waits:
-
-- **±1 steppers on every line.** Each row of the order list carries a `−` and
-  a `+` beside its plate count: `−` takes one plate off, `+` adds one, and
-  **Amount to charge** recomputes at once. A decrease at 1 plate removes the
-  line — there is no zero-plate row, and no control can reach a zero, negative
-  or fractional count. Re-tapping a dish whose count you edited still merges
-  into that one line, and editing never reorders the other lines.
-- **Remove a line.** The `×` on each row drops exactly that dish; the
-  remaining lines and the amount update immediately. Removing the last line
-  returns the order to its empty state — "Nothing tapped yet — tap a dish
-  above to start the order." — and recording an emptied order is still
-  refused on screen, "Tap at least one dish before recording the sale.",
-  with nothing sent.
-- **Clear order.** The **Clear order** button below the order discards the
-  whole pending order at once. It is the discard path a reload recovery made
-  necessary: since a refresh now *restores* the order, clearing is the only
-  way to throw it away.
-
-**The order survives a reload.** The pending order — every edited count, every
-removal, and the chosen payment method — is kept on the device and rebuilt
-when the page loads again: an accidental refresh restores the edited order
-exactly as left, and the form states it — "Your pending order was recovered —
-the cart holds the order you left before the reload." Recovery covers the
-page's lifetime: a recorded or cleared order is never restored, and closing
-the browser tab ends it for good. A dish deleted while the order waits keeps
-its line, and recording it is refused naming the dish.
-
-**The order survives an expired session.** If the session expires while you
-record, the refusal points at **Sign in again**; after signing in you land
-back on `/sales` and the same restore brings the edited order back, exactly
-as left. Recording then stores the edited order: the posted payload is the
-same `{lines: [{recipe_id, plates}], payment_method}` a tapped order posts,
-and the amount charged remains the server's price snapshot at the moment of
-recording — editing never lets the screen dictate the price.
-
-Every edit control is a native button: operable with the keyboard alone, and
-labelled so a screen reader announces the dish and the action ("Decrease
-plates of Crêpe Classique", "Remove Crêpe Classique from the order", "Clear
-the whole order").
+The settlement records no lines of its own: the order's lines and its event
+log are the record of the dishes — the order, its lines and its event log
+already say it, twice over.
 
 **A sale never touches stock.** Plates leave the shelf when they are *made*
-(Production, §5); a sale is a revenue record. Recording a sale changes no balance
-and writes no movement — the kitchen works from the printed ticket, and logging
-production against it is the only deduction path.
+(Production, §5); a sale is a revenue record. Settling an order changes no
+balance and writes no movement — the kitchen works from the printed ticket,
+and logging production against it is the only deduction path.
 
-**What was charged cannot move.** Each sale line stores the dish's selling price
-in force at sale time, so raising a price later changes the *next* sale, never a
-sale that already happened — the same guarantee production costs have.
+**What was charged cannot move.** The sale's total is the order's charged
+total at settlement, built from the unit prices and modifier deltas snapshotted
+at intake — so raising a price later changes the *next* order, never a sale
+that already happened.
 
 ### Print the kitchen ticket
 
-Every sale in the recent list has a **print kitchen ticket** link. The ticket
-(`/sales/{id}/ticket`) is a work order, not a bill: ticket number, time, and each
-dish with its plate count — no money anywhere — so the kitchen can hang it up and
-work from it. The **Print ticket** button opens the browser's print dialog; the
-printed sheet carries no navigation.
+Every sale in the list has a **print kitchen ticket** link (`/sales/{id}/ticket`).
+The ticket is a work order, not a bill: ticket number, time, and each dish with
+its plate count and its selected modifiers — no money anywhere. A sale that
+settles an order prints the order's recorded selections, the same rows the
+order's own ticket prints (§6); a sale that predates orders printed its own
+snapshot lines, and prints those. The **Print ticket** button opens the
+browser's print dialog; the printed sheet carries no navigation.
 
-### Reading the sales list
+### Reading the sales record
 
 The page shows the newest 20 sales; the API reads them all, newest first, in an
 optional UTC window exactly like the production log:
@@ -509,7 +730,7 @@ curl -b cookies.txt 'http://127.0.0.1:8000/api/sales/7'   # one sale, for a repr
 
 ---
 
-## 7. Reports
+## 8. Reports
 
 `/reports` replaces the spreadsheet. Three blocks, all read from the ledger:
 
@@ -554,7 +775,7 @@ Three things this page deliberately does:
 
 ---
 
-## 8. Why the numbers are exact
+## 9. Why the numbers are exact
 
 - **Money is integer cents; quantities are integers in the ingredient's minor unit**
   (kg → milligrams, L → millilitres, pieces → one piece). No float is ever computed.
@@ -571,7 +792,7 @@ erasing the row that was wrong.
 
 ---
 
-## 9. Refusals you will see
+## 10. Refusals you will see
 
 Every failure has the same shape, so a cook can act on it without reading the code:
 
@@ -592,7 +813,7 @@ the entry list read exactly the same before and after.
 
 ---
 
-## 10. Endpoint reference
+## 11. Endpoint reference
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -613,13 +834,23 @@ the entry list read exactly the same before and after.
 | PUT | `/api/recipes/{id}` | save — appends version N+1 |
 | GET | `/api/recipes/{id}/versions` | every version, costed at its own date |
 | POST | `/api/recipes/{id}/requirements` | projected quantities and cost for N plates |
-| POST | `/api/production` | log a run |
+| POST | `/api/production` | log a run (`{recipe_id, plates, order_line_id?}`) |
 | GET | `/api/production?from&to` | the log, newest first, in a UTC window |
-| POST | `/api/sales` | record an order (`{lines: [{recipe_id, plates}], payment_method}`) |
+| POST | `/api/orders` | record an intake (`{channel, lines: [{recipe_id, plates}]}`) |
+| GET | `/api/orders?channel&status` | the order list, newest first, optionally filtered |
+| GET | `/api/orders/open` | the signed-in clerk's open order — the intake screen's restore read |
+| GET | `/api/orders/{order_id}` | one order |
+| POST | `/api/orders/{order_id}/lines` | add a dish line (`{recipe_id, plates, modifiers?}`) |
+| PATCH | `/api/orders/{order_id}/lines/{line_id}` | change a line's plate count |
+| DELETE | `/api/orders/{order_id}/lines/{line_id}` | remove a line |
+| POST | `/api/orders/{order_id}/transition` | one step along the forward path (`{to_status}`) |
+| POST | `/api/orders/{order_id}/cancel` | cancel with the required `{reason}` |
+| POST | `/api/orders/{order_id}/comp` | comp a line or the whole order (`{reason, order_line_id?}`) |
+| POST | `/api/orders/{order_id}/settle` | settle on `paid`; writes the order's Sale |
 | GET | `/api/sales?from&to` | the sales list, newest first, in a UTC window |
 | GET | `/api/sales/{id}` | one recorded sale |
 | GET | `/api/summaries/period?from&to` | the period report |
 
-The five pages (`/stock`, `/recipes`, `/production`, `/sales`, `/reports`) read the
+The six pages (`/stock`, `/recipes`, `/production`, `/orders`, `/sales`, `/reports`) read the
 same endpoints, so the screen and the JSON never report two different numbers for
 the same ledger.

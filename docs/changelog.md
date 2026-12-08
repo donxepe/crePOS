@@ -2,6 +2,34 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## The order intake screen offers toppings as checkable checkboxes (1.4)
+
+- Choosing a dish on the **Start an order** or **Add a line** form now reveals
+  that dish's toppings: one checkbox per option, labelled with its name and its
+  price delta ("Banana (+10.00)"), the group's name as the legend. Every figure
+  is server-rendered like the rest of the page — the picker adds no figure of
+  its own — and a dish without a toppings group shows no block at all.
+- Changing the dish swaps the blocks: the previous dish's toppings hide and
+  uncheck, so a checked topping never rides a line for a dish that does not own
+  it. The checked options ride the line's existing `modifiers` field — the same
+  selections, validation, and per-plate pricing any API client's choices get.
+- A selection prices per plate, delta included: one plate of Crêpe
+  Constructible (4.00) with Banana and Whipped cream is 21.50, and Strawberry ×2
+  adds 28.00. The kitchen ticket prints the toppings like any other selection.
+- The picker's edges are the API's edges: no cap in the screen (the menu's
+  "at most five" stays a convention the group holds), toppings on an added line
+  stay as recorded (line editing stays plates-only — remove and re-add the line
+  inside the edit window to correct one), and a recipe re-saved between page
+  load and submit supersedes the checked ids, which the API refuses — reload and
+  re-pick.
+- Verified: the guide's own standard holds — every quoted figure came from a
+  live server over a throwaway seed-demo database (both forms render one
+  checkbox per option, the blockless dish renders no block, the two priced
+  lines above, the ticket prints all three toppings). The picker is the screen's
+  surface for behavior the write path already had: no API, service, database,
+  or spec change. The user guide's Orders section grows a **The topping
+  picker** note.
+
 ## Orders, their lifecycle, modifiers, cancel and comp are documented for users (6.3)
 
 - The user guide grows an **Orders** section that walks the whole order in

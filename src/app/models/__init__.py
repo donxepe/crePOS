@@ -31,7 +31,7 @@ from app.models.order import (
     OrderStatus,
 )
 from app.models.production import ProductionEntry, ProductionLine
-from app.models.recipe import Recipe, RecipeLine, RecipeVersion
+from app.models.recipe import Recipe, RecipeLine, RecipeModifierGroup, RecipeVersion
 from app.models.sale import PaymentMethod, Sale, SaleLine
 from app.models.user import User, UserRole
 
@@ -54,6 +54,7 @@ __all__ = [
     "ProductionLine",
     "Recipe",
     "RecipeLine",
+    "RecipeModifierGroup",
     "RecipeVersion",
     "Sale",
     "SaleLine",
@@ -187,30 +188,47 @@ def _migrate_order_lifecycle(engine: Engine) -> None:
 
 
 def _migrate_modifiers(engine: Engine) -> None:
-    """Add the modifier columns an existing kitchen is missing (5.1).
+    """Add the modifier columns an existing kitchen is missing (5.1; shared-topping-catalog 1.1).
 
     `modifier_option.is_substitution` (order-modifiers spec): the marker that
     lets an option express a substitution — removing one component and adding
     another ("Almond milk for dairy") — and that order lines record their
-    selection of, with the price delta snapshotted at intake (5.1). Idempotent
-    like every migration here: a database whose `modifier_option` already
-    carries the column is left alone, and one with no `modifier_option` table
-    at all is left to `create_all` below. The column is `NOT NULL DEFAULT 0`,
-    so every option a shipped kitchen already carries reads back as the
-    ordinary option it is — the flag changes nothing for a catalog that has
-    not opted in, and SQLite fills the rows that exist today, so no table copy
-    is needed. The `order_line_modifier` table (5.1) is new, so `create_all`
-    builds it; no migration is needed for it.
+    selection of, with the price delta snapshotted at intake (5.1).
+
+    `hidden` on both catalog tables (shared-topping-catalog D4): the soft-hide
+    flag — a hidden group or option drops out of new orders without being
+    deleted, and the lines that selected it keep their order-time snapshots.
+
+    Idempotent like every migration here: a column that already exists is left
+    alone, and a table that does not exist is left to `create_all` below. Every
+    added column is `NOT NULL DEFAULT 0`, so SQLite fills the rows that exist
+    today and every catalog entry a shipped kitchen already carries reads back
+    unchanged — visible, ordinary. The `order_line_modifier` (5.1) and
+    `recipe_modifier_group` (1.1) tables are new, so `create_all` builds them;
+    no migration is needed for them. `modifier_group.recipe_version_id` keeps
+    its NOT NULL on an existing table — SQLite cannot drop it in place, and
+    production carries zero modifier rows, so the detach is a manual schema
+    step there (design Migration Plan).
     """
     inspector = inspect(engine)
-    if "modifier_option" not in inspector.get_table_names():
-        return
-    if "is_substitution" in _column_names(inspector, "modifier_option"):
-        return
+    tables = inspector.get_table_names()
+
+    def _needs(table: str, column: str) -> bool:
+        return table in tables and column not in _column_names(inspector, table)
+
     with engine.begin() as connection:
-        connection.execute(
-            text("ALTER TABLE modifier_option ADD COLUMN is_substitution BOOLEAN NOT NULL DEFAULT 0")
-        )
+        if _needs("modifier_group", "hidden"):
+            connection.execute(
+                text("ALTER TABLE modifier_group ADD COLUMN hidden BOOLEAN NOT NULL DEFAULT 0")
+            )
+        if _needs("modifier_option", "is_substitution"):
+            connection.execute(
+                text("ALTER TABLE modifier_option ADD COLUMN is_substitution BOOLEAN NOT NULL DEFAULT 0")
+            )
+        if _needs("modifier_option", "hidden"):
+            connection.execute(
+                text("ALTER TABLE modifier_option ADD COLUMN hidden BOOLEAN NOT NULL DEFAULT 0")
+            )
 
 
 def create_schema(engine: Engine) -> None:

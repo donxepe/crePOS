@@ -1,15 +1,14 @@
-"""Schema-level guarantees for the modifier entities (change 1.1 ->
-src/app/models/modifier.py; order-modifiers spec, design D6).
+"""Schema-level guarantees for the modifier entities (order-modifiers 1.1 and
+shared-topping-catalog 1.1 -> src/app/models/modifier.py).
 
 The order-modifiers delta requires modifiers to be first-class catalog
-entities — "a group of options attached to a recipe version", never a
-standalone sellable product — with each option carrying a whole-cent
-`price_delta_cents` and optional ingredient-consumption rows mirroring
-`RecipeLine`. Design D6 snaps them onto the immutable version: editing a
-modifier creates a new recipe version, leaving earlier versions and the order
-lines that reference them unchanged (INV-3). These tests pin the schema
-contract before the recipe save path (2.1) and the order lines (5.1) that
-write and read these tables exist:
+entities, never a standalone sellable product, with each option carrying a
+whole-cent `price_delta_cents` and optional ingredient-consumption rows
+mirroring `RecipeLine`; its design D6 snapped them onto the immutable recipe
+version. The shared-topping-catalog change makes the catalog global (its D1):
+a group needs no recipe version to exist, both catalog tables carry a
+soft-hide `hidden` flag, and dishes reference the groups they offer through
+the `recipe_modifier_group` join (D2). These tests pin the schema contract:
 
 * `create_schema` creates `modifier_group`, `modifier_option` and
   `modifier_option_ingredient` on a fresh database, with the columns the spec
@@ -19,9 +18,11 @@ write and read these tables exist:
 * `create_schema` is idempotent: a second run changes nothing;
 * a group attaches to a version, an option carries its delta, and the
   consumption rows are optional — and a zero-quantity consumption row is
-  refused, the `RecipeLine` CHECK mirrored here.
-
-RED until `src/app/models/modifier.py` exists.
+  refused, the `RecipeLine` CHECK mirrored here;
+* a fresh database gets the global catalog shape: the join table, the two
+  `hidden` flags, and the detached nullable version anchor — a global group
+  needs no version, a dish references a group through the join, and a
+  duplicate reference is refused by the UNIQUE constraint.
 """
 
 import pytest
@@ -32,7 +33,7 @@ from app.db import build_engine, session_factory
 from app.models import create_schema
 from app.models.ingredient import Ingredient
 from app.models.modifier import ModifierGroup, ModifierOption, ModifierOptionIngredient
-from app.models.recipe import Recipe, RecipeLine, RecipeVersion
+from app.models.recipe import Recipe, RecipeLine, RecipeModifierGroup, RecipeVersion
 
 MODIFIER_TABLES = ("modifier_group", "modifier_option", "modifier_option_ingredient")
 
@@ -169,3 +170,71 @@ def test_a_zero_quantity_consumption_row_is_refused(engine):
     with session_factory(engine)() as session:
         for table in MODIFIER_TABLES:
             assert session.execute(text(f"SELECT COUNT(*) FROM {table}")).scalar() == 0
+
+
+def test_a_fresh_database_gets_the_global_catalog_shape(engine):
+    """The shared catalog (shared-topping-catalog 1.1): the schema applies
+    cleanly to an empty database and the new tables and columns exist — the
+    join, the soft-hide flags on both catalog tables, and the detached,
+    nullable version anchor."""
+    create_schema(engine)
+    inspector = inspect(engine)
+    assert "recipe_modifier_group" in set(inspector.get_table_names())
+    columns = {
+        table: {column["name"]: column for column in inspector.get_columns(table)}
+        for table in ("modifier_group", "modifier_option", "recipe_modifier_group")
+    }
+    assert {"name", "hidden"} <= set(columns["modifier_group"])
+    assert {"modifier_group_id", "name", "price_delta_cents", "hidden"} <= set(columns["modifier_option"])
+    assert {"recipe_id", "modifier_group_id"} <= set(columns["recipe_modifier_group"])
+    # Detached: the legacy version anchor is nullable, the flags are not.
+    assert columns["modifier_group"]["recipe_version_id"]["nullable"] is True
+    assert columns["modifier_group"]["hidden"]["nullable"] is False
+    assert columns["modifier_option"]["hidden"]["nullable"] is False
+
+
+def test_a_global_group_needs_no_version_and_a_dish_references_it(engine):
+    """The catalog is global (D1/D2): a group exists without a version, and a
+    dish offers it through the recipe-level join."""
+    create_schema(engine)
+    with session_factory(engine)() as session:
+        crepe = Recipe(name="Crêpe Classique")
+        bananas = ModifierGroup(name="Bananas")
+        bananas.options = [ModifierOption(name="Extra banana", price_delta_cents=50)]
+        session.add_all([crepe, bananas])
+        session.commit()
+
+    with session_factory(engine)() as session:
+        group = session.scalar(select(ModifierGroup))
+        assert group.recipe_version_id is None  # detached: no version owns it
+        assert group.hidden is False  # visible by default
+        dish = session.scalar(select(Recipe))
+        session.add(RecipeModifierGroup(recipe=dish, group=group))
+        session.commit()
+
+    with session_factory(engine)() as session:
+        reference = session.scalar(select(RecipeModifierGroup))
+        assert reference.recipe.name == "Crêpe Classique"
+        assert reference.group.name == "Bananas"
+        assert reference.group.options[0].price_delta_cents == 50
+
+
+def test_a_duplicate_group_reference_is_refused(engine):
+    """One reference of a group per dish — the UNIQUE constraint is the second
+    line of defence, as every other entity's is."""
+    create_schema(engine)
+    with pytest.raises(IntegrityError) as exc, session_factory(engine)() as session:
+        crepe = Recipe(name="Crêpe Classique")
+        bananas = ModifierGroup(name="Bananas")
+        session.add_all([crepe, bananas])
+        session.flush()  # the ids the join rows need
+        session.add_all(
+            [
+                RecipeModifierGroup(recipe_id=crepe.id, modifier_group_id=bananas.id),
+                RecipeModifierGroup(recipe_id=crepe.id, modifier_group_id=bananas.id),
+            ]
+        )
+        session.flush()
+    assert "UNIQUE" in str(exc.value).upper()
+    with session_factory(engine)() as session:
+        assert session.execute(text("SELECT COUNT(*) FROM recipe_modifier_group")).scalar() == 0

@@ -2,6 +2,45 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Global modifier catalog, soft-hide flags, and the dish-reference join (`hidden`, `recipe_modifier_group`) (1.1)
+
+- `src/app/models/modifier.py` detaches the catalog from recipe versions
+  (shared-topping-catalog D1): `ModifierGroup.recipe_version_id` becomes the
+  nullable legacy anchor of the per-version snapshot the catalog replaced
+  (order-modifiers D6) — the catalog never reads it, a global group leaves it
+  null, and the save path that still snapshots groups onto versions keeps
+  writing it until the recipe-save rewire (3.1). Both catalog tables gain
+  `hidden` (D4): the soft-hide flag — a hidden group or option drops out of new
+  orders without being deleted, and the order lines that selected it keep their
+  order-time snapshots, so history stays correct without per-version
+  immutability.
+- `src/app/models/recipe.py` adds `RecipeModifierGroup(recipe_id,
+  modifier_group_id)` (D2): the recipe-level join a dish uses to reference the
+  catalog groups it offers. It is mutable and lives outside the immutable
+  version, so a version save (price/lines) appends a new version and cannot
+  touch these rows — editing a recipe can never silently strip its toppings,
+  the carry-forward trap stays fixed. One reference of a group per dish: the
+  UNIQUE constraint refuses a duplicate, as every other entity's does.
+- The entities are registered in `app.models`, so `create_schema` builds
+  `recipe_modifier_group` additively — an existing database gains it on the
+  next run and a second run changes nothing. `_migrate_modifiers` gains the two
+  `hidden` columns for an existing kitchen, idempotent and `NOT NULL DEFAULT 0`,
+  so every catalog entry a shipped kitchen already carries reads back visible
+  and ordinary; `recipe_version_id` keeps its NOT NULL on an existing table —
+  SQLite cannot drop it in place, and production carries zero modifier rows, so
+  the detach is a manual schema step there (design Migration Plan).
+- Verified in `tests/unit/test_modifier_schema.py`: a fresh database gets the
+  global catalog shape — the join, the soft-hide flags on both tables, and the
+  detached, nullable version anchor; a global group needs no version and a dish
+  references it through the join; and a duplicate group reference is refused
+  with nothing stored. `tests/unit/test_order_modifiers.py` pins the migration:
+  an existing kitchen gains both `hidden` flags with its rows intact, and a
+  second run changes nothing.
+- RED by design: nothing reads the join or the hidden flags yet — the
+  `recipe_toppings` rewire (1.2), the catalog API (2.1), the dish references
+  (2.2), and the recipe-save rewire (3.1) come later; the full suite (865
+  tests) and `ruff check src tests` are green.
+
 ## The order intake screen offers toppings as checkable checkboxes (1.4)
 
 - Choosing a dish on the **Start an order** or **Add a line** form now reveals

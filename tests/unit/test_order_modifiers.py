@@ -617,6 +617,11 @@ def test_an_existing_database_gains_the_flag_with_its_rows(tmp_path):
     columns = {column["name"]: column for column in inspect(engine).get_columns("modifier_option")}
     assert "is_substitution" in columns, "the migration must add the flag"
     assert not columns["is_substitution"]["nullable"]
+    assert "hidden" in columns, "the migration must add the soft-hide flag"
+    assert not columns["hidden"]["nullable"]
+    group_columns = {column["name"]: column for column in inspect(engine).get_columns("modifier_group")}
+    assert "hidden" in group_columns, "the migration must add the soft-hide flag"
+    assert not group_columns["hidden"]["nullable"]
     with session_factory(engine)() as session:
         option = session.get(ModifierOption, 1)
         assert option is not None, "the pre-change option survives the migration"

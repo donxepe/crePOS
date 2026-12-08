@@ -1,5 +1,6 @@
-"""The recipe entities: the dish, its immutable versions, and the lines of a version
-(data-model.md §Recipe/§RecipeVersion/§RecipeLine; FR-006, FR-007, INV-3).
+"""The recipe entities: the dish, its immutable versions, the lines of a version, and
+the catalog groups a dish references (data-model.md §Recipe/§RecipeVersion/§RecipeLine;
+FR-006, FR-007, INV-3; shared-topping-catalog D2).
 
 A recipe is a name plus a pointer to the version in force. Every save creates a new
 `RecipeVersion` (1-based, strictly increasing per recipe) with its own lines; nothing
@@ -137,3 +138,29 @@ class RecipeLine(Base):
     sub_recipe_version: Mapped["RecipeVersion | None"] = relationship(
         uselist=False, foreign_keys="RecipeLine.sub_recipe_version_id"
     )
+
+
+class RecipeModifierGroup(Base):
+    """One catalog group a dish references (shared-topping-catalog design D2).
+
+    The join is recipe-level and mutable, not part of the immutable version: a
+    version save (price/lines) appends a new version and cannot touch these
+    rows, so editing a recipe can never silently strip its toppings — the
+    carry-forward trap stays fixed. A dish references whole groups; a subset of
+    a group is its own group (design Non-Goals). One reference of a group per
+    dish: the UNIQUE constraint refuses a duplicate, as every other entity's
+    does.
+    """
+
+    __tablename__ = "recipe_modifier_group"
+    __table_args__ = (
+        # One reference of a group per dish — a reference, not a quantity.
+        UniqueConstraint("recipe_id", "modifier_group_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    recipe_id: Mapped[int] = mapped_column(ForeignKey("recipe.id"))
+    modifier_group_id: Mapped[int] = mapped_column(ForeignKey("modifier_group.id"))
+
+    recipe: Mapped["Recipe"] = relationship()
+    group: Mapped[ModifierGroup] = relationship()

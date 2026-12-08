@@ -166,6 +166,52 @@ def recipe_catalog(session: Session) -> list[dict[str, object]]:
     return [recipe_header(session, recipe) for recipe in recipes]
 
 
+def recipe_toppings(session: Session) -> dict[int, list[dict[str, object]]]:
+    """The toppings each dish offers, keyed by recipe id (intake-topping-picker, D1).
+
+    For every dish: the version in force's modifier groups, each with its
+    options — the option id, its name, and its price delta as a signed money
+    string ("+0.50") — and nothing else. `recipe_catalog` stays the shared
+    header contract (SC-002): this read duplicates no dish list and no cost,
+    only the customization catalog the picker needs. The join pins
+    `Recipe.current_version_id`, the same version the dish list renders, so
+    the picker and the line cannot disagree about which options exist (INV-3).
+    """
+    rows = session.execute(
+        select(
+            Recipe.id,
+            ModifierGroup.id,
+            ModifierGroup.name,
+            ModifierOption.id,
+            ModifierOption.name,
+            ModifierOption.price_delta_cents,
+        )
+        .join(RecipeVersion, RecipeVersion.id == Recipe.current_version_id)
+        .join(ModifierGroup, ModifierGroup.recipe_version_id == RecipeVersion.id)
+        .join(ModifierOption, ModifierOption.modifier_group_id == ModifierGroup.id)
+        .order_by(Recipe.name, ModifierGroup.id, ModifierOption.id)
+    ).all()
+    group_names: dict[tuple[int, int], str] = {}
+    group_options: dict[tuple[int, int], list[dict[str, object]]] = {}
+    for recipe_id, group_id, group_name, option_id, option_name, delta_cents in rows:
+        key = (recipe_id, group_id)
+        if key not in group_names:
+            group_names[key] = group_name
+            group_options[key] = []
+        # The delta renders signed: a price adjustment reads as "+0.50"; a
+        # negative one keeps format_cents' own minus.
+        delta = format_cents(delta_cents)
+        group_options[key].append(
+            {"id": option_id, "name": option_name, "price_delta": delta if delta.startswith("-") else f"+{delta}"}
+        )
+    toppings: dict[int, list[dict[str, object]]] = {}
+    for (recipe_id, _group_id), group_name in group_names.items():
+        toppings.setdefault(recipe_id, []).append(
+            {"name": group_name, "options": group_options[(recipe_id, _group_id)]}
+        )
+    return toppings
+
+
 def _whole_number(name: str, value: object, *, minimum: int | None = None) -> int:
     """A field the contract stores as a whole number, validated before any write.
 

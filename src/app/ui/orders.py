@@ -11,6 +11,12 @@ until the order settles, so the whole intake → fire → settle walk happens on
 one screen. A clerk holding no order in progress sees the intake form:
 channel, first dish, plate count — the start of the order (3.1).
 
+The screen also feeds the picker its topping data (intake-topping-picker, D1):
+`recipe_toppings` reads the version in force's modifier groups and options —
+option id, name, price delta — in a dedicated read rather than the shared
+`recipe_catalog`, and the template renders a hidden topping-checkbox block per
+topping-bearing dish into both the start-order and add-line forms (D2, D4).
+
 The screen holds no order state of its own: every control is a form posting
 JSON to the API endpoint an API client uses (INV-1), and every figure it
 prints — the lines, the charged total, the status — is read from the database
@@ -56,7 +62,7 @@ from app.services.orders import (
     order_ticket_lines,
     working_order_row,
 )
-from app.services.recipes import recipe_catalog
+from app.services.recipes import recipe_catalog, recipe_toppings
 from app.ui.layout import render_page, require_session
 
 # The clerk's words for the order's next step along the forward path (D2).
@@ -88,10 +94,12 @@ def create_orders_ui_router() -> APIRouter:
     ):
         """The order intake screen (6.1, D8): the working order, or the intake form."""
         dishes = recipe_catalog(session)
+        toppings = recipe_toppings(session)
         order = working_order_row(session, user.id)
         is_manager = user.role is UserRole.MANAGER
         context: dict[str, object] = {
             "dishes": dishes,
+            "toppings": toppings,
             "channels": CHANNEL_NAMES,
             "order": order,
             "is_manager": is_manager,

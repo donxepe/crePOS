@@ -106,6 +106,29 @@
               {% endfor %}
             </select>
           </label>
+          {# Toppings (intake-topping-picker, D2/D4): one hidden block per
+             topping-bearing dish — value the option id, label the name and
+             its price delta; every figure is the server's. The block swaps
+             in when the dish select changes, and the checked ids ride the
+             line's `modifiers` (D3). #}
+          {% for dish in dishes %}
+            {% set dish_toppings = toppings.get(dish.id) %}
+            {% if dish_toppings %}
+              <div class="order-toppings" data-recipe-id="{{ dish.id }}" hidden>
+                {% for group in dish_toppings %}
+                  <fieldset class="topping-group">
+                    <legend>{{ group.name }}</legend>
+                    {% for option in group.options %}
+                      <label class="topping-option">
+                        <input type="checkbox" class="order-topping" value="{{ option.id }}">
+                        {{ option.name }} ({{ option.price_delta }})
+                      </label>
+                    {% endfor %}
+                  </fieldset>
+                {% endfor %}
+              </div>
+            {% endif %}
+          {% endfor %}
           <label>Plates
             <input name="plates" type="number" min="1" step="1" value="1" required>
           </label>
@@ -187,6 +210,29 @@
               {% endfor %}
             </select>
           </label>
+          {# Toppings (intake-topping-picker, D2/D4): one hidden block per
+             topping-bearing dish — value the option id, label the name and
+             its price delta; every figure is the server's. The block swaps
+             in when the dish select changes, and the checked ids ride the
+             line's `modifiers` (D3). #}
+          {% for dish in dishes %}
+            {% set dish_toppings = toppings.get(dish.id) %}
+            {% if dish_toppings %}
+              <div class="order-toppings" data-recipe-id="{{ dish.id }}" hidden>
+                {% for group in dish_toppings %}
+                  <fieldset class="topping-group">
+                    <legend>{{ group.name }}</legend>
+                    {% for option in group.options %}
+                      <label class="topping-option">
+                        <input type="checkbox" class="order-topping" value="{{ option.id }}">
+                        {{ option.name }} ({{ option.price_delta }})
+                      </label>
+                    {% endfor %}
+                  </fieldset>
+                {% endfor %}
+              </div>
+            {% endif %}
+          {% endfor %}
           <label>Plates
             <input name="plates" type="number" min="1" step="1" value="1" required>
           </label>

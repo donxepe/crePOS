@@ -12,6 +12,10 @@ asserted at the HTTP boundary over a throwaway database:
 * the start form: the channel options, the priced dishes, a dish with no
   saved version stated as unpriceable and disabled, and the empty entry
   while no dish exists;
+* the topping picker's rendering: a hidden checkbox block per topping-bearing
+  dish in both the start-order and add-line forms — one checkbox per option,
+  its value the option id, its label the name and the price delta — and no
+  block at all for a dish without a modifier group;
 * the working order's card: its lines with the steppers and remove controls
   (the decrements disabled at one plate), the charged total, the add-line
   form, the kitchen-ticket link, and the lifecycle forms whose visibility
@@ -45,6 +49,10 @@ HTML_ACCEPT = {"Accept": "text/html"}
 DISH = "Crêpe Classique"
 MANAGER_LOGIN = "manager"
 MANAGER_PASSWORD = "manager-demo-password"
+
+TOPPING_DISH = "Crêpe Constructible"
+# The toppings group the picker test dish carries: option name, price delta in whole cents.
+TOPPINGS = (("Banana", 1000), ("Strawberry", 1000), ("Whipped cream", 750))
 
 # The forward path (design D2), in order: the screen's transition button is
 # always the next step along it, and settlement is the move to `paid`.
@@ -179,10 +187,69 @@ def add_modifier_option(db_path: Path, recipe_name: str, name: str, price_delta_
         engine.dispose()
 
 
+def topping_options(db_path: Path, recipe_name: str) -> list[tuple[int, str, int]]:
+    """The option ids, names, and whole-cent price deltas of the dish's version
+    in force, read straight from the database — the API's catalog carries no
+    modifier options, and the page renders from the same rows."""
+    from sqlalchemy import select
+
+    from app.db import build_engine, session_factory
+    from app.models.modifier import ModifierGroup, ModifierOption
+    from app.models.recipe import Recipe
+
+    engine = build_engine(db_path)
+    try:
+        with session_factory(engine)() as session:
+            recipe = session.scalar(select(Recipe).where(Recipe.name == recipe_name))
+            assert recipe is not None and recipe.current_version is not None
+            rows = session.execute(
+                select(ModifierOption.id, ModifierOption.name, ModifierOption.price_delta_cents)
+                .join(ModifierGroup, ModifierOption.modifier_group_id == ModifierGroup.id)
+                .where(ModifierGroup.recipe_version_id == recipe.current_version.id)
+                .order_by(ModifierOption.id)
+            ).all()
+            return [(row[0], row[1], row[2]) for row in rows]
+    finally:
+        engine.dispose()
+
+
+def create_topping_dish(
+    client: TestClient, db_path: Path, name: str, toppings: tuple[tuple[str, int], ...]
+) -> tuple[int, list[tuple[int, str, int]]]:
+    """A dish carrying a toppings modifier group, created over the recipe API —
+    the save path that owns versions — with its options' ids, names, and
+    deltas read back from the database the page renders from."""
+    response = client.post(
+        "/api/recipes",
+        json={
+            "name": name,
+            "plates_per_batch": 20,
+            "selling_price": "4.00",
+            "lines": [{"ingredient_id": ingredient_id(client, "Flour"), "quantity_per_batch": "1.000"}],
+            "modifiers": [
+                {
+                    "name": "Toppings",
+                    "options": [{"name": option_name, "price_delta_cents": delta} for option_name, delta in toppings],
+                }
+            ],
+        },
+        headers=ORIGIN,
+    )
+    assert response.status_code == 201, response.text
+    return dish_id(client, name), topping_options(db_path, name)
+
+
 def dish_id(client: TestClient, name: str = DISH) -> int:
     rows = client.get("/api/recipes").json()
     by_name = {row["name"]: row for row in rows}
     assert name in by_name, f"seeded dish {name!r} missing from the catalog"
+    return by_name[name]["id"]
+
+
+def ingredient_id(client: TestClient, name: str) -> int:
+    rows = client.get("/api/ingredients").json()
+    by_name = {row["name"]: row for row in rows}
+    assert name in by_name, f"seeded ingredient {name!r} missing from the stock list"
     return by_name[name]["id"]
 
 
@@ -282,6 +349,35 @@ def test_the_entry_is_empty_until_a_dish_exists(client: TestClient, db_path: Pat
     body = page(client)
     assert "No dishes yet" in body
     assert 'class="order order-start"' not in body
+
+
+# ------------------------------------------------------------- topping picker
+
+
+def assert_topping_block(body: str, topping_dish_id: int, options: list[tuple[int, str, int]]) -> None:
+    """The topping-bearing dish's hidden block: one checkbox per option —
+    value the option id, label the name and its price delta — every figure
+    the server rendered."""
+    assert f'<div class="order-toppings" data-recipe-id="{topping_dish_id}" hidden>' in body
+    for option_id, option_name, delta_cents in options:
+        assert f'<input type="checkbox" class="order-topping" value="{option_id}">' in body
+        assert f"{option_name} (+{delta_cents / 100:.2f})" in body
+
+
+def test_the_start_form_offers_a_checkbox_per_topping_option(session: TestClient, db_path: Path):
+    topping_dish_id, options = create_topping_dish(session, db_path, TOPPING_DISH, TOPPINGS)
+    body = page(session)
+    assert_topping_block(body, topping_dish_id, options)
+    # The seeded dish carries no modifier group: no block for it.
+    assert f'data-recipe-id="{dish_id(session)}"' not in body
+
+
+def test_the_add_line_form_offers_the_same_topping_checkboxes(session: TestClient, db_path: Path):
+    topping_dish_id, options = create_topping_dish(session, db_path, TOPPING_DISH, TOPPINGS)
+    intake(session)
+    body = page(session)
+    assert_topping_block(body, topping_dish_id, options)
+    assert f'data-recipe-id="{dish_id(session)}"' not in body
 
 
 # ------------------------------------------------------------- working order

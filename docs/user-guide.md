@@ -525,6 +525,53 @@ once — a selection is a choice, not a quantity` — and an option that is not 
 modifier of the pinned version is a `404 NOT_FOUND` naming it:
 `modifier option 999 does not exist`.
 
+### The topping picker
+
+The screen offers toppings where the order is built. Choose a dish — on the
+**Start an order** form or the **Add a line** form — and a dish that carries a
+modifier group shows its toppings below the select: one checkbox per option,
+labelled with its name and its price delta, the group's name as the legend.
+Every figure is server-rendered like the rest of the page, and a dish without
+a toppings group shows no block at all.
+
+The checked options ride the line's `modifiers` — the selections the previous
+section prices and validates — so a topping-bearing line prices per plate,
+delta included:
+
+```bash
+curl -b cookies.txt -X POST http://127.0.0.1:8000/api/orders \
+  -H 'origin: http://127.0.0.1:8000' -H 'content-type: application/json' \
+  -d '{"channel": "counter", "lines": [{"recipe_id": 2, "plates": 1, "modifiers": [1, 3]}]}'
+# → 201, the order row: {"id":1,"charged_total":"21.50","lines":[{"id":1,
+#    "recipe_name":"Crêpe Constructible","version":1,"plates":1,
+#    "unit_price":"4.00","line_total":"21.50","modifiers":[
+#    {"name":"Banana","group":"Toppings","price_delta":"10.00",
+#    "is_substitution":false},
+#    {"name":"Whipped cream","group":"Toppings","price_delta":"7.50",
+#    "is_substitution":false}]}]} — 4.00 plus the two checked deltas
+```
+
+Changing the dish swaps the topping blocks: the previous dish's toppings hide
+and uncheck, so a check never rides a line for a dish that does not own it —
+toppings belong to the dish, not to the order.
+
+Two edges, both the API's own. A line already added keeps its toppings as
+recorded, because line editing stays plates-only — correct a topping by
+removing the line and re-adding it inside the edit window. And a recipe
+re-saved between page load and submit supersedes the checked ids: a re-load
+shows the new version's options, and a line still carrying the old ones is
+refused —
+
+```
+the added line selects modifier option 1 (Banana), which is not a modifier of
+recipe 2 version 2 — a line can only select the modifiers its dish's version
+offers
+```
+
+— so the clerk re-loads and re-picks. There is no cap in the picker: the
+menu's "at most five" stays a convention the toppings group holds. The kitchen
+ticket prints the toppings like any other selection.
+
 ### The forward path
 
 An order moves one state at a time along

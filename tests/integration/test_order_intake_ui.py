@@ -12,6 +12,15 @@ asserted at the HTTP boundary over a throwaway database:
 * the start form: the channel options, the priced dishes, a dish with no
   saved version stated as unpriceable and disabled, and the empty entry
   while no dish exists;
+* the topping picker's rendering: a hidden checkbox block per topping-bearing
+  dish in both the start-order and add-line forms — one checkbox per option,
+  its value the option id, its label the name and the price delta — and no
+  block at all for a dish without a modifier group;
+* the whole picker flow, end to end (intake-topping-picker, 2.1): a
+  build-your-own crepe — the base dish plus a five-topping group at +$10
+  each — started with three toppings picked off the rendered block, the
+  line recording the three picks, the charge base + 3 × $10 per plate,
+  and the kitchen ticket printing the picks;
 * the working order's card: its lines with the steppers and remove controls
   (the decrements disabled at one plate), the charged total, the add-line
   form, the kitchen-ticket link, and the lifecycle forms whose visibility
@@ -30,7 +39,9 @@ post to), so every assertion stays on the wire: what the page prints is
 exactly what the endpoints wrote.
 """
 
+import re
 from collections.abc import Iterator
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -45,6 +56,15 @@ HTML_ACCEPT = {"Accept": "text/html"}
 DISH = "Crêpe Classique"
 MANAGER_LOGIN = "manager"
 MANAGER_PASSWORD = "manager-demo-password"
+
+TOPPING_DISH = "Crêpe Constructible"
+# The toppings group the picker test dish carries: option name, price delta in whole cents.
+TOPPINGS = (("Banana", 1000), ("Strawberry", 1000), ("Whipped cream", 750))
+
+BUILD_YOUR_OWN_DISH = "Crêpe Sur Mesure"
+# The build-your-own group 2.1 names: five toppings at +$10 each.
+FIVE_TOPPINGS = (("Banana", 1000), ("Strawberry", 1000), ("Whipped cream", 1000),
+                 ("Chocolate", 1000), ("Salted caramel", 1000))
 
 # The forward path (design D2), in order: the screen's transition button is
 # always the next step along it, and settlement is the move to `paid`.
@@ -179,10 +199,69 @@ def add_modifier_option(db_path: Path, recipe_name: str, name: str, price_delta_
         engine.dispose()
 
 
+def topping_options(db_path: Path, recipe_name: str) -> list[tuple[int, str, int]]:
+    """The option ids, names, and whole-cent price deltas of the dish's version
+    in force, read straight from the database — the API's catalog carries no
+    modifier options, and the page renders from the same rows."""
+    from sqlalchemy import select
+
+    from app.db import build_engine, session_factory
+    from app.models.modifier import ModifierGroup, ModifierOption
+    from app.models.recipe import Recipe
+
+    engine = build_engine(db_path)
+    try:
+        with session_factory(engine)() as session:
+            recipe = session.scalar(select(Recipe).where(Recipe.name == recipe_name))
+            assert recipe is not None and recipe.current_version is not None
+            rows = session.execute(
+                select(ModifierOption.id, ModifierOption.name, ModifierOption.price_delta_cents)
+                .join(ModifierGroup, ModifierOption.modifier_group_id == ModifierGroup.id)
+                .where(ModifierGroup.recipe_version_id == recipe.current_version.id)
+                .order_by(ModifierOption.id)
+            ).all()
+            return [(row[0], row[1], row[2]) for row in rows]
+    finally:
+        engine.dispose()
+
+
+def create_topping_dish(
+    client: TestClient, db_path: Path, name: str, toppings: tuple[tuple[str, int], ...]
+) -> tuple[int, list[tuple[int, str, int]]]:
+    """A dish carrying a toppings modifier group, created over the recipe API —
+    the save path that owns versions — with its options' ids, names, and
+    deltas read back from the database the page renders from."""
+    response = client.post(
+        "/api/recipes",
+        json={
+            "name": name,
+            "plates_per_batch": 20,
+            "selling_price": "4.00",
+            "lines": [{"ingredient_id": ingredient_id(client, "Flour"), "quantity_per_batch": "1.000"}],
+            "modifiers": [
+                {
+                    "name": "Toppings",
+                    "options": [{"name": option_name, "price_delta_cents": delta} for option_name, delta in toppings],
+                }
+            ],
+        },
+        headers=ORIGIN,
+    )
+    assert response.status_code == 201, response.text
+    return dish_id(client, name), topping_options(db_path, name)
+
+
 def dish_id(client: TestClient, name: str = DISH) -> int:
     rows = client.get("/api/recipes").json()
     by_name = {row["name"]: row for row in rows}
     assert name in by_name, f"seeded dish {name!r} missing from the catalog"
+    return by_name[name]["id"]
+
+
+def ingredient_id(client: TestClient, name: str) -> int:
+    rows = client.get("/api/ingredients").json()
+    by_name = {row["name"]: row for row in rows}
+    assert name in by_name, f"seeded ingredient {name!r} missing from the stock list"
     return by_name[name]["id"]
 
 
@@ -282,6 +361,99 @@ def test_the_entry_is_empty_until_a_dish_exists(client: TestClient, db_path: Pat
     body = page(client)
     assert "No dishes yet" in body
     assert 'class="order order-start"' not in body
+
+
+# ------------------------------------------------------------- topping picker
+
+
+def assert_topping_block(body: str, topping_dish_id: int, options: list[tuple[int, str, int]]) -> None:
+    """The topping-bearing dish's hidden block: one checkbox per option —
+    value the option id, label the name and its price delta — every figure
+    the server rendered."""
+    assert f'<div class="order-toppings" data-recipe-id="{topping_dish_id}" hidden>' in body
+    for option_id, option_name, delta_cents in options:
+        assert f'<input type="checkbox" class="order-topping" value="{option_id}">' in body
+        assert f"{option_name} (+{delta_cents / 100:.2f})" in body
+
+
+def test_the_start_form_offers_a_checkbox_per_topping_option(session: TestClient, db_path: Path):
+    topping_dish_id, options = create_topping_dish(session, db_path, TOPPING_DISH, TOPPINGS)
+    body = page(session)
+    assert_topping_block(body, topping_dish_id, options)
+    # The seeded dish carries no modifier group: no block for it.
+    assert f'data-recipe-id="{dish_id(session)}"' not in body
+
+
+def test_the_add_line_form_offers_the_same_topping_checkboxes(session: TestClient, db_path: Path):
+    topping_dish_id, options = create_topping_dish(session, db_path, TOPPING_DISH, TOPPINGS)
+    intake(session)
+    body = page(session)
+    assert_topping_block(body, topping_dish_id, options)
+    assert f'data-recipe-id="{dish_id(session)}"' not in body
+
+
+# --------------------------------------- end-to-end: picker feeding the order
+
+
+def rendered_topping_ids(body: str, dish: int) -> list[int]:
+    """The option ids the screen's picker offers for one dish — read out of the
+    rendered block itself, the exact ids `app.js` collects from the checked
+    inputs, so the test picks what the page actually presented."""
+    block = re.search(
+        rf'<div class="order-toppings" data-recipe-id="{dish}"[^>]*>(.*?)</div>', body, re.DOTALL
+    )
+    assert block is not None, "the dish rendered no topping block"
+    return [int(value) for value in re.findall(r'class="order-topping" value="(\d+)"', block.group(1))]
+
+
+def test_the_picker_feeds_a_whole_build_your_own_order_end_to_end(session: TestClient, db_path: Path):
+    """The whole feature over the real screen's data (intake-topping-picker, 2.1):
+    a build-your-own crepe — the base dish plus a five-topping group at +$10
+    each — started with three toppings selected; the order line records the
+    three toppings, the charged total is base + 3 × $10 per plate, and the
+    kitchen ticket prints them. The write path's own contract is
+    `tests/contract/test_orders_lines_contract.py`'s; this checks the picker
+    feeding it (Principle III)."""
+    dish, options = create_topping_dish(session, db_path, BUILD_YOUR_OWN_DISH, FIVE_TOPPINGS)
+    body = page(session)
+
+    # The picker offers exactly the version in force's five options, in render order.
+    offered = rendered_topping_ids(body, dish)
+    assert offered == [option_id for option_id, _, _ in options]
+
+    # The clerk checks three of them — the ids the page rendered, as toppingIds
+    # collects them — and starts the order the way the order-start form does.
+    picked = offered[:3]
+    picked_names = [name for option_id, name, _ in options if option_id in picked]
+    base = Decimal(
+        next(row["selling_price"] for row in session.get("/api/recipes").json() if row["id"] == dish)
+    )
+    plates = 2
+    response = session.post(
+        "/api/orders",
+        json={"channel": "counter", "lines": [{"recipe_id": dish, "plates": plates, "modifiers": picked}]},
+        headers=ORIGIN,
+    )
+    assert response.status_code == 201, response.text
+    order = response.json()
+
+    # The line records the three toppings, in tap order, at their snapshotted deltas.
+    line = order["lines"][0]
+    assert [(entry["name"], entry["price_delta"]) for entry in line["modifiers"]] == [
+        (name, "10.00") for name in picked_names
+    ]
+
+    # The charge is base + 3 × $10 per plate — on the line and on the order's total.
+    expected = (base + 30) * plates
+    assert Decimal(line["line_total"]) == expected
+    assert Decimal(order["charged_total"]) == expected
+
+    # The screen's working order prints the picks, and the kitchen ticket prints them.
+    body = page(session)
+    assert f'<span class="modifiers">({", ".join(picked_names)})</span>' in body
+    ticket = session.get(f"/orders/{order['id']}/ticket", headers=HTML_ACCEPT)
+    assert ticket.status_code == 200, ticket.text
+    assert f'<span class="ticket-modifiers">{", ".join(picked_names)}</span>' in ticket.text
 
 
 # ------------------------------------------------------------- working order

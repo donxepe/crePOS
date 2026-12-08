@@ -45,7 +45,9 @@
  *    `order-settle`, `order-line-remove`) post their scalar fields. `order-add`
  *    posts its scalar fields plus the checked topping ids as the line's
  *    `modifiers` (intake-topping-picker, D3), as does `order-start`'s first
- *    line.
+ *    line. The dish select swaps the topping blocks: the chosen dish's block
+ *    shows, every other block hides and unchecks, so a check never rides a
+ *    line for a dish that does not own it (intake-topping-picker, D2).
  *    The line steppers (`button.order-dec` / `button.order-inc`) set the form's
  *    hidden plate count and submit it through this same core, so the endpoint
  *    stays the only write path (INV-1) and every figure is re-read from the
@@ -67,6 +69,9 @@
  *     endpoint that owns its operation
  *   - `input.order-topping` inside `form.order` (intake-topping-picker): the
  *     topping picker's checks; their ids ride the line's `modifiers` (D3)
+ *   - `div.order-toppings[data-recipe-id]` inside `form.order-start` /
+ *     `form.order-add` (intake-topping-picker): one hidden block per
+ *     topping-bearing dish; the dish select swaps which block shows (D2)
  *   - `div.line` rows with `select[name=ingredient][data-unit on options]` and
  *     `input[name=quantity]`, plus `.add-line`, `.remove-line`, `.unit`, `#line-row`;
  *     a line may name a nested dish, whose `<optgroup data-kind="recipe">` this script
@@ -906,6 +911,30 @@
         form.requestSubmit();
       });
     }
+  }
+
+  // Topping picker (intake-topping-picker, D2): swap the hidden topping block
+  // when the dish select changes. The chosen dish's block shows; every other
+  // block hides and its checks clear, so a check can never ride a line for a
+  // dish that does not own it — `toppingIds` collects checks from the whole
+  // form, visible or not. The sync also runs on load, after the 401 refill
+  // above has restored the dish, so the dish the select starts on already
+  // shows its block — the same pattern as the production screen's preview.
+  for (const form of document.querySelectorAll("form.order-start, form.order-add")) {
+    const dish = form.querySelector('select[name="recipe_id"]');
+    const blocks = [...form.querySelectorAll(".order-toppings[data-recipe-id]")];
+    const syncToppings = () => {
+      const chosen = dish ? dish.value : "";
+      for (const block of blocks) {
+        const active = block.dataset.recipeId === chosen;
+        block.hidden = !active;
+        if (!active) {
+          for (const input of block.querySelectorAll("input.order-topping")) input.checked = false;
+        }
+      }
+    };
+    if (dish) dish.addEventListener("change", syncToppings);
+    syncToppings();
   }
 
   // Print hook (feature 005): the kitchen ticket's "Print ticket" button opens the

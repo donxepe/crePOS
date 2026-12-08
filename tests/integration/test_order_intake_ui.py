@@ -225,11 +225,38 @@ def topping_options(db_path: Path, recipe_name: str) -> list[tuple[int, str, int
         engine.dispose()
 
 
+def reference_toppings_group(db_path: Path, recipe_name: str) -> None:
+    """The dish references its toppings group through the recipe-level join
+    (shared-topping-catalog D2): the picker renders a dish's referenced groups,
+    not its version's snapshots (D3), so the fixture must reference the group
+    the recipe API just saved."""
+    from sqlalchemy import select
+
+    from app.db import build_engine, session_factory
+    from app.models.modifier import ModifierGroup
+    from app.models.recipe import Recipe, RecipeModifierGroup
+
+    engine = build_engine(db_path)
+    try:
+        with session_factory(engine)() as session:
+            recipe = session.scalar(select(Recipe).where(Recipe.name == recipe_name))
+            assert recipe is not None and recipe.current_version is not None
+            group = session.scalar(
+                select(ModifierGroup).where(ModifierGroup.recipe_version_id == recipe.current_version.id)
+            )
+            assert group is not None, f"{recipe_name} saved no toppings group"
+            session.add(RecipeModifierGroup(recipe_id=recipe.id, modifier_group_id=group.id))
+            session.commit()
+    finally:
+        engine.dispose()
+
+
 def create_topping_dish(
     client: TestClient, db_path: Path, name: str, toppings: tuple[tuple[str, int], ...]
 ) -> tuple[int, list[tuple[int, str, int]]]:
     """A dish carrying a toppings modifier group, created over the recipe API —
-    the save path that owns versions — with its options' ids, names, and
+    the save path that owns versions — and referenced to that group through the
+    join (shared-topping-catalog D2/D3), with its options' ids, names, and
     deltas read back from the database the page renders from."""
     response = client.post(
         "/api/recipes",
@@ -248,6 +275,7 @@ def create_topping_dish(
         headers=ORIGIN,
     )
     assert response.status_code == 201, response.text
+    reference_toppings_group(db_path, name)
     return dish_id(client, name), topping_options(db_path, name)
 
 
@@ -417,7 +445,7 @@ def test_the_picker_feeds_a_whole_build_your_own_order_end_to_end(session: TestC
     dish, options = create_topping_dish(session, db_path, BUILD_YOUR_OWN_DISH, FIVE_TOPPINGS)
     body = page(session)
 
-    # The picker offers exactly the version in force's five options, in render order.
+    # The picker offers exactly the referenced group's five options, in render order.
     offered = rendered_topping_ids(body, dish)
     assert offered == [option_id for option_id, _, _ in options]
 

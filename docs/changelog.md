@@ -2,6 +2,40 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## The intake picker follows the groups a dish references, visible-only (1.2)
+
+- `recipe_toppings` now reads the catalog a dish references, not the version it
+  snapshots (shared-topping-catalog D3): the read joins `recipe_modifier_group`
+  — the recipe-level join a dish uses to reference the groups it offers (D2) —
+  instead of the version's modifier groups. A version's snapshot rows feed
+  nothing: the save path still writes them until the recipe-save rewire (3.1),
+  but the picker no longer reads them.
+- The soft-hide takes effect here (D4): a hidden group drops out whole and a
+  hidden option drops out of its group, so the picker offers exactly what the
+  catalog currently shows for new orders; order lines keep their order-time
+  snapshots, so history stays correct. A referenced group whose options are all
+  hidden offers none, and a dish that references no group offers nothing and
+  appears under no key — the spec's "dish without referenced groups offers no
+  customizations".
+- The read's shape is unchanged (intake-topping-picker D1): keyed by recipe id,
+  each dish's groups with their options — id, name, and the signed money-string
+  delta ("+10.00", "+0.00", "-0.50") — in dish-name, group, option order, so the
+  intake screen renders exactly what it rendered before, fed by references
+  instead of versions. `src/app/ui/orders.py`'s header now describes the read it
+  feeds.
+- Verified in `tests/unit/test_recipe_toppings.py`: a dish referencing a group
+  returns its options with signed deltas; a hidden group or option is excluded —
+  including a group whose options are all hidden; a dish with no references
+  returns nothing; a version snapshot alone no longer feeds the picker; and two
+  dishes referencing the same group each offer it (the catalog is defined once,
+  referenced many). The intake integration fixture now references its group
+  through the join, so the picker still renders for it. The full suite and
+  `ruff check src tests` are green.
+- In the product flow, nothing writes the join until the dish-reference API
+  (2.2) and the recipe-save upsert (3.1) land, so a dish saved today references
+  no group and offers nothing — the integration fixture writes the reference
+  directly, and 6.2 re-verifies the picker flow end to end.
+
 ## Global modifier catalog, soft-hide flags, and the dish-reference join (`hidden`, `recipe_modifier_group`) (1.1)
 
 - `src/app/models/modifier.py` detaches the catalog from recipe versions

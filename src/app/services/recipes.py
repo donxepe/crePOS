@@ -46,7 +46,7 @@ from app.errors import MISSING_PRICE, NOT_FOUND, VALIDATION_ERROR, DomainError
 from app.models import utc_now
 from app.models.ingredient import Ingredient, IngredientPrice
 from app.models.modifier import ModifierGroup, ModifierOption, ModifierOptionIngredient
-from app.models.recipe import Recipe, RecipeLine, RecipeVersion
+from app.models.recipe import Recipe, RecipeLine, RecipeModifierGroup, RecipeVersion
 from app.services.costing import (
     flatten_candidate,
     flatten_version,
@@ -167,15 +167,19 @@ def recipe_catalog(session: Session) -> list[dict[str, object]]:
 
 
 def recipe_toppings(session: Session) -> dict[int, list[dict[str, object]]]:
-    """The toppings each dish offers, keyed by recipe id (intake-topping-picker, D1).
+    """The toppings each dish offers, keyed by recipe id (shared-topping-catalog D3).
 
-    For every dish: the version in force's modifier groups, each with its
-    options — the option id, its name, and its price delta as a signed money
-    string ("+0.50") — and nothing else. `recipe_catalog` stays the shared
-    header contract (SC-002): this read duplicates no dish list and no cost,
-    only the customization catalog the picker needs. The join pins
-    `Recipe.current_version_id`, the same version the dish list renders, so
-    the picker and the line cannot disagree about which options exist (INV-3).
+    For every dish: the groups it references through `recipe_modifier_group`
+    (D2) — not the version's snapshots — each with its visible options: the
+    option id, its name, and its price delta as a signed money string ("+0.50")
+    — and nothing else. The soft-hide takes effect here (D4): a hidden group
+    drops out whole and a hidden option drops out of its group, so the picker
+    offers exactly what the catalog currently shows for new orders; order lines
+    keep their order-time snapshots, so history stays correct. A dish that
+    references no group offers nothing and appears under no key. `recipe_catalog`
+    stays the shared header contract (SC-002): this read duplicates no dish list
+    and no cost, only the customization catalog the picker needs, and the intake
+    picker is unchanged — it keeps rendering whatever this returns.
     """
     rows = session.execute(
         select(
@@ -186,9 +190,10 @@ def recipe_toppings(session: Session) -> dict[int, list[dict[str, object]]]:
             ModifierOption.name,
             ModifierOption.price_delta_cents,
         )
-        .join(RecipeVersion, RecipeVersion.id == Recipe.current_version_id)
-        .join(ModifierGroup, ModifierGroup.recipe_version_id == RecipeVersion.id)
+        .join(RecipeModifierGroup, RecipeModifierGroup.recipe_id == Recipe.id)
+        .join(ModifierGroup, ModifierGroup.id == RecipeModifierGroup.modifier_group_id)
         .join(ModifierOption, ModifierOption.modifier_group_id == ModifierGroup.id)
+        .where(ModifierGroup.hidden.is_(False), ModifierOption.hidden.is_(False))
         .order_by(Recipe.name, ModifierGroup.id, ModifierOption.id)
     ).all()
     group_names: dict[tuple[int, int], str] = {}

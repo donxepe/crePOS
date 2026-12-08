@@ -850,8 +850,8 @@ Every failure has the same shape, so a cook can act on it without reading the co
 | code | status | when, and what to do |
 |---|---|---|
 | `UNAUTHORIZED` | 401 | no session cookie, or a POST/PUT/PATCH/DELETE without the matching `Origin` |
-| `VALIDATION_ERROR` | 400 | a field is wrong: a quantity finer than 3 dp, money finer than a cent, `plates: 0`, an unknown unit, an empty recipe, a correction that would go negative |
-| `NOT_FOUND` | 404 | the ingredient, recipe or run id does not exist |
+| `VALIDATION_ERROR` | 400 | a field is wrong: a quantity finer than 3 dp, money finer than a cent, `plates: 0`, an unknown unit, an empty recipe, a correction that would go negative; or a manager-only catalog endpoint called by a clerk |
+| `NOT_FOUND` | 404 | the ingredient, recipe, run, modifier group, or option id does not exist |
 | `MISSING_PRICE` | 400 | a recipe line names an ingredient nobody has bought — record a receipt or a price first (FR-014) |
 | `INSUFFICIENT_STOCK` | 409 | the run or waste needs more than the shelf holds; `details` lists every short item with `available` and `required` |
 
@@ -881,6 +881,12 @@ the entry list read exactly the same before and after.
 | PUT | `/api/recipes/{id}` | save — appends version N+1 |
 | GET | `/api/recipes/{id}/versions` | every version, costed at its own date |
 | POST | `/api/recipes/{id}/requirements` | projected quantities and cost for N plates |
+| POST | `/api/modifier-groups` | create a topping group (`{name}`); manager only |
+| PATCH | `/api/modifier-groups/{id}` | rename a group (`{name}`); manager only |
+| POST | `/api/modifier-groups/{id}/hide` | hide a group from the picker — soft, the row stays; manager only |
+| POST | `/api/modifier-groups/{id}/options` | add an option (`{name, price_delta_cents, ingredients?, is_substitution?}`); manager only |
+| PATCH | `/api/modifier-groups/{id}/options/{option_id}` | edit an option's name, price delta, substitution, or ingredients; manager only |
+| POST | `/api/modifier-groups/{id}/options/{option_id}/hide` | hide an option from the picker — soft, the row stays; manager only |
 | POST | `/api/production` | log a run (`{recipe_id, plates, order_line_id?}`) |
 | GET | `/api/production?from&to` | the log, newest first, in a UTC window |
 | POST | `/api/orders` | record an intake (`{channel, lines: [{recipe_id, plates}]}`) |

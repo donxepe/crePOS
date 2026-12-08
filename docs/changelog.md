@@ -2,6 +2,42 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Manager-gated catalog endpoints: create, edit, and soft-hide groups and options (2.1)
+
+- Managers shape the customization catalog over the API (D3): under
+  `/api/modifier-groups` a manager creates a group (`{name}`), renames it, and
+  soft-hides it, and adds an option (`{name, price_delta_cents, ingredients?,
+  is_substitution?}`), edits an option's name, whole-cent delta, substitution
+  flag, or consumption rows, and soft-hides an option. Every endpoint is
+  manager-gated — a clerk is refused with `VALIDATION_ERROR`, "managing the
+  customization catalog requires a manager" — and a refused request changes
+  nothing.
+- The catalog is global (D1), so edits are live: a renamed group, a new delta, or
+  a new option reaches every dish that references it for new orders, read through
+  the same `recipe_toppings` the picker renders from, with no dish edit. Option
+  consumption rows resolve through the recipe save's own converter — an unknown
+  ingredient is a `NOT_FOUND` naming it — and `ingredients` replaces wholesale,
+  an empty list clearing them.
+- Nothing is ever deleted (D4): hide is a soft flag — a hidden group drops out
+  whole and a hidden option drops out of its group, so the picker stops offering
+  them for new orders while the rows themselves stay in the database.
+- Refusals follow the envelope: unknown fields are named in the message,
+  duplicate group names and duplicate option names within a group are refused,
+  an empty edit is refused, and an unknown group or option id is a `NOT_FOUND`.
+  The endpoint reference and the refusal table in the user guide now list the
+  catalog endpoints and the manager gate.
+- Verified in `tests/integration/test_modifier_catalog.py`: manager
+  create/edit/hide at the HTTP boundary, live edits read back through
+  `recipe_toppings`, soft-hide semantics (the row stays, the picker drops it),
+  the clerk refusal at every endpoint, unique names, whole-cent deltas, wholesale
+  ingredient replacement, and the validation and 404 refusals. The documented
+  calls were proven with curl against a seeded server — every endpoint above,
+  the clerk refusal, and the hidden rows staying in the database. The full suite
+  (887 tests) and `ruff check src tests` are green.
+- In the product flow the dish↔group join is still written only by tests and
+  fixtures until the dish-reference endpoint (2.2) and the recipe-save upsert
+  (3.1) land.
+
 ## The intake picker follows the groups a dish references, visible-only (1.2)
 
 - `recipe_toppings` now reads the catalog a dish references, not the version it

@@ -48,6 +48,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.staticfiles import StaticFiles
 
 from app.api.ingredients import create_ingredients_router
+from app.api.modifiers import create_modifiers_router
 from app.api.orders import create_orders_router
 from app.api.prices import create_prices_router
 from app.api.production import create_production_router
@@ -228,6 +229,7 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
     app.include_router(create_ingredients_router())
     app.include_router(create_prices_router())
     app.include_router(create_recipes_router())
+    app.include_router(create_modifiers_router())
     app.include_router(create_production_router())
     app.include_router(create_orders_router())
     app.include_router(create_sales_router())

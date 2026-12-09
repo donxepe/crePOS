@@ -2,6 +2,35 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## User guide: the tap-to-select intake screen (2.5)
+
+Task 2.5 of the tap-first-dish-grid change (constitution Principle V — the
+user-visible change reflected in the guide and here): §7's orders walkthrough
+now tells the clerk's flow as delivered, covering the dish cards and the
+channel/payment radios:
+
+- The dishes stand as a grid of tapable cards on both the **Start an order**
+  and **Add a line** forms — one card per dish, each carrying its name, its
+  price, and the plate unit (`Crêpe Classique — 3.00 EUR / plate`) — the first
+  dish with a saved version checked on load, a version-less dish a disabled
+  card stating its reason. Tapping a card selects the dish and its toppings
+  appear below the cards; the plate count is set, and **Start the order** /
+  **Add line** confirms, the page reloading to re-read the order from the
+  database. The topping-picker section's "below the select" wording and the
+  "changing the dish" swap follow the cards.
+- The channel section gains the start form's visible choices — nothing checked
+  until one is tapped, and the form refuses to submit naming what is missing
+  (`Fill in channel.`); the settlement section gains the settle form's payment
+  radios — one per method, the first checked — while uber_eats still settles
+  through the platform with no control.
+- Verified by the guide's own standard: every quoted string was captured
+  against a live server (`crepos serve`) on a freshly seeded database — the
+  start form's cards and legends (the version-less card's reason included, a
+  dish written straight to the database as the intake tests' fixture does),
+  the add-line form's grid, and the settle form's payment radios over an
+  order carried to `handed_off`; `Fill in channel.` comes from app.js's own
+  message template. The server was stopped and the temp database removed.
+
 ## Dish cards and radio groups get their stylesheet (2.4)
 
 Task 2.4 of the tap-first-dish-grid change (design D8): the 2.1 radio markup

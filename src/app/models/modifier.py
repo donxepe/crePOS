@@ -13,9 +13,9 @@ linked to an order line (5.2), through the one stock path (INV-1).
 
 Groups are defined once, globally (D1): a group is not attached to a recipe
 version — `recipe_version_id` is the legacy anchor of the per-version snapshot
-the catalog replaced (order-modifiers D6), left nullable and unused by the
-catalog so the save path that still snapshots groups onto versions keeps
-working until the rewire (3.1). Dishes reference the groups they offer through
+the catalog replaced (order-modifiers D6), left nullable and unused: no save
+path writes it since the rewire (3.1), and the catalog listings read only
+global groups. Dishes reference the groups they offer through
 `recipe_modifier_group` (D2), a recipe-level join a version save cannot clobber,
 so editing a recipe's price or lines can never silently strip its toppings.
 Catalog entries are edited live and removed by soft-hide (D4): `hidden` drops

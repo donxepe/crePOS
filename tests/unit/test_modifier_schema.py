@@ -97,14 +97,17 @@ def test_an_existing_database_gains_the_modifier_tables_without_losing_its_rows(
         version = session.scalar(select(RecipeVersion))
         assert version.version == 1
         assert version.lines[0].ingredient.name == "Cheese"
-        # The new tables hang off the existing version, foreign keys intact.
-        group = ModifierGroup(name="Onions")
+        # The legacy anchor still works: a group hangs off the existing version
+        # through its nullable FK, foreign keys intact.
+        group = ModifierGroup(name="Onions", recipe_version_id=version.id)
         group.options = [ModifierOption(name="No onions", price_delta_cents=0)]
-        version.modifier_groups = [group]
+        session.add(group)
         session.commit()
-        reloaded = session.scalar(select(RecipeVersion))
-        assert [group.name for group in reloaded.modifier_groups] == ["Onions"]
-        assert reloaded.modifier_groups[0].options[0].price_delta_cents == 0
+        reloaded = session.scalar(
+            select(ModifierGroup).where(ModifierGroup.recipe_version_id == version.id)
+        )
+        assert reloaded.name == "Onions"
+        assert reloaded.options[0].price_delta_cents == 0
 
 
 def test_create_schema_is_idempotent_on_an_existing_database(engine):
@@ -115,26 +118,32 @@ def test_create_schema_is_idempotent_on_an_existing_database(engine):
 
 
 def test_a_group_attaches_to_a_version_with_its_delta_and_optional_consumption(engine):
+    """The legacy anchor still works (the nullable column the catalog kept,
+    design Migration Plan): a group attaches to a version through its FK, an
+    option carries its delta, and the consumption rows are optional."""
     create_schema(engine)
     with session_factory(engine)() as session:
         cheese = Ingredient(name="Cheese", unit_of_measure="kg")
         crepe = Recipe(name="Crêpe Classique")
         version = RecipeVersion(version=1, plates_per_batch=10, selling_price_cents=900)
         crepe.versions.append(version)
-        onions = ModifierGroup(name="Onions")
+        session.add_all([cheese, crepe])
+        session.commit()  # version.id is assigned here, for the group's FK
+        onions = ModifierGroup(name="Onions", recipe_version_id=version.id)
         no_onions = ModifierOption(name="No onions", price_delta_cents=0)
         extra_cheese = ModifierOption(name="Extra cheese", price_delta_cents=50)
         onions.options = [no_onions, extra_cheese]
         extra_cheese.ingredients = [
             ModifierOptionIngredient(ingredient=cheese, quantity_per_batch=CHEESE_MG)
         ]
-        version.modifier_groups = [onions]
-        session.add_all([cheese, crepe])
+        session.add(onions)
         session.commit()
 
     with session_factory(engine)() as session:
         version = session.scalar(select(RecipeVersion))
-        groups = version.modifier_groups
+        groups = session.scalars(
+            select(ModifierGroup).where(ModifierGroup.recipe_version_id == version.id)
+        ).all()
         assert [group.name for group in groups] == ["Onions"]
         options = groups[0].options
         assert [(option.name, option.price_delta_cents) for option in options] == [
@@ -157,15 +166,16 @@ def test_a_zero_quantity_consumption_row_is_refused(engine):
         crepe = Recipe(name="Crêpe Classique")
         version = RecipeVersion(version=1, plates_per_batch=10, selling_price_cents=900)
         crepe.versions.append(version)
-        onions = ModifierGroup(name="Onions")
+        session.add_all([cheese, crepe])
+        session.flush()  # version.id is assigned here, for the group's FK
+        onions = ModifierGroup(name="Onions", recipe_version_id=version.id)
         extra_cheese = ModifierOption(name="Extra cheese", price_delta_cents=50)
         onions.options = [extra_cheese]
         extra_cheese.ingredients = [
             ModifierOptionIngredient(ingredient=cheese, quantity_per_batch=0)
         ]
-        version.modifier_groups = [onions]
-        session.add_all([cheese, crepe])
-        session.flush()
+        session.add(onions)
+        session.flush()  # the zero-quantity consumption row trips the CHECK
     assert "CHECK" in str(exc.value).upper()
     with session_factory(engine)() as session:
         for table in MODIFIER_TABLES:

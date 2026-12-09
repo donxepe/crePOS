@@ -75,13 +75,6 @@ class RecipeVersion(Base):
     lines: Mapped[list["RecipeLine"]] = relationship(
         order_by="RecipeLine.id", foreign_keys="RecipeLine.recipe_version_id"
     )
-    # The modifier groups snapshotted onto this version (order-modifiers spec,
-    # D6): editing a modifier creates a new version, so this list is never
-    # repointed once the version is saved (INV-3). One-sided, like `lines` —
-    # the group names its own version.
-    modifier_groups: Mapped[list[ModifierGroup]] = relationship(
-        order_by="ModifierGroup.id"
-    )
     # `Recipe` links twice (this version's dish, and the dish a line nests), so the
     # relationship names the column that points at the dish this version belongs to.
     # Read-only: the dish is chosen by setting `recipe_id`, never by assigning here.

@@ -91,25 +91,32 @@
       {% endif %}
 
       {% if editable %}
-        {# Add a line: the dish select pins the version in force now (INV-3);
+        {# Add a line: the dish cards pin the version in force now (INV-3);
            a dish with no saved version has no price to charge: stated, not
            offered, exactly as the sales and production screens do. #}
         <form class="order order-add" action="/api/orders/{{ order.id }}/lines">
-          <label>Dish
-            <select name="recipe_id" required>
+          {# Dish cards (tap-first-dish-grid, D1/D5/D6): the start form's
+             grid — one radio card per dish, the label wrapping the radio,
+             the name, the price, and the plate unit. The first dish with a
+             saved version is checked on load, and a dish with no saved
+             version is a disabled card stating its reason. #}
+          <fieldset class="dish-group">
+            <legend>Dish</legend>
+            <div class="dish-grid">
+              {% set ns = namespace(first_versioned=none) %}
               {% for dish in dishes %}
-                {% if dish.version %}
-                  <option value="{{ dish.id }}">{{ dish.name }} — {{ dish.selling_price }} {{ currency }} / plate</option>
-                {% else %}
-                  <option value="{{ dish.id }}" disabled>{{ dish.name }} — no saved version yet; save a version on the recipe page before adding it</option>
-                {% endif %}
+                {% if dish.version and ns.first_versioned is none %}{% set ns.first_versioned = dish.id %}{% endif %}
+                <label class="dish-card">
+                  <input type="radio" name="recipe_id" value="{{ dish.id }}" required{% if dish.version and dish.id == ns.first_versioned %} checked{% endif %}{% if not dish.version %} disabled{% endif %}>
+                  {{ dish.name }} — {% if dish.version %}{{ dish.selling_price }} {{ currency }} / plate{% else %}no saved version yet; save a version on the recipe page before adding it{% endif %}
+                </label>
               {% endfor %}
-            </select>
-          </label>
+            </div>
+          </fieldset>
           {# Toppings (intake-topping-picker, D2/D4): one hidden block per
              topping-bearing dish — value the option id, label the name and
              its price delta; every figure is the server's. The block swaps
-             in when the dish select changes, and the checked ids ride the
+             in when the dish radio changes, and the checked ids ride the
              line's `modifiers` (D3). #}
           {% for dish in dishes %}
             {% set dish_toppings = toppings.get(dish.id) %}
@@ -166,13 +173,18 @@
         {% if settle_allowed %}
           <form class="order order-settle" action="/api/orders/{{ order.id }}/settle">
             {% if payment_methods | length > 1 %}
-              <label>Payment method
-                <select name="payment_method" required>
-                  {% for method in payment_methods %}
-                    <option value="{{ method }}">{{ method }}</option>
-                  {% endfor %}
-                </select>
-              </label>
+              {# Payment method (tap-first-dish-grid, D1/D6): one radio per
+                 method, the first checked by default — the select's default,
+                 kept. #}
+              <fieldset class="payment-group">
+                <legend>Payment method</legend>
+                {% for method in payment_methods %}
+                  <label class="payment-option">
+                    <input type="radio" name="payment_method" value="{{ method }}" required{% if loop.first %} checked{% endif %}>
+                    {{ method }}
+                  </label>
+                {% endfor %}
+              </fieldset>
             {% else %}
               {# uber_eats settles as PLATFORM without a method: the platform
                  collects the money, the clerk only records that it did (D5). #}
@@ -191,29 +203,41 @@
            order being built (3.1). `data-kind` names it for the expired-session
            refill; every figure is still the server's, re-read after the reload. #}
         <form class="order order-start" action="/api/orders" data-kind="order-start">
-          <label>Channel
-            <select name="channel" required>
-              <option value="">Choose a channel…</option>
-              {% for channel in channels %}
-                <option value="{{ channel }}">{{ channel }}</option>
-              {% endfor %}
-            </select>
-          </label>
-          <label>Dish
-            <select name="recipe_id" required>
+          {# Channel (tap-first-dish-grid, D6): one radio per channel,
+             nothing checked until chosen — the placeholder's job, kept:
+             the required group enforces the choice. #}
+          <fieldset class="channel-group">
+            <legend>Channel</legend>
+            {% for channel in channels %}
+              <label class="channel-option">
+                <input type="radio" name="channel" value="{{ channel }}" required>
+                {{ channel }}
+              </label>
+            {% endfor %}
+          </fieldset>
+          {# Dish cards (tap-first-dish-grid, D1/D5/D6): one radio card per
+             dish — the label wrapping the radio, the name, the price, and
+             the plate unit. The select had no placeholder and defaulted to
+             the first dish; a disabled option is never the default, so the
+             first dish with a saved version takes the checked spot. A dish
+             with no saved version is a disabled card stating its reason. #}
+          <fieldset class="dish-group">
+            <legend>Dish</legend>
+            <div class="dish-grid">
+              {% set ns = namespace(first_versioned=none) %}
               {% for dish in dishes %}
-                {% if dish.version %}
-                  <option value="{{ dish.id }}">{{ dish.name }} — {{ dish.selling_price }} {{ currency }} / plate</option>
-                {% else %}
-                  <option value="{{ dish.id }}" disabled>{{ dish.name }} — no saved version yet; save a version on the recipe page before selling it</option>
-                {% endif %}
+                {% if dish.version and ns.first_versioned is none %}{% set ns.first_versioned = dish.id %}{% endif %}
+                <label class="dish-card">
+                  <input type="radio" name="recipe_id" value="{{ dish.id }}" required{% if dish.version and dish.id == ns.first_versioned %} checked{% endif %}{% if not dish.version %} disabled{% endif %}>
+                  {{ dish.name }} — {% if dish.version %}{{ dish.selling_price }} {{ currency }} / plate{% else %}no saved version yet; save a version on the recipe page before selling it{% endif %}
+                </label>
               {% endfor %}
-            </select>
-          </label>
+            </div>
+          </fieldset>
           {# Toppings (intake-topping-picker, D2/D4): one hidden block per
              topping-bearing dish — value the option id, label the name and
              its price delta; every figure is the server's. The block swaps
-             in when the dish select changes, and the checked ids ride the
+             in when the dish radio changes, and the checked ids ride the
              line's `modifiers` (D3). #}
           {% for dish in dishes %}
             {% set dish_toppings = toppings.get(dish.id) %}

@@ -2,6 +2,38 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Tap-first dish cards and channel/payment radios on the intake screen (2.1)
+
+Task 2.1 of the tap-first-dish-grid change: the intake screen renders the
+radio markup tasks 1.1-1.3 pin (constitution Principle II):
+
+- `src/app/ui/templates/order_intake.html` replaces the dish `<select>` on
+  both intake forms — start order and add line — with a radio-card grid: one
+  `<input type="radio" name="recipe_id">` per dish, the label wrapping the
+  radio, the name, the price, and the plate unit — `Crêpe Classique — 3.00
+  EUR / plate` (design D1/D8). The first dish with a saved version is
+  checked on load, matching the select's default: a disabled option is never
+  the default, so a version-less first dish does not take the checked spot.
+- A dish with no saved version is a disabled radio card stating its reason
+  (D5), mirroring the disabled `<option>`; the API's 409 stands, the card
+  only prevents the dead tap.
+- The channel select becomes a radio group with nothing checked until chosen
+  (D6 — the placeholder's job, kept); the settle form's `payment_method`
+  select becomes radios with the first method checked (D6), when two or more
+  methods exist. uber_eats still settles through the platform with no
+  control.
+- The topping blocks, plate steppers, payloads, and write paths are
+  untouched — `syncToppings` and the shared helpers are re-pointed in
+  2.2/2.3; the card-grid CSS lands in 2.4.
+
+GREEN: group 1's tests pass — `tests/integration/test_order_intake_ui.py`
+and `tests/integration/test_shared_catalog_e2e.py` go from 4 failed to
+24 passed (the start-form, add-line-form, settle-radio, and E2E
+dish-lookup pins all pass against the new markup); the four other suites
+rendering `/orders` stay green (23 passed); `ruff check src tests` clean.
+The version-less-first-dish ordering — disabled card first, the first
+versioned dish checked — proven by a throwaway render check, deleted.
+
 ## RED radio-card dish lookup for the shared-catalog E2E (1.3)
 
 Task 1.3 of the tap-first-dish-grid change: the end-to-end dish lookup reads

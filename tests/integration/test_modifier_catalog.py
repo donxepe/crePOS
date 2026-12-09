@@ -17,8 +17,8 @@ the HTTP boundary over a throwaway database:
   request leaves no state behind.
 
 The dish↔group reference is written straight to the database (the recipe-level join,
-D2) because the reference endpoint is task 2.2 — the catalog endpoints themselves are
-exercised over the wire.
+D2) as fixture setup — the reference endpoint over the wire is task 2.2's own file;
+the catalog endpoints themselves are exercised over the wire.
 """
 
 from collections.abc import Iterator
@@ -142,7 +142,7 @@ def ingredient_id(db_path: Path, name: str) -> int:
 
 def reference_group(db_path: Path, recipe_id: int, group_id: int) -> None:
     """The dish references the catalog group through the recipe-level join (D2) —
-    written straight to the database until the dish-reference endpoint (2.2) lands."""
+    written straight to the database as fixture setup; the endpoint over the wire is task 2.2's own file."""
     with db(db_path) as session:
         session.add(RecipeModifierGroup(recipe_id=recipe_id, modifier_group_id=group_id))
         session.commit()

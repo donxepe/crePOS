@@ -34,6 +34,12 @@ design D6). An option's consumption quantities arrive as the same 3 dp strings a
 converted here; `price_delta_cents` is a whole number of cents and passes through, and
 an option may carry `is_substitution` — the marker that lets it express a substitution
 ("Almond milk for dairy") — which passes through and `save_version` validates.
+
+The dish's group references ride their own endpoints (shared-topping-catalog D2):
+`POST /api/recipes/{id}/modifier-groups` attaches a catalog group (`{modifier_group_id}`),
+and `DELETE /api/recipes/{id}/modifier-groups/{group_id}` detaches it. The join is
+recipe-level and mutable, so a version save and a reference change never touch
+each other — the carry-forward trap stays fixed.
 """
 
 from collections.abc import Mapping
@@ -41,7 +47,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, StrictStr
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
@@ -49,7 +55,14 @@ from app.api.parsing import parse_count, parse_money, parse_quantity
 from app.auth import current_user, get_session
 from app.db import begin_immediate
 from app.errors import NOT_FOUND, VALIDATION_ERROR, DomainError
-from app.models import Ingredient, Recipe, RecipeLine, RecipeVersion
+from app.models import (
+    Ingredient,
+    ModifierGroup,
+    Recipe,
+    RecipeLine,
+    RecipeModifierGroup,
+    RecipeVersion,
+)
 from app.services.recipes import (
     recipe_catalog,
     recipe_header,
@@ -63,6 +76,7 @@ LINE_FIELDS = ("ingredient_id", "recipe_id", "quantity_per_batch")
 MODIFIER_GROUP_FIELDS = ("name", "options")
 MODIFIER_OPTION_FIELDS = ("name", "price_delta_cents", "ingredients", "is_substitution")
 MODIFIER_INGREDIENT_FIELDS = ("ingredient_id", "quantity_per_batch")
+REFERENCE_FIELDS = ("modifier_group_id",)
 
 
 class RecipeSave(BaseModel):
@@ -92,6 +106,20 @@ class RequirementPayload(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     plates: object
+
+
+class GroupReference(BaseModel):
+    """`{modifier_group_id}`: the catalog group a dish attaches to itself (2.2).
+
+    The reference is recipe-level (D2): it lives in the `recipe_modifier_group`
+    join, not in the version, so a version save cannot touch it. Unknown keys
+    are refused by name below rather than by Pydantic, so the message names
+    what the client sent.
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    modifier_group_id: object
 
 
 def _reject_extra_fields(extra: Mapping[str, object] | None, *, endpoint: str, allowed: tuple[str, ...]) -> None:
@@ -295,8 +323,28 @@ def _current_version(session: Session, recipe_id: int) -> RecipeVersion:
     return version
 
 
+def _attached_groups(session: Session, recipe: Recipe) -> dict[str, object]:
+    """The catalog groups a dish references, in id order (shared-topping-catalog
+    D2) — what the reference endpoints answer with after an attach or a detach:
+    the join is the recipe's reference set, so both answers are one shape.
+    """
+    rows = session.execute(
+        select(ModifierGroup.id, ModifierGroup.name, ModifierGroup.hidden)
+        .join(RecipeModifierGroup, RecipeModifierGroup.modifier_group_id == ModifierGroup.id)
+        .where(RecipeModifierGroup.recipe_id == recipe.id)
+        .order_by(ModifierGroup.id)
+    ).all()
+    return {
+        "recipe_id": recipe.id,
+        "modifier_groups": [
+            {"id": group_id, "name": name, "hidden": hidden} for group_id, name, hidden in rows
+        ],
+    }
+
+
 def create_recipes_router() -> APIRouter:
-    """`/api/recipes`: the list, the two saves, the version history, the plate projection."""
+    """`/api/recipes`: the list, the two saves, the dish's group references, the
+    version history, the plate projection."""
     router = APIRouter(prefix="/api/recipes")
 
     @router.get("")
@@ -383,6 +431,84 @@ def create_recipes_router() -> APIRouter:
                 return {"recipe_id": recipe_id, **version_summary(session, version, version.created_at)}
         except IntegrityError:
             raise DomainError(VALIDATION_ERROR, f"another recipe is already named {name!r}") from None
+
+    @router.post("/{recipe_id}/modifier-groups", status_code=201)
+    def attach_modifier_group(
+        recipe_id: int,
+        payload: GroupReference,
+        session: Annotated[Session, Depends(get_session)],
+        _: Annotated[object, Depends(current_user)],
+    ) -> dict[str, object]:
+        """Attach a catalog group to a dish (shared-topping-catalog D2/D5): the dish
+        starts offering the group's visible options, read through the same
+        `recipe_toppings` the picker renders from.
+
+        The reference lives in the recipe-level join, outside the immutable version:
+        saving the recipe again (price or lines) appends a version and cannot touch
+        the join, so a save can never strip the dish's toppings — the carry-forward
+        trap stays fixed. Any signed-in staff member may attach or detach, the
+        recipe save's own gate: the catalog entries are manager territory (D5), the
+        dish's references are the recipe screen's.
+        """
+        _reject_extra_fields(
+            payload.model_extra, endpoint="attaching a modifier group to a recipe", allowed=REFERENCE_FIELDS
+        )
+        group_id = parse_count(payload.modifier_group_id, "modifier_group_id", minimum=1)
+        with begin_immediate(session):
+            recipe = session.get(Recipe, recipe_id)
+            if recipe is None:
+                raise DomainError(NOT_FOUND, f"recipe {recipe_id} does not exist")
+            group = session.get(ModifierGroup, group_id)
+            if group is None:
+                raise DomainError(NOT_FOUND, f"modifier group {group_id} does not exist")
+            if (
+                session.scalar(
+                    select(RecipeModifierGroup.id).where(
+                        RecipeModifierGroup.recipe_id == recipe.id,
+                        RecipeModifierGroup.modifier_group_id == group.id,
+                    )
+                )
+                is not None
+            ):
+                raise DomainError(VALIDATION_ERROR, f"{recipe.name} already references modifier group {group.id}")
+            session.add(RecipeModifierGroup(recipe_id=recipe.id, modifier_group_id=group.id))
+            try:
+                session.flush()  # the UNIQUE constraint is the second line of defence
+            except IntegrityError:
+                raise DomainError(
+                    VALIDATION_ERROR, f"{recipe.name} already references modifier group {group.id}"
+                ) from None
+            return _attached_groups(session, recipe)
+
+    @router.delete("/{recipe_id}/modifier-groups/{group_id}")
+    def detach_modifier_group(
+        recipe_id: int,
+        group_id: int,
+        session: Annotated[Session, Depends(get_session)],
+        _: Annotated[object, Depends(current_user)],
+    ) -> dict[str, object]:
+        """Detach a catalog group from a dish: the join row goes, so the picker stops
+        offering the group for new orders.
+
+        Idempotent — detaching a group the dish never referenced is still success,
+        the reference simply is not there to remove; order lines that already
+        selected the group's options keep their snapshots. The dish and the group
+        must both exist.
+        """
+        with begin_immediate(session):
+            recipe = session.get(Recipe, recipe_id)
+            if recipe is None:
+                raise DomainError(NOT_FOUND, f"recipe {recipe_id} does not exist")
+            group = session.get(ModifierGroup, group_id)
+            if group is None:
+                raise DomainError(NOT_FOUND, f"modifier group {group_id} does not exist")
+            session.execute(
+                delete(RecipeModifierGroup).where(
+                    RecipeModifierGroup.recipe_id == recipe.id,
+                    RecipeModifierGroup.modifier_group_id == group.id,
+                )
+            )
+            return _attached_groups(session, recipe)
 
     @router.get("/{recipe_id}/versions")
     def version_history(

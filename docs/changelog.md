@@ -2,6 +2,41 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Dish group references: attach and detach catalog groups to dishes (2.2)
+
+- Dishes reference catalog groups over the API (shared-topping-catalog D2/D5):
+  `POST /api/recipes/{id}/modifier-groups` (`{modifier_group_id}`) attaches a
+  group — the dish immediately offers its visible options through the same
+  `recipe_toppings` the intake picker renders from — and
+  `DELETE /api/recipes/{id}/modifier-groups/{group_id}` detaches it. Both
+  answer with the dish's reference set in group order: `{"recipe_id": ...,
+  "modifier_groups": [{"id", "name", "hidden"}]}`.
+- The reference is recipe-level and mutable, outside the immutable version:
+  saving a recipe again — a new price, new lines, even an inline `modifiers`
+  snapshot — appends a version and cannot touch the join, so a save can never
+  strip the dish's toppings; the carry-forward trap stays fixed until the
+  recipe-save upsert (3.1) lands.
+- Attaching is refused when the dish already references the group
+  (`VALIDATION_ERROR` naming the dish and the group, the UNIQUE constraint
+  being the second line of defence); detaching is idempotent — a group the
+  dish never referenced is still success, the reference simply is not there
+  to remove. An unknown recipe or group is a `NOT_FOUND`, an unknown payload
+  field is refused by name, and a non-whole `modifier_group_id` is refused in
+  the request's own terms.
+- The gate is the recipe save's own: any signed-in staff member may attach or
+  detach — the catalog entries are manager territory (2.1), the dish's
+  references are the recipe screen's.
+- Verified in `tests/integration/test_dish_group_references.py` (9 tests):
+  attaching makes the group's options appear in `recipe_toppings` with signed
+  deltas, a version save leaves the references untouched (the inline snapshot
+  feeds nothing), detaching drops the group from the picker and is idempotent,
+  duplicate attaches are refused, unknown ids are 404s, unknown fields and
+  non-whole ids are refused, a dish can reference more than one group, and any
+  staff member may manage references. The full suite (896 tests) and
+  `ruff check src tests` are green.
+- The endpoint reference now lists the two endpoints. In the product flow the
+  join gains its screen toggle with the recipe page (6.1).
+
 ## Manager-gated catalog endpoints: create, edit, and soft-hide groups and options (2.1)
 
 - Managers shape the customization catalog over the API (D3): under

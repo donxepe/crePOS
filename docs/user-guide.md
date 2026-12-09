@@ -881,6 +881,8 @@ the entry list read exactly the same before and after.
 | PUT | `/api/recipes/{id}` | save — appends version N+1 |
 | GET | `/api/recipes/{id}/versions` | every version, costed at its own date |
 | POST | `/api/recipes/{id}/requirements` | projected quantities and cost for N plates |
+| POST | `/api/recipes/{id}/modifier-groups` | attach a catalog group to a dish (`{modifier_group_id}`) — the dish offers it |
+| DELETE | `/api/recipes/{id}/modifier-groups/{group_id}` | detach a catalog group from a dish — idempotent |
 | POST | `/api/modifier-groups` | create a topping group (`{name}`); manager only |
 | PATCH | `/api/modifier-groups/{id}` | rename a group (`{name}`); manager only |
 | POST | `/api/modifier-groups/{id}/hide` | hide a group from the picker — soft, the row stays; manager only |

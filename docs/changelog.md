@@ -2,6 +2,29 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## End-to-end through the screens: the whole topping flow proved on the UI (7.1)
+
+- `tests/integration/test_shared_catalog_e2e.py` drives the whole feature
+  through the screens, per the constitution's Principle III user-vantage guard
+  (no API-only setup): the manager defines the Toppings and Milk groups on the
+  catalog screen (the group-new and option-new forms), attaches both to the
+  Crêpe Classique on the recipe page's Topping-groups toggle, and the clerk's
+  start form renders the picker — Dairy as an explicit +0.00 default beside the
+  paid Almond milk (+0.25, substitution) — before an order with Extra cheese,
+  Whipped cream and Almond milk charges 3.00 + 0.50 + 0.75 + 0.25 = 4.50.
+- The placed order keeps its order-time snapshot (the manager's later catalog
+  edit to +0.90 leaves it at 4.50 with its 0.50 delta), the fired ticket prints
+  the dish, one plate and the three selections with no money, and the
+  production screen's run deducts the recipe's exact shares for one plate of a
+  20-plate batch — Flour 9.950 kg, Milk 3.980 L, Butter 1.990 kg and Sugar
+  0.995 kg on hand.
+- Screen-gap note (the guard's "flag steps with no path"): an option's
+  ingredient consumption and a production run's order-line link have no screen
+  path — the catalog option form carries the name, the delta and the
+  substitution check only, and the run form the dish and the plates only — so
+  their deduction is proven at the wire by 6.2's chain test; this test's stock
+  proof is the recipe's own exact deduction through the production screen.
+
 ## User guide: attaching groups to a dish and ordering with toppings and a milk (6.3)
 
 - The user guide documents the two flows this change lands: the recipe page's

@@ -2,6 +2,35 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Radio-aware shared payload helpers (2.3)
+
+Task 2.3 of the tap-first-dish-grid change (design D3): the two shared form
+helpers in `src/app/ui/static/app.js` stop reading radios as single-value
+fields — the fix the 2.1 radio markup needs, behavior-neutral everywhere
+else:
+
+- `scalarPayload` skips unchecked radios (`element.type === "radio" &&
+  !element.checked`): every radio of a group carries its own value, so
+  `payload[name]` used to end up as the last radio in DOM order regardless
+  of which card was tapped — `order-add` (and the 401 pending save) would
+  post the wrong dish. The payload now carries the checked radio's value;
+  the RadioNodeList paths (`orderPayload`, the refill) keep working
+  unchanged.
+- `missingRequired` treats a radio group as required as a group: it names
+  the group when nothing in it is checked. An unchecked radio's own value is
+  never empty, so the value check alone let the whole channel group slip
+  past — D6's "nothing checked until chosen" is now enforced on the spot:
+  "Fill in channel." The group's first radio names it once, not once per
+  radio.
+- The radio branch is a no-op without radios: the stock, recipes, and
+  catalog forms render none, so their payloads and validation are unchanged.
+
+Verification: the full integration suite passes — 303 passed. The new
+branches proven at logic level by a throwaway stubbed-form harness (checked
+dish wins over the last radio, empty channel group named once, radio-less
+forms unchanged), deleted; `node --check` clean. The browser proofs are
+tasks 3.2/3.3.
+
 ## Topping picker re-pointed at the dish radio group (2.2)
 
 Task 2.2 of the tap-first-dish-grid change (design D4): the intake screen's

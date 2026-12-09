@@ -300,6 +300,12 @@
       if (element.tagName === "BUTTON" || element.tagName === "FIELDSET") {
         continue;
       }
+      // An unchecked radio carries its own value but says nothing
+      // (tap-first-dish-grid, D3): the group's value is the checked radio's.
+      // Without this skip every radio contributes, so `payload[name]` ends up
+      // as the last radio in DOM order and `order-add` posts the wrong dish.
+      // A no-op on the radio-less stock, recipes, and catalog forms.
+      if (element.type === "radio" && !element.checked) continue;
       // The recipe editor's line rows are a plain `<div>`, so their select and
       // quantity input ARE in `form.elements`; they belong to `lines`, never to the
       // top-level payload. The endpoints refuse unknown keys by name, so leaking
@@ -319,6 +325,18 @@
       if (!element.name || element.disabled || !element.required) continue;
       if (element.tagName === "BUTTON" || element.tagName === "FIELDSET") continue;
       if (element.closest(".line")) continue;
+      if (element.type === "radio") {
+        // A radio group is required as a group (tap-first-dish-grid, D3): it is
+        // missing when nothing in it is checked. An unchecked radio's own value
+        // is never empty, so the value check below would let the whole group
+        // slip past. The RadioNodeList reports the checked radio's value — ""
+        // when none is — and every radio of the group would name it, so the
+        // group's first radio speaks for it, once. A no-op on forms without
+        // radios.
+        const group = form.elements[element.name];
+        if (!group.value && group[0] === element) missing.push(element.name);
+        continue;
+      }
       if (!element.value.trim()) missing.push(element.name);
     }
     return missing;

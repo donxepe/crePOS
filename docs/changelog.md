@@ -2,6 +2,41 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Dish cards and radio groups get their stylesheet (2.4)
+
+Task 2.4 of the tap-first-dish-grid change (design D8): the 2.1 radio markup
+on the intake screen now carries its card-grid CSS in
+`src/app/ui/static/app.css`:
+
+- `.dish-grid` lays the cards out with `repeat(auto-fill, minmax(8.5rem, 1fr))`:
+  at a 360 px viewport the body's 0.75rem side margins and the entry card's 1rem
+  padding leave 302 px and the fieldsets' own chrome about 284, so two 8.5rem
+  tracks plus the 0.5rem gap fit — cards render two-per-row on a phone. Every
+  card is a ≥ 44 px tap target (research R13); the card's text wraps inside the
+  card and long dish names break rather than push it wide (R5).
+- The group fieldsets take the codebase card chrome instead of the browser's
+  groove border and take a row of their own, so the tracks size against the
+  viewport instead of the form's content. The checked card carries the
+  focus-colour border cue; the version-less dish is a dashed, muted card
+  stating its reason (D5), mirroring the disabled option and the pre-6.2
+  unavailable dish button.
+- The card's radio rides as a bare glyph beside the name instead of the global
+  field chrome — the bordered 44 px box belongs to text fields and pickers, not
+  to a card's radio. The channel and payment options get the same treatment in
+  a ≥ 44 px row: visible choices, not a picker (D6).
+- The dish-picker option-width workaround (app.css:450) is superseded for
+  intake — card text wraps inside the card, so no option text can widen the
+  form — and stays for production: it is scoped to `form.production`, whose
+  dish picker is still a `<select>` and stays as-is (the change's non-goal).
+  Removing it was proven a regression in a browser: /production's scrollWidth
+  goes 360 → 804 at a 360 px viewport without it.
+
+Verification: at 360 px in a browser, both intake forms render the cards
+two-per-row (138 px and 155 px tracks) with ≥ 44 px targets and no horizontal
+scroll (scrollWidth = 360); tapping a non-first card selects it, and the
+submitted line is the tapped dish. The asset-boundary suites (shell, feedback)
+pass unchanged.
+
 ## Radio-aware shared payload helpers (2.3)
 
 Task 2.3 of the tap-first-dish-grid change (design D3): the two shared form

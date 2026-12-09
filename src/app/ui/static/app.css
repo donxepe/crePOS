@@ -765,6 +765,105 @@ button.order-remove {
   color: var(--muted);
 }
 
+/* Dish cards (tap-first-dish-grid, D1/D8): one card per dish — a label
+   wrapping the radio, the name, the price, and the plate unit. The grid
+   fits two cards across a 360 px viewport: the body's 0.75rem side margins
+   and the entry card's 1rem padding leave 302 px, the fieldsets' own chrome
+   about 284, and two 8.5rem tracks plus the 0.5rem gap fit. Every card
+   is a ≥ 44 px tap target (research R13). The card's text wraps inside the
+   card: no option text can widen the form, because there are no options. */
+.dish-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr));
+  gap: 0.5rem;
+}
+
+.dish-group,
+.channel-group,
+.payment-group {
+  /* Codebase card chrome instead of the browser's groove border, and the
+     groups take a row of their own in the wrapping form, so the grid's
+     tracks size against the viewport instead of the form's content. */
+  width: 100%;
+  margin: 0;
+  padding: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.dish-card {
+  /* A tap target, finger-sized at every width: the label is the control,
+     the radio rides inside it. Long dish names break inside the card
+     instead of pushing it wide (R5). */
+  display: flex;
+  flex-direction: row;
+  gap: 0.5rem;
+  align-items: flex-start;
+  min-height: 2.75rem; /* 44 px tap dimension (research R13) */
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--field-border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.9rem;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.dish-card input[type="radio"] {
+  /* A bare glyph beside the name, not the global field chrome: the bordered
+     44 px box belongs to text fields and pickers, not to a card's radio. */
+  flex: 0 0 auto;
+  min-height: 0;
+  min-width: 0;
+  padding: 0;
+  margin: 0.25rem 0 0; /* centres the glyph on the first text line */
+  border: 0;
+  background: transparent;
+}
+
+.dish-card:has(input:checked) {
+  /* The tapped card reads as chosen at a glance: the radio glyph plus the
+     border cue. */
+  border-color: var(--focus);
+  background: var(--surface-alt);
+}
+
+.dish-card:has(input:disabled) {
+  /* D5: the version-less card is stated, not offered — a dashed, muted
+     border around the reason printed on it, mirroring the disabled option
+     and the pre-6.2 unavailable dish button. */
+  background: var(--surface-alt);
+  border-style: dashed;
+  color: var(--muted);
+  cursor: default;
+}
+
+/* Channel and payment radios (tap-first-dish-grid, D1/D6): the same bare
+   glyph beside the name in a ≥ 44 px row — visible choices, not a picker. */
+.channel-option,
+.payment-option {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.75rem; /* 44 px tap dimension */
+  color: var(--text);
+  font-size: 0.9rem;
+  cursor: pointer;
+}
+
+.channel-option input[type="radio"],
+.payment-option input[type="radio"] {
+  flex: 0 0 auto;
+  min-height: 0;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: transparent;
+}
+
 /* ------------------------------------------------------- catalog screen */
 /* Change 5.1: the manager's customization catalog. One card per group, its
    options printed as rows carrying the signed delta the picker prints, and the

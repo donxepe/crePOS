@@ -2,6 +2,29 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## User guide: attaching groups to a dish and ordering with toppings and a milk (6.3)
+
+- The user guide documents the two flows this change lands: the recipe page's
+  **Topping groups** section (§4) — every catalog group listed in name order,
+  hidden entries badged, the Add/Remove toggle attaching or detaching the group
+  through the reference endpoints, any signed-in staff able to toggle — and
+  **ordering with a milk substitution** (§7): the Milk block beside the
+  toppings with Dairy (+0.00) as the explicit default, the paid alternative
+  adding its delta at intake, the line recording the substitution, the fired
+  ticket printing the selection, and the dairy default charging nothing.
+- §4's option-id dump now quotes the catalog the guide's walkthrough builds
+  (Banana, Whipped cream, Dairy, Almond milk for dairy), so the attach and
+  order examples' ids derive from it; the `/recipes` row of the page table
+  names the topping-groups section.
+- Verified by the guide's own standard: every quoted output was run against a
+  live server (`crepos serve`) on a freshly seeded database — the toggles driven
+  through the recipe page in a browser as the clerk (Add and Remove in both
+  directions, the page reloading to the opposite control), the intake picker
+  showing both blocks with signed deltas, the almond-milk order charging
+  3.00 + 12.00 + 0.25 = 15.25 with the substitution recorded on the line, the
+  dairy default charging 3.00 unchanged, the ticket printing the selection with
+  no money, and the settlement carrying 15.25.
+
 ## Modified-line chain confirmed: picker, charge, snapshot, ticket, stock (6.2)
 
 - The chain a modified line travels through the kitchen is confirmed end to

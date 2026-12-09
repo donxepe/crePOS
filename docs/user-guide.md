@@ -76,7 +76,7 @@ The pages:
 | `/signin` | the sign-in form; every other page sends you here when you are not signed in |
 | `/stock` | balances, the low-stock badge, the add ingredient form, the record-a-movement and set-a-minimum cards, and the collapsed movement log; each ingredient's name links to its details page |
 | `/ingredients/{id}` | one ingredient's details page: its full movement ledger (50 per page, with a "Load older movements" link), the balance, and the display-unit change form |
-| `/recipes` | the dish catalog, the new-dish form, one dish's editor and version history |
+| `/recipes` | the dish catalog, the new-dish form, one dish's editor, its topping-groups section and version history |
 | `/catalog` | the manager-only topping catalog: every group and its options, with create, rename, edit and soft-hide forms; hidden entries stay listed, badged |
 | `/production` | log a run, see what previous runs took out of stock |
 | `/orders` | the order intake screen: build and edit the open order, choose the channel, fire, cancel, comp and settle — the whole order lifecycle on one screen |
@@ -379,10 +379,22 @@ reads them from the database:
 
 ```bash
 sqlite3 kitchen.db "select id, name, price_delta_cents, is_substitution from modifier_option;"
-# → 1|No onions|0|0
-#   2|Extra cheese|50|0
-#   3|Almond milk for dairy|25|1
+# → 1|Banana|1200|0
+#   2|Whipped cream|750|0
+#   3|Dairy|0|0
+#   4|Almond milk for dairy|25|1
 ```
+
+**The recipe page attaches a group.** `/recipes/{id}` carries a **Topping
+groups** section below the editor: every catalog group in name order — hidden
+entries included, badged `hidden` — with its visible option count and whether
+this dish references it, and one toggle per group. **Add Milk to this dish**
+posts the reference endpoint (§12), the page reloads and re-reads the dish, and
+the control becomes **Remove Milk from this dish**; the intake picker offers
+the group's visible options for new orders from that moment (§7), and removing
+the group takes them away. Any signed-in staff may toggle — the gate is the
+recipe save's own — while the groups and their options stay manager territory
+(§5). A hidden group stays listed, badged, and offers nothing to new orders.
 
 ---
 
@@ -767,6 +779,36 @@ offer — a line can only select the options of the groups its dish references
 — so the clerk re-loads and re-picks. There is no cap in the picker: the
 menu's "at most five" stays a convention the toppings group holds. The kitchen
 ticket prints the toppings like any other selection.
+
+**Ordering with a milk substitution.** A dish that references the Milk group
+shows it as a second block beside the toppings — the group's name as the
+legend, **Dairy (+0.00)** the explicit default the picker presents, and the
+paid alternative beside it, **Almond milk for dairy (+0.25)**. Checking the
+alternative adds its delta to the line at intake, and the line records the
+substitution — the same intake above, the checked ids riding `modifiers`
+(here Banana and the almond milk, the option ids §4's dump lists):
+
+```bash
+curl -b cookies.txt -X POST http://127.0.0.1:8000/api/orders \
+  -H 'origin: http://127.0.0.1:8000' -H 'content-type: application/json' \
+  -d '{"channel": "counter", "lines": [{"recipe_id": 1, "plates": 1, "modifiers": [1, 4]}]}'
+# → 201, the order row: {"channel":"counter","status":"received",
+#    "charged_total":"15.25","lines":[{"recipe_name":"Crêpe Classique",
+#    "version":1,"plates":1,"unit_price":"3.00","line_total":"15.25",
+#    "modifiers":[{"modifier_option_id":1,"name":"Banana","group":"Toppings",
+#    "price_delta":"12.00","is_substitution":false},
+#    {"modifier_option_id":4,"name":"Almond milk for dairy","group":"Milk",
+#    "price_delta":"0.25","is_substitution":true}]}],"events":[]}
+#    — 3.00 plus the two checked deltas
+```
+
+The dairy default is a choice like any other: the same intake with
+`"modifiers": [3]` charges the dish's price unchanged — `"charged_total":
+"3.00"`, the line recording Dairy at +0.00 — so the alternative is always the
+deliberate pick. The fired ticket prints the substitution like any other
+selection — `1 plate(s) of Crêpe Classique (Banana, Almond milk for dairy)`,
+no money on it — and the line keeps its order-time snapshot: a later catalog
+edit reaches new orders only (§5), never this one (§8).
 
 ### The forward path
 

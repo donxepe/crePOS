@@ -2,6 +2,34 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Topping picker re-pointed at the dish radio group (2.2)
+
+Task 2.2 of the tap-first-dish-grid change (design D4): the intake screen's
+topping swap follows the dish from its `<select>` to its radio group — a
+behavior-neutral re-point; the clerk sees the same picker:
+
+- `src/app/ui/static/app.js` re-points `syncToppings` at the radio group:
+  each intake form reads `form.elements.recipe_id` — a RadioNodeList whose
+  value is the checked card's dish id — and listens for the group's bubbled
+  `change` once, re-syncing only when a `recipe_id` radio changes (the
+  topping checkboxes carry no name, the channel group differs). The chosen
+  dish's `.order-toppings[data-recipe-id]` block shows; every other block
+  hides and its `.order-topping` checks clear, so a check never rides a line
+  for a dish that does not own it. The sync still runs on load, so the dish
+  the radios start on — and the 401 refill's restored dish — shows its block.
+- The `.order-toppings` blocks and `.order-topping` checkboxes keep their
+  markup: `toppingIds`, the block-parsing tests, and the hidden-block
+  behavior are unchanged.
+
+Verification: the topping-block suites pass without modification —
+`tests/integration/test_order_intake_ui.py`, `test_shared_catalog_e2e.py`,
+`test_order_modifier_chain.py`, `test_recipe_topping_groups_ui.py`,
+`test_catalog_ui.py`, plus the app.js source pins (`test_production_ui.py`,
+`test_ui_feedback.py`): 65 passed. Proven in a browser over a seeded
+kitchen: on load the checked dish's block shows; checking a topping and
+tapping another dish's card hides the block and clears the check; tapping
+back re-shows it. `node --check` clean.
+
 ## Tap-first dish cards and channel/payment radios on the intake screen (2.1)
 
 Task 2.1 of the tap-first-dish-grid change: the intake screen renders the

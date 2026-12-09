@@ -352,27 +352,28 @@ curl -b cookies.txt -X POST http://127.0.0.1:8000/api/recipes/1/requirements \
 Those quantities use the same round-up rule production uses, so the projection is
 exactly what logging the run will deduct.
 
-**A recipe can carry modifier options.** A save accepts `modifiers` — named
-groups of customization options, each option a whole-cent `price_delta_cents`,
-an optional ingredient-consumption row (`{ingredient_id, quantity_per_batch}`,
-counted per batch like a recipe line's) and an optional `is_substitution`
-flag. The groups ride the same version snapshot as the lines: a save appends
-version N+1 carrying them, editing a modifier creates the new version, and
-earlier versions — and the order lines referencing them — keep theirs.
+**A recipe references customization groups.** The groups and their options live
+in a shared catalog — defined once, globally, through the manager endpoints
+(§11) — and a dish references the groups it offers through the recipe-level
+join. A save carries `modifier_groups`, the catalog group ids the dish
+references, and upserts them into the join in place: an id the dish does not
+reference yet is attached, one it already references is left alone, and a save
+never strips a reference, so editing a recipe's price or lines can never carry
+its toppings away. The save itself appends a version for its price and lines;
+it writes no modifier definitions of its own — the inline `modifiers` payload
+of earlier changes is refused by name.
 
 ```bash
 curl -b cookies.txt -X PUT http://127.0.0.1:8000/api/recipes/1 \
   -H 'origin: http://127.0.0.1:8000' -H 'content-type: application/json' \
-  -d '{"name": "Crêpe Classique", "plates_per_batch": 20, "selling_price": "3.00",
-       "lines": [...], "modifiers": [{"name": "Customizations", "options": [
-         {"name": "No onions", "price_delta_cents": 0},
-         {"name": "Extra cheese", "price_delta_cents": 50,
-          "ingredients": [{"ingredient_id": 5, "quantity_per_batch": "0.050"}]},
-         {"name": "Almond milk for dairy", "price_delta_cents": 25, "is_substitution": true}]}]}'
+  -d '{"plates_per_batch": 20, "selling_price": "3.00", "lines": [...],
+       "modifier_groups": [1]}'
 ```
 
-The option ids an order line selects (§6) are not listed by any endpoint yet;
-a script reads them from the database:
+Attach and detach have their own endpoints too (§11). The option ids an order
+line selects (§6) are the dish's referenced, visible options — the same set the
+intake picker renders from — and are not listed by any endpoint yet; a script
+reads them from the database:
 
 ```bash
 sqlite3 kitchen.db "select id, name, price_delta_cents, is_substitution from modifier_option;"
@@ -505,8 +506,8 @@ whole order row with its recomputed charged total:
   that dish, and may take the order down to its last line and below — an open
   order is work in progress, and the empty-order rule is intake's.
 
-A line can carry **modifier selections** — the option ids the recipe was saved
-with (§4) — and each selected option's delta joins the line's total:
+A line can carry **modifier selections** — the option ids the dish's referenced
+groups offer (§4) — and each selected option's delta joins the line's total:
 
 ```bash
 curl -b cookies.txt -X POST http://127.0.0.1:8000/api/orders/1/lines \
@@ -521,9 +522,11 @@ curl -b cookies.txt -X POST http://127.0.0.1:8000/api/orders/1/lines \
 
 A selection is a choice, not a quantity: the same option twice on one line is
 refused — `the added line selects modifier option 2 (Extra cheese) more than
-once — a selection is a choice, not a quantity` — and an option that is not a
-modifier of the pinned version is a `404 NOT_FOUND` naming it:
-`modifier option 999 does not exist`.
+once — a selection is a choice, not a quantity` — an unknown option is a
+`404 NOT_FOUND` naming it (`modifier option 999 does not exist`), and an option
+the dish does not offer is refused the same way:
+`the added line selects modifier option 3 (No onions), which recipe 1 does not
+offer — a line can only select the options of the groups its dish references`.
 
 ### The topping picker
 
@@ -557,15 +560,13 @@ toppings belong to the dish, not to the order.
 
 Two edges, both the API's own. A line already added keeps its toppings as
 recorded, because line editing stays plates-only — correct a topping by
-removing the line and re-adding it inside the edit window. And a recipe
-re-saved between page load and submit supersedes the checked ids: a re-load
-shows the new version's options, and a line still carrying the old ones is
-refused —
+removing the line and re-adding it inside the edit window. And the catalog can
+move between page load and submit: hiding an option or detaching its group
+drops it from the dish's offerings, and a line still carrying it is refused —
 
 ```
-the added line selects modifier option 1 (Banana), which is not a modifier of
-recipe 2 version 2 — a line can only select the modifiers its dish's version
-offers
+the added line selects modifier option 1 (Banana), which recipe 2 does not
+offer — a line can only select the options of the groups its dish references
 ```
 
 — so the clerk re-loads and re-picks. There is no cap in the picker: the

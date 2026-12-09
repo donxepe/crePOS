@@ -28,21 +28,21 @@ whose quantity is a whole number of plates of it (`app.units.PLATES`) — the AP
 resolves that to the sub-recipe's version in force, which the saved line snapshots
 so editing the nested dish later cannot reprice this version (FR-007, INV-3).
 
-Modifier groups ride the same saves: `modifiers` (optional) carries the customization
-groups and options snapshotted onto the version, never repointed (order-modifiers spec,
-design D6). An option's consumption quantities arrive as the same 3 dp strings and are
-converted here; `price_delta_cents` is a whole number of cents and passes through, and
-an option may carry `is_substitution` — the marker that lets it express a substitution
-("Almond milk for dairy") — which passes through and `save_version` validates.
+The dish's group references ride the saves (shared-topping-catalog D5): `modifier_groups`
+(optional) carries the catalog group ids the dish references — whole numbers — and the
+save upserts them into the recipe-level join in place, independently of the version it
+appends for the price and lines. A save never strips a reference: editing a recipe's
+price or lines can never carry its toppings away (the carry-forward trap, D2), and
+detaching is the detach endpoint's job. The catalog entries themselves are defined and
+edited behind the manager endpoints (2.1); a version never carries modifier definitions.
 
-The dish's group references ride their own endpoints (shared-topping-catalog D2):
 `POST /api/recipes/{id}/modifier-groups` attaches a catalog group (`{modifier_group_id}`),
 and `DELETE /api/recipes/{id}/modifier-groups/{group_id}` detaches it. The join is
 recipe-level and mutable, so a version save and a reference change never touch
-each other — the carry-forward trap stays fixed.
+each other.
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Annotated
 
 from fastapi import APIRouter, Depends
@@ -71,24 +71,22 @@ from app.services.recipes import (
     version_summary,
 )
 
-RECIPE_FIELDS = ("name", "plates_per_batch", "selling_price", "lines", "modifiers")
+RECIPE_FIELDS = ("name", "plates_per_batch", "selling_price", "lines", "modifier_groups")
 LINE_FIELDS = ("ingredient_id", "recipe_id", "quantity_per_batch")
-MODIFIER_GROUP_FIELDS = ("name", "options")
-MODIFIER_OPTION_FIELDS = ("name", "price_delta_cents", "ingredients", "is_substitution")
 MODIFIER_INGREDIENT_FIELDS = ("ingredient_id", "quantity_per_batch")
 REFERENCE_FIELDS = ("modifier_group_id",)
 
 
 class RecipeSave(BaseModel):
-    """`{name, plates_per_batch, selling_price, lines, modifiers}` (contracts §Recipes).
+    """`{name, plates_per_batch, selling_price, lines, modifier_groups}` (contracts §Recipes).
 
     `name` is required by `POST` and optional by `PUT` — the contract's "same body as
     POST minus name changes optional". Unknown keys are refused by name below rather
-    than by Pydantic, so the message names what the cook sent. `modifiers` (optional)
-    are the customization groups this version offers — `[{name, options: [{name,
-    price_delta_cents, ingredients, is_substitution?}]}]` — snapshotted onto the saved
-    version and never repointed (order-modifiers spec, design D6); each consumption
-    quantity is a 3 dp string in the ingredient's unit.
+    than by Pydantic, so the message names what the cook sent. `modifier_groups`
+    (optional) are the catalog group ids this dish references (shared-topping-catalog
+    D5): the save upserts them into the recipe-level join in place — an id the dish
+    does not reference yet is attached, one it already references is left alone, and
+    a save never strips — so a save's price and lines cannot carry its toppings away.
     """
 
     model_config = ConfigDict(extra="allow")
@@ -97,7 +95,7 @@ class RecipeSave(BaseModel):
     plates_per_batch: int | str
     selling_price: StrictStr
     lines: list[object]
-    modifiers: list[object] | None = None
+    modifier_groups: list[object] | None = None
 
 
 class RequirementPayload(BaseModel):
@@ -221,9 +219,9 @@ def _convert_lines(session: Session, lines: list[object]) -> list[dict[str, int]
 def _convert_modifier_rows(session: Session, rows: object, name: str) -> list[dict[str, int]]:
     """An option's consumption rows: each quantity a 3 dp string becoming integer minor
     units, and each id resolved so an unknown ingredient is a 404 here, in the
-    request's terms, like a line's. Shape, duplicates and the delta itself are the
-    service's (`save_version`), which is also the CLI's write path.
-    """
+    request's terms, like a line's. Shape, duplicate option names and the delta
+    itself are the catalog endpoints' (`src/app/api/modifiers.py`), where options
+    are defined now."""
     if rows is None:
         return []
     if not isinstance(rows, list):
@@ -251,64 +249,6 @@ def _convert_modifier_rows(session: Session, rows: object, name: str) -> list[di
         if quantity <= 0:
             raise DomainError(VALIDATION_ERROR, f"{row_name} quantity_per_batch {row['quantity_per_batch']!r} must be greater than 0")
         parsed.append({"ingredient_id": ingredient_id, "quantity_per_batch": quantity})
-    return parsed
-
-
-def _convert_modifiers(session: Session, modifiers: list[object] | None) -> list[dict[str, object]]:
-    """The contract's modifier groups, with each consumption quantity in the form the
-    database stores.
-
-    Mirrors `_convert_lines`: a group names its options, an option its price delta in
-    whole cents — passed through, `save_version` validates whole-number-ness — its
-    optional `is_substitution` marker, also passed through, and the ingredients it
-    consumes. Reading each ingredient is also what turns an unknown id into a 404
-    naming the option.
-    """
-    if modifiers is None:
-        return []
-    if not isinstance(modifiers, list):
-        raise DomainError(VALIDATION_ERROR, f"modifiers must be a list of modifier groups, got {type(modifiers).__name__}")
-    parsed: list[dict[str, object]] = []
-    for position, group in enumerate(modifiers, start=1):
-        if not isinstance(group, Mapping):
-            raise DomainError(VALIDATION_ERROR, f"modifier group {position} must be an object with name and options, got {type(group).__name__}")
-        if set(group) - set(MODIFIER_GROUP_FIELDS):
-            sent = ", ".join(sorted(set(group) - set(MODIFIER_GROUP_FIELDS)))
-            raise DomainError(
-                VALIDATION_ERROR,
-                f"modifier group {position} accepts only {', '.join(MODIFIER_GROUP_FIELDS)}; {sent} is not a field of a modifier group",
-            )
-        if "name" not in group:
-            raise DomainError(VALIDATION_ERROR, f"modifier group {position} is missing name")
-        if "options" not in group:
-            raise DomainError(VALIDATION_ERROR, f"modifier group {position} is missing options")
-        options = group["options"]
-        if not isinstance(options, list):
-            raise DomainError(VALIDATION_ERROR, f"modifier group {position} options must be a list of option objects, got {type(options).__name__}")
-        parsed_options: list[dict[str, object]] = []
-        for option_position, option in enumerate(options, start=1):
-            option_name = f"option {option_position} of modifier group {position}"
-            if not isinstance(option, Mapping):
-                raise DomainError(VALIDATION_ERROR, f"{option_name} must be an object with name and price_delta_cents, got {type(option).__name__}")
-            if set(option) - set(MODIFIER_OPTION_FIELDS):
-                sent = ", ".join(sorted(set(option) - set(MODIFIER_OPTION_FIELDS)))
-                raise DomainError(
-                    VALIDATION_ERROR,
-                    f"{option_name} accepts only {', '.join(MODIFIER_OPTION_FIELDS)}; {sent} is not a field of a modifier option",
-                )
-            if "name" not in option:
-                raise DomainError(VALIDATION_ERROR, f"{option_name} is missing name")
-            if "price_delta_cents" not in option:
-                raise DomainError(VALIDATION_ERROR, f"{option_name} is missing price_delta_cents")
-            parsed_options.append(
-                {
-                    "name": option["name"],
-                    "price_delta_cents": option["price_delta_cents"],
-                    "ingredients": _convert_modifier_rows(session, option.get("ingredients"), option_name),
-                    "is_substitution": option.get("is_substitution", False),
-                }
-            )
-        parsed.append({"name": group["name"], "options": parsed_options})
     return parsed
 
 
@@ -342,6 +282,44 @@ def _attached_groups(session: Session, recipe: Recipe) -> dict[str, object]:
     }
 
 
+def _parse_group_references(raw: object) -> list[int]:
+    """The save's `modifier_groups`: the catalog group ids the dish references,
+    each a whole number >= 1 (shared-topping-catalog D5). References are a set:
+    a repeated id names the same reference once, in its first position."""
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise DomainError(
+            VALIDATION_ERROR, f"modifier_groups must be a list of modifier group ids, got {type(raw).__name__}"
+        )
+    seen: dict[int, None] = {}
+    for position, value in enumerate(raw, start=1):
+        seen[parse_count(value, f"modifier_groups[{position}]", minimum=1)] = None
+    return list(seen)
+
+
+def _upsert_group_references(session: Session, recipe: Recipe, group_ids: Sequence[int]) -> None:
+    """Upsert the dish's group references into the recipe-level join (D5): every id
+    is attached if the dish does not reference it yet, and an already-referenced
+    group is left alone — a save never strips a reference, so editing a recipe's
+    price or lines can never carry its toppings away (the carry-forward trap, D2).
+    Detaching is the detach endpoint's job. An unknown group is a 404 naming the
+    id, and the save's transaction rolls back, so nothing is written."""
+    for group_id in group_ids:
+        if session.get(ModifierGroup, group_id) is None:
+            raise DomainError(NOT_FOUND, f"modifier group {group_id} does not exist")
+        if (
+            session.scalar(
+                select(RecipeModifierGroup.id).where(
+                    RecipeModifierGroup.recipe_id == recipe.id,
+                    RecipeModifierGroup.modifier_group_id == group_id,
+                )
+            )
+            is None
+        ):
+            session.add(RecipeModifierGroup(recipe_id=recipe.id, modifier_group_id=group_id))
+
+
 def create_recipes_router() -> APIRouter:
     """`/api/recipes`: the list, the two saves, the dish's group references, the
     version history, the plate projection."""
@@ -367,7 +345,7 @@ def create_recipes_router() -> APIRouter:
         plates_per_batch = parse_count(payload.plates_per_batch, "plates_per_batch", minimum=1)
         selling_price = parse_money(payload.selling_price, "selling_price")
         lines = _convert_lines(session, payload.lines)
-        modifiers = _convert_modifiers(session, payload.modifiers)
+        group_ids = _parse_group_references(payload.modifier_groups)
 
         try:
             with begin_immediate(session):
@@ -385,8 +363,8 @@ def create_recipes_router() -> APIRouter:
                     plates_per_batch=plates_per_batch,
                     selling_price_cents=selling_price,
                     lines=lines,
-                    modifiers=modifiers,
                 )
+                _upsert_group_references(session, recipe, group_ids)
                 return recipe_header(session, recipe)
         except IntegrityError:
             # A name taken between the check and the commit is a bad request, not a
@@ -405,7 +383,7 @@ def create_recipes_router() -> APIRouter:
         plates_per_batch = parse_count(payload.plates_per_batch, "plates_per_batch", minimum=1)
         selling_price = parse_money(payload.selling_price, "selling_price")
         lines = _convert_lines(session, payload.lines)
-        modifiers = _convert_modifiers(session, payload.modifiers)
+        group_ids = _parse_group_references(payload.modifier_groups)
         name = _clean_name(payload.name) if payload.name is not None else None
 
         try:
@@ -424,10 +402,10 @@ def create_recipes_router() -> APIRouter:
                     plates_per_batch=plates_per_batch,
                     selling_price_cents=selling_price,
                     lines=lines,
-                    modifiers=modifiers,
                 )
                 if name is not None:
                     recipe.name = name
+                _upsert_group_references(session, recipe, group_ids)
                 return {"recipe_id": recipe_id, **version_summary(session, version, version.created_at)}
         except IntegrityError:
             raise DomainError(VALIDATION_ERROR, f"another recipe is already named {name!r}") from None
@@ -445,10 +423,11 @@ def create_recipes_router() -> APIRouter:
 
         The reference lives in the recipe-level join, outside the immutable version:
         saving the recipe again (price or lines) appends a version and cannot touch
-        the join, so a save can never strip the dish's toppings — the carry-forward
-        trap stays fixed. Any signed-in staff member may attach or detach, the
-        recipe save's own gate: the catalog entries are manager territory (D5), the
-        dish's references are the recipe screen's.
+        the join; the save's own `modifier_groups` field upserts references in place
+        (D5) and never strips one, so the carry-forward trap stays fixed. Any
+        signed-in staff member may attach or detach, the recipe save's own gate: the
+        catalog entries are manager territory (D5), the dish's references are the
+        recipe screen's.
         """
         _reject_extra_fields(
             payload.model_extra, endpoint="attaching a modifier group to a recipe", allowed=REFERENCE_FIELDS

@@ -16,11 +16,11 @@ database:
   keeps the `401` envelope — the page contract's negotiation;
 * an unknown order is the `NOT_FOUND` envelope.
 
-The dish and its modifier options are created over the API (the recipe save
-carries them, change 2.1); the option ids the intake selects are read from
-the database rows the save wrote — the read shapes do not render modifiers
-yet, the precedent the recipe contract tests set — and every assertion
-stays on the wire.
+The dish is created over the API and its modifier option rows are written
+straight to the database (the recipe save carries group references now, 3.1);
+the option ids the intake selects are read from those rows — the read shapes
+do not render modifiers yet, the precedent the recipe contract tests set — and
+every assertion stays on the wire.
 """
 
 import re
@@ -34,7 +34,8 @@ from sqlalchemy import select
 from app.cli import seed_demo
 from app.db import build_engine, session_factory
 from app.main import create_app
-from app.models.recipe import Recipe, RecipeVersion
+from app.models.modifier import ModifierGroup, ModifierOption
+from app.models.recipe import Recipe, RecipeModifierGroup, RecipeVersion
 
 BASE_URL = "http://testserver"
 ORIGIN = {"Origin": BASE_URL}
@@ -77,10 +78,11 @@ def _seeded_ingredient_id(client: TestClient) -> int:
 
 
 def _dish_with_modifiers(client: TestClient, db_path: Path) -> tuple[int, dict[str, int]]:
-    """Create the ticket dish over the API with two modifier options, and
-    return its recipe id with the option ids by name — read from the rows
-    the save wrote, the recipe-contract precedent (the read shapes do not
-    render modifiers yet)."""
+    """Create the ticket dish over the API with two modifier options, and return
+    its recipe id with the option ids by name — the options are catalog rows the
+    dish references through the join (the recipe save carries group references,
+    not inline definitions, 3.1); the read shapes do not render modifiers yet,
+    the precedent the recipe contract tests set."""
     response = client.post(
         "/api/recipes",
         json={
@@ -88,15 +90,6 @@ def _dish_with_modifiers(client: TestClient, db_path: Path) -> tuple[int, dict[s
             "plates_per_batch": 10,
             "selling_price": "4.50",
             "lines": [{"ingredient_id": _seeded_ingredient_id(client), "quantity_per_batch": "0.200"}],
-            "modifiers": [
-                {
-                    "name": "Toppings",
-                    "options": [
-                        {"name": "Extra cheese", "price_delta_cents": 50},
-                        {"name": "No onions", "price_delta_cents": 0},
-                    ],
-                }
-            ],
         },
         headers=ORIGIN,
     )
@@ -106,9 +99,17 @@ def _dish_with_modifiers(client: TestClient, db_path: Path) -> tuple[int, dict[s
         assert recipe is not None, "the save did not create the dish"
         version = db.scalar(select(RecipeVersion).where(RecipeVersion.recipe_id == recipe.id))
         assert version is not None, "the save did not create the version"
-        return recipe.id, {
-            option.name: option.id for group in version.modifier_groups for option in group.options
-        }
+        group = ModifierGroup(name="Toppings")
+        db.add(group)
+        db.flush()
+        for option_name, delta_cents in (("Extra cheese", 50), ("No onions", 0)):
+            db.add(ModifierOption(modifier_group_id=group.id, name=option_name, price_delta_cents=delta_cents))
+        db.add(RecipeModifierGroup(recipe_id=recipe.id, modifier_group_id=group.id))
+        db.commit()
+        rows = db.execute(
+            select(ModifierOption.name, ModifierOption.id).where(ModifierOption.modifier_group_id == group.id)
+        ).all()
+        return recipe.id, {name: option_id for name, option_id in rows}
 
 
 def _fire_modified_order(client: TestClient, dish_id: int, option_ids: dict[str, int]) -> dict:

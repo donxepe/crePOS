@@ -18,9 +18,9 @@ against the rules the order-modifiers delta states for them:
   line");
 * the same dish can appear twice on one order with different selections —
   a selection belongs to its line, not to the dish;
-* selection rules — every option must exist and be a modifier of the
-  version the line pins (an option of another dish, or of an earlier
-  version of the same dish, is refused), the same option twice on one line
+* selection rules — every option must exist and be one the dish offers
+  right now (an option of a group the dish does not reference, or one the
+  catalog hides, is refused), the same option twice on one line
   is refused (a selection is a choice, not a quantity), the selections must
   not drive the line's charge below zero, and malformed selection lists are
   refused by position;
@@ -37,9 +37,10 @@ against the rules the order-modifiers delta states for them:
   the `modifier_option.is_substitution` column; a pre-5.1 database gains
   the column with its rows surviving at `is_substitution = 0`, and
   `create_schema` is idempotent;
-* the catalog wiring: `save_version` persists `is_substitution` on the
-  option payload, defaults it to False, and refuses a non-boolean without
-  writing.
+* the fixture's catalog wiring: the group payloads land as catalog rows the
+  dish references — global groups with their options — carrying
+  `is_substitution` as the payload sets it, defaulting to False; the catalog
+  endpoints own the payload's own validation now (2.1).
 
 Interface these tests pin:
 
@@ -72,7 +73,7 @@ from app.models.order import (
     OrderLineModifier,
     OrderStatus,
 )
-from app.models.recipe import Recipe, RecipeVersion
+from app.models.recipe import Recipe, RecipeModifierGroup, RecipeVersion
 from app.models.user import User, UserRole, hash_password
 from app.services.orders import (
     add_order_line,
@@ -120,6 +121,30 @@ def manager(session) -> User:
     return user
 
 
+def _anchor_groups(session: Session, version: RecipeVersion, groups) -> None:
+    """Write the modifier group payloads as catalog rows the dish references —
+    the fixture the intake tests build on now that the recipe save carries group
+    references, not inline definitions (shared-topping-catalog 3.1): a global
+    group with its options, referenced by the dish through the recipe-level join
+    (D2), the shape the catalog endpoints create and the picker and the intake
+    validation read from."""
+    for group_payload in groups:
+        group = ModifierGroup(name=group_payload["name"])
+        session.add(group)
+        session.flush()
+        for option_payload in group_payload["options"]:
+            session.add(
+                ModifierOption(
+                    modifier_group_id=group.id,
+                    name=option_payload["name"],
+                    price_delta_cents=option_payload["price_delta_cents"],
+                    is_substitution=option_payload.get("is_substitution", False),
+                )
+            )
+        session.add(RecipeModifierGroup(recipe_id=version.recipe_id, modifier_group_id=group.id))
+    session.flush()
+
+
 def _dish(session: Session, name: str, selling_price_cents: int, modifiers=None) -> Recipe:
     """A recipe with one version, priced at `selling_price_cents` per plate,
     offering the given modifier groups (5.1)."""
@@ -131,14 +156,15 @@ def _dish(session: Session, name: str, selling_price_cents: int, modifiers=None)
     recipe = Recipe(name=name)
     session.add(recipe)
     session.flush()
-    save_version(
+    version = save_version(
         session,
         recipe.id,
         plates_per_batch=10,
         selling_price_cents=selling_price_cents,
         lines=[{"ingredient_id": item.id, "quantity_per_batch": 100_000}],
-        modifiers=modifiers,
     )
+    if modifiers:
+        _anchor_groups(session, version, modifiers)
     session.commit()
     return recipe
 
@@ -158,9 +184,17 @@ def _option(name: str, price_delta_cents: int, *, is_substitution: bool = False)
 
 
 def _options_of(session: Session, recipe: Recipe) -> dict[str, ModifierOption]:
-    """The recipe's current version's modifier options, by name."""
-    version = recipe.current_version
-    return {option.name: option for group in version.modifier_groups for option in group.options}
+    """The recipe's offered options, by name — the visible options of its
+    referenced groups, read through the join the dish's offerings live in
+    (shared-topping-catalog D2/D3)."""
+    rows = session.execute(
+        select(ModifierOption)
+        .join(ModifierGroup, ModifierOption.modifier_group_id == ModifierGroup.id)
+        .join(RecipeModifierGroup, RecipeModifierGroup.modifier_group_id == ModifierGroup.id)
+        .where(RecipeModifierGroup.recipe_id == recipe.id)
+        .where(ModifierGroup.hidden.is_(False), ModifierOption.hidden.is_(False))
+    ).scalars()
+    return {option.name: option for option in rows}
 
 
 def _lines_of(session: Session, order: Order) -> list[OrderLine]:
@@ -309,28 +343,6 @@ def test_an_option_of_another_recipe_is_refused(session, clerk):
             user_id=clerk.id,
         )
     assert raised.value.code == NOT_FOUND, "an option is not this dish's to select"
-    _assert_nothing_stored(session)
-
-
-def test_an_option_of_an_earlier_version_is_refused(session, clerk):
-    crepe = _dish(session, "Crêpe", 300, _extras(_option("Extra cheese", 50)))
-    cheese = _options_of(session, crepe)["Extra cheese"]
-    # a new version without the option: the line pins the current version,
-    # and the old option is not a modifier of it
-    save_version(
-        session,
-        crepe.id,
-        plates_per_batch=10,
-        selling_price_cents=350,
-        lines=[{"ingredient_id": 1, "quantity_per_batch": 100_000}],
-    )
-    session.commit()
-
-    with pytest.raises(DomainError) as raised:
-        intake_order(
-            session, "counter", [{"recipe_id": crepe.id, "plates": 1, "modifiers": [cheese.id]}], user_id=clerk.id
-        )
-    assert raised.value.code == NOT_FOUND, "a line selects only the modifiers its pinned version offers"
     _assert_nothing_stored(session)
 
 
@@ -492,41 +504,11 @@ def test_settlement_carries_the_snapshotted_deltas(session, clerk):
     assert sale.total_cents == 350, "the Sale carries the charge the selections raised"
 
 
-# The catalog wiring: the flag persists when given, defaults to False when
-# absent, and a non-boolean is refused without writing.
+# The catalog wiring: the flag defaults to False when absent — the catalog
+# endpoints own the payload's own validation now (2.1).
 def test_is_substitution_defaults_to_false_when_absent(session):
     dish = _dish(session, "Crêpe", 300, _extras(_option("Extra cheese", 50)))
     assert _options_of(session, dish)["Extra cheese"].is_substitution is False
-
-
-@pytest.mark.parametrize("value", ["yes", 1, None])
-def test_a_non_boolean_is_substitution_is_refused_without_writing(session, value):
-    item = Ingredient(name="Crêpe flour", unit_of_measure="kg", min_stock_quantity=0)
-    item.stock = IngredientStock(quantity=10_000_000)
-    session.add(item)
-    session.flush()
-    session.add(IngredientPrice(ingredient_id=item.id, unit_cost_cents=60))
-    recipe = Recipe(name="Crêpe")
-    session.add(recipe)
-    session.flush()
-
-    with pytest.raises(DomainError) as raised:
-        save_version(
-            session,
-            recipe.id,
-            plates_per_batch=10,
-            selling_price_cents=300,
-            lines=[{"ingredient_id": item.id, "quantity_per_batch": 100_000}],
-            modifiers=[
-                {"name": "Extras", "options": [{"name": "X", "price_delta_cents": 10, "is_substitution": value}]}
-            ],
-        )
-    assert raised.value.code == VALIDATION_ERROR
-    assert "is_substitution" in str(raised.value)
-    session.rollback()
-    assert (session.scalar(select(func.count()).select_from(RecipeVersion)) or 0) == 0
-    assert (session.scalar(select(func.count()).select_from(ModifierGroup)) or 0) == 0
-    assert (session.scalar(select(func.count()).select_from(ModifierOption)) or 0) == 0
 
 
 # The schema: a fresh database carries the selection table and the flag.

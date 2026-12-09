@@ -472,3 +472,41 @@ def test_an_unknown_ingredient_is_404(manager_session: TestClient, db_path: Path
         headers=ORIGIN,
     )
     assert "which does not exist" in envelope(response, "NOT_FOUND")["error"]["message"]
+
+
+def test_a_zero_quantity_consumption_row_is_refused(manager_session: TestClient, db_path: Path) -> None:
+    """An option's consumption quantity is validated in the request's terms: a zero
+    quantity is the request's mistake, refused naming the field, and the option is
+    not written."""
+    group = create_group(manager_session, "Toppings")
+    flour = ingredient_id(db_path, "Flour")
+    response = manager_session.post(
+        f"/api/modifier-groups/{group['id']}/options",
+        json={
+            "name": "Extra flour",
+            "price_delta_cents": 50,
+            "ingredients": [{"ingredient_id": flour, "quantity_per_batch": "0.000"}],
+        },
+        headers=ORIGIN,
+    )
+    assert "quantity_per_batch" in envelope(response, "VALIDATION_ERROR")["error"]["message"]
+    with db(db_path) as db_session:
+        assert db_session.scalars(select(ModifierOption.id)).all() == []
+
+
+@pytest.mark.parametrize("value", ["yes", 1])
+def test_a_non_boolean_is_substitution_is_refused_without_writing(
+    manager_session: TestClient, db_path: Path, value
+) -> None:
+    """The flag is a boolean in the request's terms — the save used to enforce it,
+    and 3.1 moved the payload's own validation to the catalog: a non-boolean is
+    refused naming the field, and the option is not written."""
+    group = create_group(manager_session, "Toppings")
+    response = manager_session.post(
+        f"/api/modifier-groups/{group['id']}/options",
+        json={"name": "Extra cheese", "price_delta_cents": 50, "is_substitution": value},
+        headers=ORIGIN,
+    )
+    assert "is_substitution" in envelope(response, "VALIDATION_ERROR")["error"]["message"]
+    with db(db_path) as db_session:
+        assert db_session.scalars(select(ModifierOption.id)).all() == []

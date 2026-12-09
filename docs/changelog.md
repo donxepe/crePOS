@@ -2,6 +2,34 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Recipe save: version fields append a new version, group references upsert in place (3.1)
+
+- The recipe save is split (shared-topping-catalog D5): price and lines still
+  append version N+1 (INV-3), and the save's new `modifier_groups` field — the
+  catalog group ids the dish references — upserts them into the recipe-level
+  join in place: an id the dish does not reference yet is attached, one it
+  already references is left alone, and a save never strips a reference, so the
+  carry-forward trap stays fixed. A save writes no modifier definitions of its
+  own; the inline `modifiers` payload is removed and refused by name.
+- Intake selection follows the references: a line can only select the options of
+  the groups its dish references — the same set the intake picker renders from
+  (`recipe_toppings`) — and hidden entries drop out of new orders (D4). The
+  version-pinned rule is gone with the immutable-per-version requirement it
+  operationalized; order lines still snapshot the delta at intake (INV-5), so
+  history is unaffected by later catalog edits.
+- An unknown group id in the save is a `NOT_FOUND` naming it; a non-whole id or
+  a non-list is refused in the request's own terms, and the save's transaction
+  rolls back — no version appended, no reference written.
+- Verified in `tests/integration/test_dish_group_references.py` (a version save
+  appends a version and leaves the references untouched; the save upserts in
+  place and never strips), `tests/contract/test_recipes_contract.py` (the save
+  carries references; bad references and the removed `modifiers` field are
+  refused, writing nothing), and the intake, ticket, flow, production, and
+  order-modifiers suites rewired to the catalog fixture. The full suite (890
+  tests) and `ruff check src tests` are green.
+- The user guide's recipe section now documents `modifier_groups`, and the
+  order section's selection rule follows the references.
+
 ## Dish group references: attach and detach catalog groups to dishes (2.2)
 
 - Dishes reference catalog groups over the API (shared-topping-catalog D2/D5):

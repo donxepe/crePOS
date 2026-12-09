@@ -43,11 +43,11 @@ from app.errors import (
 )
 from app.models import create_schema
 from app.models.ingredient import Ingredient, IngredientPrice, IngredientStock
-from app.models.modifier import ModifierOption
+from app.models.modifier import ModifierGroup, ModifierOption, ModifierOptionIngredient
 from app.models.movement import MovementType, StockMovement
 from app.models.order import OrderLine
 from app.models.production import ProductionEntry, ProductionLine
-from app.models.recipe import Recipe, RecipeVersion
+from app.models.recipe import Recipe, RecipeModifierGroup, RecipeVersion
 from app.models.user import User, hash_password
 from app.services.orders import intake_order
 from app.services.production import log_production
@@ -486,6 +486,38 @@ def _extras(
     ]
 
 
+def _anchor_groups(session: Session, version: RecipeVersion, groups: list[dict]) -> None:
+    """Write the modifier group payloads as catalog rows the dish references —
+    the fixture the production tests build on now that the recipe save carries
+    group references, not inline definitions (shared-topping-catalog 3.1): a
+    global group with its options and consumption rows, referenced by the dish
+    through the recipe-level join (D2) — the shape the catalog endpoints create
+    and the intake validation reads from."""
+    for group_payload in groups:
+        group = ModifierGroup(name=group_payload["name"])
+        session.add(group)
+        session.flush()
+        for option_payload in group_payload["options"]:
+            option = ModifierOption(
+                modifier_group_id=group.id,
+                name=option_payload["name"],
+                price_delta_cents=option_payload["price_delta_cents"],
+                is_substitution=option_payload.get("is_substitution", False),
+            )
+            session.add(option)
+            session.flush()
+            for row in option_payload.get("ingredients", []):
+                session.add(
+                    ModifierOptionIngredient(
+                        modifier_option_id=option.id,
+                        ingredient_id=row["ingredient_id"],
+                        quantity_per_batch=row["quantity_per_batch"],
+                    )
+                )
+        session.add(RecipeModifierGroup(recipe_id=version.recipe_id, modifier_group_id=group.id))
+    session.flush()
+
+
 def _dish_with_extras(
     session: Session,
     *,
@@ -500,25 +532,32 @@ def _dish_with_extras(
     recipe = Recipe(name=name)
     session.add(recipe)
     session.commit()
-    save_version(
+    version = save_version(
         session,
         recipe.id,
         plates_per_batch=plates_per_batch,
         selling_price_cents=300,
         lines=base_lines,
-        modifiers=_extras(cheese, quantity_per_batch=quantity_per_batch, extra_options=extra_options),
+    )
+    _anchor_groups(
+        session,
+        version,
+        _extras(cheese, quantity_per_batch=quantity_per_batch, extra_options=extra_options),
     )
     session.refresh(recipe)
     return recipe
 
 
 def _option(session: Session, dish: Recipe, name: str) -> ModifierOption:
-    """The option of the dish's current version with this name."""
-    return next(
-        option
-        for group in dish.current_version.modifier_groups
-        for option in group.options
-        if option.name == name
+    """The dish's offered option with this name — read through the join its group
+    is referenced in (shared-topping-catalog D2/D3)."""
+    return session.scalar(
+        select(ModifierOption)
+        .join(ModifierGroup, ModifierOption.modifier_group_id == ModifierGroup.id)
+        .join(RecipeModifierGroup, RecipeModifierGroup.modifier_group_id == ModifierGroup.id)
+        .where(RecipeModifierGroup.recipe_id == dish.id)
+        .where(ModifierOption.name == name)
+        .where(ModifierGroup.hidden.is_(False), ModifierOption.hidden.is_(False))
     )
 
 
@@ -668,10 +707,10 @@ def test_a_linked_entry_short_on_the_option_ingredient_is_refused_naming_it(sess
 
 
 def test_an_unpriced_option_ingredient_is_refused(session, chef):
-    """FR-014 over the option's row: `save_version` exempts modifier consumption from
-    the price rule (design D6 keeps it out of costing), but logging cannot invent a
-    number — a run whose option names an unpriced ingredient is refused 400 naming
-    it, and nothing is written."""
+    """FR-014 over the option's row: modifier consumption is exempt from the price
+    rule at definition time — design D6 keeps it out of costing — but logging cannot
+    invent a number: a run whose option names an unpriced ingredient is refused 400
+    naming it, and nothing is written."""
     cheese = Ingredient(name="Cheese", unit_of_measure="kg", min_stock_quantity=0)
     cheese.stock = IngredientStock(quantity=2_000_000)
     session.add(cheese)
@@ -751,13 +790,17 @@ def test_a_substitution_option_deducts_its_new_ingredient(session, chef):
     recipe = Recipe(name="Almond crêpe")
     session.add(recipe)
     session.commit()
-    save_version(
+    version = save_version(
         session,
         recipe.id,
         plates_per_batch=10,
         selling_price_cents=300,
         lines=[_line(milk, 400)],
-        modifiers=[
+    )
+    _anchor_groups(
+        session,
+        version,
+        [
             {
                 "name": "Milk",
                 "options": [
@@ -772,7 +815,7 @@ def test_a_substitution_option_deducts_its_new_ingredient(session, chef):
         ],
     )
     session.refresh(recipe)
-    option = next(option for group in recipe.current_version.modifier_groups for option in group.options)
+    option = _option(session, recipe, "Almond milk for dairy")
     line = _order_line(session, chef, recipe, plates=10, options=[option])
 
     entry = log_production(session, recipe.id, 10, user_id=chef.id, order_line_id=line.id)
@@ -786,35 +829,35 @@ def test_a_substitution_option_deducts_its_new_ingredient(session, chef):
 
 def test_a_linked_entry_pins_the_version_the_line_ordered(session, chef):
     """The line is the customer's dish snapshot: the entry pins the version the line
-    ordered — and the selected options hang off that same version, so the consumption
-    scales by its batch size — never a version saved after intake."""
+    ordered — and the selected options' consumption scales by that version's batch
+    size — never a version saved after intake."""
     cheese = _cheese(session)
     flour = _item(session, "Flour", "kg", balance=5_000_000, unit_cost_cents=60)
     dish = Recipe(name="Late edit crêpe")
     session.add(dish)
     session.commit()
-    save_version(
+    version = save_version(
         session,
         dish.id,
         plates_per_batch=10,
         selling_price_cents=300,
         lines=[_line(flour, 100_000)],
-        modifiers=_extras(cheese),
     )
+    _anchor_groups(session, version, _extras(cheese))
     session.refresh(dish)
     first_version = dish.current_version_id
     line = _order_line(session, chef, dish, plates=10, options=[_option(session, dish, "Extra cheese")])
 
     # The recipe moves on after intake: a second version, different batch size and
     # quantities — the fired line must not follow it.
-    save_version(
+    second = save_version(
         session,
         dish.id,
         plates_per_batch=5,
         selling_price_cents=350,
         lines=[_line(flour, 200_000)],
-        modifiers=_extras(cheese, quantity_per_batch=300_000),
     )
+    _anchor_groups(session, second, _extras(cheese, quantity_per_batch=300_000))
     session.refresh(dish)
     assert dish.current_version_id != first_version
 

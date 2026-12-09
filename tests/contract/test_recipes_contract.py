@@ -56,7 +56,8 @@ from sqlalchemy import select
 from app.cli import seed_demo
 from app.db import build_engine, session_factory
 from app.main import create_app
-from app.models.recipe import Recipe, RecipeVersion
+from app.models.modifier import ModifierGroup
+from app.models.recipe import RecipeModifierGroup, RecipeVersion
 from app.units import (
     UNIT_SCALE,
     ceil_quantity,
@@ -502,12 +503,41 @@ def test_a_line_naming_both_sources_is_a_validation_error(session: TestClient):
     assert not any(dish["name"] == "Ambiguous dish" for dish in _recipes(session)), "a refused save wrote nothing"
 
 
-# --- Modifier groups and options on the save payload (change 2.1) --------------
+# --- Group references on the save payload (change 3.1) -------------------------
 
 
-def test_a_recipe_save_carries_modifier_groups_and_options(session: TestClient, db_path: Path):
-    """The contract's `modifiers` field lands on the saved version as a snapshot."""
+def _catalog_group(db_path: Path, name: str) -> int:
+    """A catalog group written straight to the database — the read shapes do not
+    render modifiers, so the file's own precedent — and its id."""
+    engine = build_engine(db_path)
+    try:
+        with session_factory(engine)() as db:
+            group = ModifierGroup(name=name)
+            db.add(group)
+            db.commit()
+            return group.id
+    finally:
+        engine.dispose()
+
+
+def _references(db_path: Path, recipe_id: int) -> list[int]:
+    """The recipe-level join rows, in id order: the groups this dish references."""
+    with session_factory(build_engine(db_path))() as db:
+        return list(
+            db.scalars(
+                select(RecipeModifierGroup.modifier_group_id)
+                .where(RecipeModifierGroup.recipe_id == recipe_id)
+                .order_by(RecipeModifierGroup.modifier_group_id)
+            )
+        )
+
+
+def test_a_recipe_save_carries_group_references(session: TestClient, db_path: Path):
+    """The contract's `modifier_groups` field upserts references into the
+    recipe-level join (3.1, D5): the save appends a version and references the
+    groups it names, and writes no modifier definitions of its own."""
     butter = _ingredient(session, "Butter")
+    group_id = _catalog_group(db_path, "Toppings")
     response = session.post(
         "/api/recipes",
         json={
@@ -515,45 +545,32 @@ def test_a_recipe_save_carries_modifier_groups_and_options(session: TestClient, 
             "plates_per_batch": 10,
             "selling_price": "5.00",
             "lines": [{"ingredient_id": butter["id"], "quantity_per_batch": "0.200"}],
-            "modifiers": [
-                {
-                    "name": "Toppings",
-                    "options": [
-                        {"name": "No butter", "price_delta_cents": 0},
-                        {
-                            "name": "Extra butter",
-                            "price_delta_cents": 50,
-                            "ingredients": [{"ingredient_id": butter["id"], "quantity_per_batch": "0.050"}],
-                        },
-                    ],
-                }
-            ],
+            "modifier_groups": [group_id],
         },
         headers=ORIGIN,
     )
     assert response.status_code == 201, response.text
+    recipe_id = _recipe(session, "Crêpe Suprême")["id"]
 
-    # The read shapes do not render modifiers yet, so the snapshot is checked against
-    # the rows the save wrote — that is the contract's promise: immutable per version.
+    # The read shapes do not render modifiers, so the references are checked against
+    # the rows the save wrote: the join names the group, and the version carries no
+    # snapshot rows of its own (3.1 removed the inline `modifiers` payload).
+    assert _references(db_path, recipe_id) == [group_id]
     with session_factory(build_engine(db_path))() as db:
-        version = db.scalar(
-            select(RecipeVersion).join(Recipe, RecipeVersion.recipe_id == Recipe.id).where(Recipe.name == "Crêpe Suprême")
-        )
+        version = db.scalar(select(RecipeVersion).where(RecipeVersion.recipe_id == recipe_id))
         assert version is not None, "the save did not create the version"
-        groups = list(version.modifier_groups)
-        assert [group.name for group in groups] == ["Toppings"]
-        options = {option.name: option for option in groups[0].options}
-        assert options["No butter"].price_delta_cents == 0
-        assert options["No butter"].ingredients == []
-        assert options["Extra butter"].price_delta_cents == 50
-        consumed = options["Extra butter"].ingredients
-        assert [(row.ingredient_id, row.quantity_per_batch) for row in consumed] == [(butter["id"], 50_000)]
+        assert list(db.scalars(select(ModifierGroup.id).where(ModifierGroup.recipe_version_id == version.id))) == []
 
 
-def test_modifier_payloads_are_refused_with_the_contract_envelope(session: TestClient):
-    """A bad modifier payload is the envelope, names what was wrong, and writes nothing."""
+def test_a_bad_group_reference_in_the_save_is_refused_and_writes_nothing(session: TestClient, db_path: Path):
+    """A bad `modifier_groups` entry is the envelope, names what was wrong, and
+    writes nothing: an unknown id is the 404, a non-whole id and a non-list the
+    validation error, and the save's transaction rolls back — no version appended,
+    no reference written."""
     butter = _ingredient(session, "Butter")
-    recipe_id = _create_recipe(session, "Crêpe Refusée", 10, "5.00", [{"ingredient_id": butter["id"], "quantity_per_batch": "0.200"}])
+    recipe_id = _create_recipe(
+        session, "Crêpe Refusée", 10, "5.00", [{"ingredient_id": butter["id"], "quantity_per_batch": "0.200"}]
+    )
     versions_before = _versions(session, recipe_id)
     payload = {
         "plates_per_batch": 10,
@@ -561,32 +578,41 @@ def test_modifier_payloads_are_refused_with_the_contract_envelope(session: TestC
         "lines": [{"ingredient_id": butter["id"], "quantity_per_batch": "0.200"}],
     }
     cases = (
-        ({"name": "Toppings", "options": [], "dish": "x"}, "VALIDATION_ERROR", "dish"),
-        (
-            {
-                "name": "Toppings",
-                "options": [
-                    {"name": "X", "price_delta_cents": 0, "ingredients": [{"ingredient_id": 999999, "quantity_per_batch": "0.050"}]}
-                ],
-            },
-            "NOT_FOUND",
-            "999999",
-        ),
-        (
-            {
-                "name": "Toppings",
-                "options": [
-                    {"name": "X", "price_delta_cents": 0, "ingredients": [{"ingredient_id": butter["id"], "quantity_per_batch": "0.000"}]}
-                ],
-            },
-            "VALIDATION_ERROR",
-            "quantity_per_batch",
-        ),
+        ([999999], "NOT_FOUND", "999999"),
+        (["abc"], "VALIDATION_ERROR", "modifier_groups[1]"),
+        ("Toppings", "VALIDATION_ERROR", "modifier_groups"),
     )
-    for modifiers, code, named in cases:
-        response = session.put(f"/api/recipes/{recipe_id}", json={**payload, "modifiers": [modifiers]}, headers=ORIGIN)
+    for modifier_groups, code, named in cases:
+        response = session.put(
+            f"/api/recipes/{recipe_id}", json={**payload, "modifier_groups": modifier_groups}, headers=ORIGIN
+        )
         error = assert_error_envelope(response, code)
         assert named in error["message"] or any(named in str(detail) for detail in error["details"]), (
             f"the refusal must name what was wrong: {error!r}"
         )
-    assert _versions(session, recipe_id) == versions_before, "a refused modifier save appended a version or repointed the recipe"
+    assert _versions(session, recipe_id) == versions_before, "a refused save appended a version"
+    assert _references(db_path, recipe_id) == [], "a refused save wrote a reference"
+
+
+def test_the_inline_modifiers_payload_is_no_longer_a_save_field(session: TestClient):
+    """3.1 removed the inline `modifiers` payload — definitions live in the catalog,
+    the save carries group references — so the field is refused by name and nothing
+    is written."""
+    butter = _ingredient(session, "Butter")
+    recipe_id = _create_recipe(
+        session, "Crêpe Sans Garniture", 10, "5.00", [{"ingredient_id": butter["id"], "quantity_per_batch": "0.200"}]
+    )
+    versions_before = _versions(session, recipe_id)
+    response = session.put(
+        f"/api/recipes/{recipe_id}",
+        json={
+            "plates_per_batch": 10,
+            "selling_price": "5.00",
+            "lines": [{"ingredient_id": butter["id"], "quantity_per_batch": "0.200"}],
+            "modifiers": [{"name": "Toppings", "options": [{"name": "X", "price_delta_cents": 0}]}],
+        },
+        headers=ORIGIN,
+    )
+    error = assert_error_envelope(response, "VALIDATION_ERROR")
+    assert "modifiers" in error["message"] or any("modifiers" in str(detail) for detail in error["details"])
+    assert _versions(session, recipe_id) == versions_before, "a refused save appended a version"

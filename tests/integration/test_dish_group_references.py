@@ -7,9 +7,9 @@ on `recipe_toppings` — the read the intake picker renders from:
   dish, with signed deltas, and the endpoint answers with the dish's reference
   set;
 * the reference is recipe-level and mutable: saving a recipe version — price,
-  lines, even an inline `modifiers` snapshot — appends a version and cannot touch
-  the join, so the references survive every save (the carry-forward trap stays
-  fixed, D2);
+  lines — appends a version and cannot touch the join, and the save's own
+  `modifier_groups` field upserts references in place without ever stripping one,
+  so the references survive every save (the carry-forward trap stays fixed, D2/D5);
 * detaching drops the group from the picker and is idempotent: a group the dish
   never referenced is still success, the reference simply is not there to remove;
 * a duplicate attach is refused and leaves one reference, an unknown recipe or
@@ -29,13 +29,13 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.cli import seed_demo
 from app.db import build_engine, session_factory
 from app.main import create_app
 from app.models.ingredient import Ingredient
-from app.models.recipe import Recipe, RecipeModifierGroup
+from app.models.recipe import Recipe, RecipeModifierGroup, RecipeVersion
 from app.models.user import User, UserRole, hash_password
 from app.services.recipes import recipe_toppings
 
@@ -150,6 +150,14 @@ def toppings(db_path: Path) -> dict:
         return recipe_toppings(session)
 
 
+def versions(db_path: Path, recipe_id: int) -> int:
+    """How many versions the recipe carries — every save appends one."""
+    with db(db_path) as session:
+        return session.scalar(
+            select(func.count()).select_from(RecipeVersion).where(RecipeVersion.recipe_id == recipe_id)
+        )
+
+
 def create_group(client: TestClient, name: str) -> dict:
     response = client.post("/api/modifier-groups", json={"name": name}, headers=ORIGIN)
     assert response.status_code == 201, response.text
@@ -217,13 +225,15 @@ def test_any_signed_in_staff_may_attach_and_detach(manager_session: TestClient, 
 
 
 def test_a_version_save_does_not_change_the_references(manager_session: TestClient, db_path: Path) -> None:
-    """The task's second proof, and the carry-forward trap (D2): saving the dish
-    again — a new price, new lines, even an inline `modifiers` snapshot — appends
-    a version and cannot touch the recipe-level join."""
+    """The task's second proof, and the carry-forward trap (D2/D5): saving the dish
+    again — a new price, new lines, the group named again — appends a version; the
+    save's `modifier_groups` field upserts references in place and never strips one,
+    so the join survives every save."""
     group = create_group(manager_session, "Toppings")
     add_option(manager_session, group["id"], {"name": "Banana", "price_delta_cents": 1000})
     recipe_id = dish_id(db_path)
     assert attach(manager_session, recipe_id, group["id"]).status_code == 201
+    versions_before = versions(db_path, recipe_id)
 
     flour = ingredient_id(db_path, "Flour")
     milk = ingredient_id(db_path, "Milk")
@@ -236,18 +246,59 @@ def test_a_version_save_does_not_change_the_references(manager_session: TestClie
                 {"ingredient_id": flour, "quantity_per_batch": "1.000"},
                 {"ingredient_id": milk, "quantity_per_batch": "0.400"},
             ],
-            "modifiers": [
-                {"name": "Legacy snapshot", "options": [{"name": "Old option", "price_delta_cents": 50}]}
-            ],
+            "modifier_groups": [group["id"]],
         },
         headers=ORIGIN,
     )
     assert response.status_code == 201, response.text
+    assert versions(db_path, recipe_id) == versions_before + 1, "the save appended no version"
 
     assert references(db_path, recipe_id) == [group["id"]]
-    # The picker still offers exactly the referenced group — the version's inline
-    # snapshot feeds nothing (1.2), and the join survived the save untouched.
+    # The picker still offers exactly the referenced group — the join survived the
+    # save untouched, and the save wrote no snapshot rows of its own (3.1).
     assert [entry["name"] for entry in toppings(db_path)[recipe_id]] == ["Toppings"]
+
+
+def test_the_save_upserts_references_in_place_and_never_strips(
+    manager_session: TestClient, db_path: Path
+) -> None:
+    """D5's carry-forward from the save side: the save's `modifier_groups` field is
+    the recipe screen's reference surface — it attaches what the dish does not
+    reference yet, leaves what it already references alone, and a save that omits
+    the field touches nothing. A reference leaves only by detaching."""
+    first = create_group(manager_session, "Toppings")
+    second = create_group(manager_session, "Syrups")
+    add_option(manager_session, first["id"], {"name": "Banana", "price_delta_cents": 1000})
+    add_option(manager_session, second["id"], {"name": "Caramel", "price_delta_cents": 500})
+    recipe_id = dish_id(db_path)
+    assert attach(manager_session, recipe_id, first["id"]).status_code == 201
+    versions_before = versions(db_path, recipe_id)
+    payload = {
+        "plates_per_batch": 20,
+        "selling_price": "3.50",
+        "lines": [{"ingredient_id": ingredient_id(db_path, "Flour"), "quantity_per_batch": "1.000"}],
+    }
+
+    # The same id again: the reference is a set — one reference, one version appended.
+    response = manager_session.put(
+        f"/api/recipes/{recipe_id}", json={**payload, "modifier_groups": [first["id"]]}, headers=ORIGIN
+    )
+    assert response.status_code == 201, response.text
+    assert references(db_path, recipe_id) == [first["id"]]
+
+    # A second group rides along: both referenced, the first left alone.
+    response = manager_session.put(
+        f"/api/recipes/{recipe_id}", json={**payload, "modifier_groups": [first["id"], second["id"]]}, headers=ORIGIN
+    )
+    assert response.status_code == 201, response.text
+    assert references(db_path, recipe_id) == [first["id"], second["id"]]
+    assert sorted(entry["name"] for entry in toppings(db_path)[recipe_id]) == ["Syrups", "Toppings"]
+
+    # A save that omits the field touches nothing: both references survive.
+    response = manager_session.put(f"/api/recipes/{recipe_id}", json=payload, headers=ORIGIN)
+    assert response.status_code == 201, response.text
+    assert references(db_path, recipe_id) == [first["id"], second["id"]]
+    assert versions(db_path, recipe_id) == versions_before + 3, "every save appended a version"
 
 
 def test_detaching_a_group_drops_it_from_the_picker_and_is_idempotent(

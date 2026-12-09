@@ -4,7 +4,7 @@
 The rewire (design D3): the picker's topping data follows the catalog the dish
 references, not the version it snapshots. `recipe_toppings` reads each dish's
 referenced groups through `recipe_modifier_group` (D2) — not the version's
-snapshot rows, which the save path still writes until 3.1 but the read no longer
+snapshot rows, which the save path no longer writes (3.1) and the read no longer
 touches — and returns their non-hidden options with deltas (D4): a hidden group
 drops out whole, a hidden option drops out of its group, and a dish that
 references no group offers nothing.
@@ -137,9 +137,10 @@ def test_a_dish_with_no_references_offers_nothing(session):
 
 
 def test_a_version_snapshot_alone_no_longer_feeds_the_picker(session):
-    """The rewire's departure from the version-anchored read: the save path
-    still snapshots inline modifiers onto the version (until 3.1), and the
-    snapshot is there — but with no join reference the dish offers nothing."""
+    """The rewire's departure from the version-anchored read: a version can still
+    carry snapshot rows — written straight to the database now that the save no
+    longer snapshots inline modifiers (3.1) — and with no join reference the dish
+    offers nothing."""
     flour = Ingredient(name="Flour", unit_of_measure="kg", min_stock_quantity=0)
     flour.stock = IngredientStock(quantity=0)
     session.add(flour)
@@ -147,17 +148,22 @@ def test_a_version_snapshot_alone_no_longer_feeds_the_picker(session):
     session.add(IngredientPrice(ingredient_id=flour.id, unit_cost_cents=60))
     session.commit()
     dish = _dish(session, "Crêpe Classique")
-    save_version(
+    version = save_version(
         session,
         dish.id,
         plates_per_batch=20,
         selling_price_cents=400,
         lines=[{"ingredient_id": flour.id, "quantity_per_batch": 1_000_000}],
-        modifiers=[{"name": "Toppings", "options": [{"name": "Banana", "price_delta_cents": 1000}]}],
     )
     session.refresh(dish)
     assert dish.current_version is not None
-    # The snapshot exists on the version — the old read would have offered it.
+    # A version-anchored snapshot exists on the version — the old read would have
+    # offered it; the save itself wrote no modifier rows (3.1).
+    group = ModifierGroup(recipe_version_id=version.id, name="Toppings")
+    session.add(group)
+    session.flush()
+    session.add(ModifierOption(modifier_group_id=group.id, name="Banana", price_delta_cents=1000))
+    session.commit()
     snapshot = session.scalar(select(ModifierGroup).where(ModifierGroup.recipe_version_id == dish.current_version.id))
     assert snapshot is not None and snapshot.name == "Toppings"
 

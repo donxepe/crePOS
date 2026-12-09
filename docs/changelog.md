@@ -2,6 +2,35 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Recipe page: topping groups section (6.1)
+
+- The recipe editor (`/recipes/{id}`) grows a **Topping groups** section: every
+  catalog group in name order — hidden entries included, badged "hidden" (D4) —
+  with its visible option count and whether this dish references it, and a toggle
+  that attaches or detaches the group. The section says so in words when no
+  catalog group exists yet, and its note states what the design promises: the
+  reference belongs to the dish, not its version (a price or lines save never
+  strips toppings, D2/D5), and a hidden group offers nothing until shown again.
+- Every toggle is a form posting JSON to the reference endpoint that owns the
+  operation (`POST`/`DELETE /api/recipes/{id}/modifier-groups`, 2.2) — attach posts
+  the group id its `data-group-id` carries, detach carries it in its URL — so the
+  page has no second write path (INV-1) and reloads after every write to re-read
+  the dish from the database (FR-012). The toggle's gate is the recipe save's own:
+  any signed-in staff member may attach or detach, while the catalog entries
+  themselves stay manager territory.
+- `/static/app.js` gained the group-reference payload builder
+  (`groupReferencePayload`) and the flash micro-feedback for the toggled group's
+  row; `app.css` gives the section's rows the catalog screen's card layout.
+- Verified in `tests/integration/test_recipe_topping_groups_ui.py` (5 tests): the
+  editor lists the catalog in name order with each group's reference state,
+  toggling a group on the page changes `recipe_toppings` and the intake picker
+  offers the group's options with signed deltas, toggling off drops them both, a
+  hidden group stays listed badged but offers nothing, and a clerk can toggle too.
+  The whole suite (909 tests) and `ruff check src tests` are green, and the toggle
+  was driven through the screen in a browser against a running instance: the Add
+  control posts the reference, the page reloads to the Remove control, the intake
+  picker offers the group's options, and detaching drops them again.
+
 ## User guide: managing the topping/substitution catalog (5.2)
 
 - The user guide grows a **The topping catalog** section — new §5, between

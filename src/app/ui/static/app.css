@@ -367,6 +367,7 @@ select {
 article.run,
 article.version,
 article.catalog-group,
+article.topping-group,
 .totals .figure {
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -437,7 +438,8 @@ form.production,
 form.recipe,
 form.window,
 form.new-ingredient,
-form.catalog {
+form.catalog,
+form.recipe-groups {
   display: flex;
   flex-wrap: wrap;
   gap: 0.75rem;
@@ -794,7 +796,8 @@ ul.catalog-options li {
   font-size: 0.85rem;
 }
 
-article.catalog-group p.meta {
+article.catalog-group p.meta,
+article.topping-group p.meta {
   margin: 0.2rem 0;
   font-size: 0.85rem;
   color: var(--muted);

@@ -62,6 +62,15 @@
  *    unticked so saving an option can clear the marker. After a write the page
  *    reloads and re-reads the catalog from the database (FR-012).
  *
+ * 9. Recipe page's topping groups (shared-topping-catalog 6.1). The editor's
+ *    "topping groups" section toggles which catalog groups a dish references:
+ *    every `form.recipe-groups` posts JSON to the reference endpoint that owns
+ *    the operation — attach posts `{modifier_group_id}` built from the form's
+ *    `data-group-id` (`groupReferencePayload`), detach carries the group id in
+ *    its URL and posts no fields. After a write the page reloads and re-reads
+ *    the dish from the database (FR-012), so the toggle and the picker cannot
+ *    disagree.
+ *
  * Markup hooks this script looks for (all of them existing contract hooks, §4;
  * `#stock-filter` and `#page-status` are the names `base.html` and `stock.html` use):
  *   - `form.movement-picker` / `form.edit-picker` (stock): one card each, an
@@ -85,6 +94,9 @@
  *     forms — group create/rename/hide, option create/edit/hide — each posting
  *     to the endpoint that owns its operation; the substitution check rides as
  *     a boolean (`catalogPayload`)
+ *   - `form.recipe-groups[action][data-method][data-group-id?]` (change 6.1):
+ *     the recipe page's topping-group toggles — attach posts the group id its
+ *     `data-group-id` carries; detach carries it in its URL
  *   - `div.line` rows with `select[name=ingredient][data-unit on options]` and
  *     `input[name=quantity]`, plus `.add-line`, `.remove-line`, `.unit`, `#line-row`;
  *     a line may name a nested dish, whose `<optgroup data-kind="recipe">` this script
@@ -452,6 +464,19 @@
     return payload;
   }
 
+  /**
+   * The recipe page's topping-group toggle (shared-topping-catalog 6.1): the
+   * attach endpoint takes the group id in the body, so the form posts it as a
+   * whole number from its `data-group-id`; the detach endpoint takes it in the
+   * URL and names no fields, so its body stays empty.
+   */
+  function groupReferencePayload(form) {
+    if (form.classList.contains("recipe-group-attach")) {
+      return { modifier_group_id: Number(form.dataset.groupId) };
+    }
+    return {};
+  }
+
   /* --------------------------------------------------------- in-flight (FR-024) */
 
   function submitControls(form) {
@@ -520,7 +545,9 @@
           ? orderPayload(form)
           : form.classList.contains("catalog")
             ? catalogPayload(form)
-            : scalarPayload(form);
+            : form.classList.contains("recipe-groups")
+              ? groupReferencePayload(form)
+              : scalarPayload(form);
     const auth = isAuthForm(form);
 
     setBusy(form, true);
@@ -702,6 +729,14 @@
       // the group article the page reloads to re-read is marked. A brand-new group
       // has no article yet; the flash simply finds nothing.
       return `article.catalog-group[data-group-id="${catalogMatch[1]}"]`;
+    }
+    const groupRefMatch = path.match(/^\/api\/recipes\/(\d+)\/modifier-groups(?:\/(\d+))?$/);
+    if (groupRefMatch && form.classList.contains("recipe-groups")) {
+      // A topping toggle (attach or detach, 6.1): the group row the page reloads
+      // to re-read is marked. The detach form carries the group id in its URL;
+      // the attach form carries it in `data-group-id`.
+      const groupId = groupRefMatch[2] ?? form.dataset.groupId;
+      return groupId ? `article.topping-group[data-group-id="${groupId}"]` : null;
     }
     return null;
   }

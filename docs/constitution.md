@@ -29,6 +29,13 @@ isolated: no ordering dependencies, no real external network by default (use
 local test doubles or fixtures), and every test MUST be safe to run in the full
 suite.
 
+An end-to-end exercise MUST run through the surface its user would use: every
+step of the flow MUST be performable from that surface, or the change MUST
+explicitly flag the steps that have no path through it. A test setup that
+creates its prerequisites over a path the surface lacks (an API no screen
+exposes) proves the surface works only given its data, not that the user can
+reach that data, and does not satisfy this principle.
+
 ### IV. Maintainability: Built for Six Months From Now
 Each module MUST have a single clear purpose and be independently testable;
 organizational-only abstractions (layers that exist only to partition code) are
@@ -80,6 +87,11 @@ its user-visible effects are reflected in docs/changelog (Definition of Done).
   not an afterthought.
 - Specs and plans MUST state which principles they exercise or relax; a relaxed
   principle needs written justification in the spec before implementation starts.
+- A proposal's premise that a capability is "already specified and implemented"
+  MUST be verified from the user's vantage point, not the API's: behavior that
+  exists only through a path the user's surface cannot reach is not implemented
+  for the user, and the change MUST own growing that path or explicitly scope
+  it out as a flagged gap.
 - User-visible changes require documentation updates and a changelog entry in the
   same change.
 
@@ -100,4 +112,4 @@ constitution; PRs are reviewed against it per Principle V. Complexity that
 deviates from a principle MUST carry explicit justification in the governing
 spec.
 
-**Version**: 1.1.0 | **Ratified**: 2026-11-10 | **Last Amended**: 2026-11-17
+**Version**: 1.2.0 | **Ratified**: 2026-11-10 | **Last Amended**: 2026-12-08

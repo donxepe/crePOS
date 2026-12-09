@@ -2,6 +2,34 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Modified-line chain confirmed: picker, charge, snapshot, ticket, stock (6.2)
+
+- The chain a modified line travels through the kitchen is confirmed end to
+  end in `tests/integration/test_order_modifier_chain.py` (2 tests), driven
+  over the wire on the seeded Crêpe Classique (3.00 a plate, 20 a batch):
+  the intake picker offers exactly the dish's referenced **visible** options
+  with their signed deltas — `Extra cheese (+0.50)` and `No onions (+0.00)` —
+  and a hidden option is not offered; an order with the modified line charges
+  the delta, 3.00 + 0.50 = **3.50**, the selection recorded on the line with
+  its snapshotted delta; a later catalog edit reaches new orders only — the
+  option re-costed to +0.80 leaves that order at 3.50 with its 0.50 snapshot
+  while a newer order charges **3.80**; the fired order's ticket prints the
+  dish, its plate count and the selection with no money figure on it; and the
+  production run linked to the line deducts the option's consumption — the
+  Extra cheese row (0.020 kg per batch) books 1,000 mg of cheese for one plate
+  of a 20-plate batch on top of the recipe's own quarter-batch, leaving flour
+  9.950, milk 3.980, butter 1.990, sugar 0.995 and cheese 0.499.
+- The fixture is built entirely over the wire — the ingredient and its
+  receipt, the manager-gated catalog create and hide, the dish's group
+  reference, the order intake, the ticket page and the linked production run —
+  so what is proven is the flow the kitchen actually walks, with the manager
+  and the clerk on their own sessions.
+- No production code change: the chain (the picker's reference read, the
+  delta charge, the order-time snapshots, the ticket's selection lines, the
+  option-ingredient production deduction) shipped under tasks 1.x–5.x and the
+  archived order-modifiers work; 6.2 delivers the confirmation the task names
+  as an integration test covering charge, snapshot, ticket and stock.
+
 ## Recipe page: topping groups section (6.1)
 
 - The recipe editor (`/recipes/{id}`) grows a **Topping groups** section: every

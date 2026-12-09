@@ -22,6 +22,11 @@
       <nav>
         <a href="/stock"{% if page == "/stock" %} aria-current="page"{% endif %}>Stock</a>
         <a href="/recipes"{% if page == "/recipes" %} aria-current="page"{% endif %}>Recipes</a>
+        {% if user and user.role.value == "manager" %}
+          {# The catalog screen is manager territory end to end
+             (shared-topping-catalog 5.1, D5): a clerk is never offered it. #}
+          <a href="/catalog"{% if page == "/catalog" %} aria-current="page"{% endif %}>Catalog</a>
+        {% endif %}
         <a href="/production"{% if page == "/production" %} aria-current="page"{% endif %}>Production</a>
         <a href="/orders"{% if page == "/orders" %} aria-current="page"{% endif %}>Orders</a>
         <a href="/sales"{% if page == "/sales" %} aria-current="page"{% endif %}>Sales</a>

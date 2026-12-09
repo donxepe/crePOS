@@ -53,6 +53,24 @@
  *    stays the only write path (INV-1) and every figure is re-read from the
  *    database after the reload (FR-012).
  *
+ * 8. Catalog screen (shared-topping-catalog 5.1). Every `form.catalog` posts JSON
+ *    to the manager-gated `/api/modifier-groups…` endpoint that owns the operation
+ *    — group create, rename and hide, option create, edit and hide — so the page
+ *    has no second write path (INV-1). The payload is the endpoint's keys: scalar
+ *    fields by name, the whole-cent delta as a whole number (`NUMERIC_FIELDS`),
+ *    and the substitution check as the boolean the endpoint expects, present even
+ *    unticked so saving an option can clear the marker. After a write the page
+ *    reloads and re-reads the catalog from the database (FR-012).
+ *
+ * 9. Recipe page's topping groups (shared-topping-catalog 6.1). The editor's
+ *    "topping groups" section toggles which catalog groups a dish references:
+ *    every `form.recipe-groups` posts JSON to the reference endpoint that owns
+ *    the operation — attach posts `{modifier_group_id}` built from the form's
+ *    `data-group-id` (`groupReferencePayload`), detach carries the group id in
+ *    its URL and posts no fields. After a write the page reloads and re-reads
+ *    the dish from the database (FR-012), so the toggle and the picker cannot
+ *    disagree.
+ *
  * Markup hooks this script looks for (all of them existing contract hooks, §4;
  * `#stock-filter` and `#page-status` are the names `base.html` and `stock.html` use):
  *   - `form.movement-picker` / `form.edit-picker` (stock): one card each, an
@@ -72,6 +90,13 @@
  *   - `div.order-toppings[data-recipe-id]` inside `form.order-start` /
  *     `form.order-add` (intake-topping-picker): one hidden block per
  *     topping-bearing dish; the dish select swaps which block shows (D2)
+ *   - `form.catalog[action][data-method]` (change 5.1): the catalog screen's
+ *     forms — group create/rename/hide, option create/edit/hide — each posting
+ *     to the endpoint that owns its operation; the substitution check rides as
+ *     a boolean (`catalogPayload`)
+ *   - `form.recipe-groups[action][data-method][data-group-id?]` (change 6.1):
+ *     the recipe page's topping-group toggles — attach posts the group id its
+ *     `data-group-id` carries; detach carries it in its URL
  *   - `div.line` rows with `select[name=ingredient][data-unit on options]` and
  *     `input[name=quantity]`, plus `.add-line`, `.remove-line`, `.unit`, `#line-row`;
  *     a line may name a nested dish, whose `<optgroup data-kind="recipe">` this script
@@ -90,8 +115,9 @@
 
   const PENDING_PREFIX = "crepos-pending:";
   const NOTHING_RECORDED = "Nothing was recorded.";
-  // The production payload is the one endpoint whose keys are JSON numbers.
-  const NUMERIC_FIELDS = new Set(["recipe_id", "plates"]);
+  // Fields posted as JSON numbers: the production payload's ids and plate counts,
+  // and the catalog option's whole-cent price delta (change 5.1).
+  const NUMERIC_FIELDS = new Set(["recipe_id", "plates", "price_delta_cents"]);
   // Fields the sign-in page owns; they are posted as-is and never stored pending.
   const AUTH_FORMS = { login: "/auth/login", logout: "/auth/logout" };
 
@@ -424,6 +450,33 @@
     return scalarPayload(form);
   }
 
+  /**
+   * The catalog screen's bodies (shared-topping-catalog 5.1): the endpoint's keys
+   * are the form's field names, except `is_substitution`, which the endpoint wants
+   * as a boolean — the check rides it whether ticked or not, so saving an option
+   * can also clear the marker (an absent key would leave it untouched). The
+   * whole-cent delta is a JSON number via `NUMERIC_FIELDS`.
+   */
+  function catalogPayload(form) {
+    const payload = scalarPayload(form);
+    const substitution = form.elements.is_substitution;
+    if (substitution) payload.is_substitution = substitution.checked;
+    return payload;
+  }
+
+  /**
+   * The recipe page's topping-group toggle (shared-topping-catalog 6.1): the
+   * attach endpoint takes the group id in the body, so the form posts it as a
+   * whole number from its `data-group-id`; the detach endpoint takes it in the
+   * URL and names no fields, so its body stays empty.
+   */
+  function groupReferencePayload(form) {
+    if (form.classList.contains("recipe-group-attach")) {
+      return { modifier_group_id: Number(form.dataset.groupId) };
+    }
+    return {};
+  }
+
   /* --------------------------------------------------------- in-flight (FR-024) */
 
   function submitControls(form) {
@@ -490,7 +543,11 @@
         ? recipePayload(form)
         : form.classList.contains("order")
           ? orderPayload(form)
-          : scalarPayload(form);
+          : form.classList.contains("catalog")
+            ? catalogPayload(form)
+            : form.classList.contains("recipe-groups")
+              ? groupReferencePayload(form)
+              : scalarPayload(form);
     const auth = isAuthForm(form);
 
     setBusy(form, true);
@@ -665,6 +722,21 @@
       // Any order write (line edits, transition, cancel, comp, settle, intake):
       // the order section the page reloads to re-read is marked.
       return `section.order[data-order-id="${orderMatch[1]}"]`;
+    }
+    const catalogMatch = path.match(/^\/api\/modifier-groups\/(\d+)/);
+    if (catalogMatch) {
+      // Any catalog write (group create, rename, hide, option create, edit, hide):
+      // the group article the page reloads to re-read is marked. A brand-new group
+      // has no article yet; the flash simply finds nothing.
+      return `article.catalog-group[data-group-id="${catalogMatch[1]}"]`;
+    }
+    const groupRefMatch = path.match(/^\/api\/recipes\/(\d+)\/modifier-groups(?:\/(\d+))?$/);
+    if (groupRefMatch && form.classList.contains("recipe-groups")) {
+      // A topping toggle (attach or detach, 6.1): the group row the page reloads
+      // to re-read is marked. The detach form carries the group id in its URL;
+      // the attach form carries it in `data-group-id`.
+      const groupId = groupRefMatch[2] ?? form.dataset.groupId;
+      return groupId ? `article.topping-group[data-group-id="${groupId}"]` : null;
     }
     return null;
   }

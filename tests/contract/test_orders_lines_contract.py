@@ -137,8 +137,10 @@ def add_versionless_recipe(db_path: Path, name: str) -> int:
 
 
 def add_modifier_option(db_path: Path, recipe_name: str, name: str, price_delta_cents: int) -> int:
-    """One modifier option on the seeded dish's current version, written straight
-    to the database.
+    """One modifier option in a catalog group the dish references, written straight
+    to the database: the group is global and the recipe-level join carries the
+    reference — the shape the catalog endpoints create (the recipe save carries
+    group references, not inline definitions, 3.1).
 
     The modifier picker is not on the intake screen (6.1's scope), but the
     add-line endpoint carries `modifiers` for API fidelity with 5.1 — so the
@@ -149,7 +151,7 @@ def add_modifier_option(db_path: Path, recipe_name: str, name: str, price_delta_
     from app.db import build_engine, session_factory
     from app.models import create_schema
     from app.models.modifier import ModifierGroup, ModifierOption
-    from app.models.recipe import Recipe
+    from app.models.recipe import Recipe, RecipeModifierGroup
 
     engine = build_engine(db_path)
     create_schema(engine)
@@ -157,11 +159,12 @@ def add_modifier_option(db_path: Path, recipe_name: str, name: str, price_delta_
         with session_factory(engine)() as session:
             recipe = session.scalar(select(Recipe).where(Recipe.name == recipe_name))
             assert recipe is not None and recipe.current_version is not None
-            group = ModifierGroup(recipe_version_id=recipe.current_version.id, name="Extras")
+            group = ModifierGroup(name="Extras")
             session.add(group)
             session.flush()
             option = ModifierOption(modifier_group_id=group.id, name=name, price_delta_cents=price_delta_cents)
             session.add(option)
+            session.add(RecipeModifierGroup(recipe_id=recipe.id, modifier_group_id=group.id))
             session.commit()
             return option.id
     finally:

@@ -2,6 +2,330 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## End-to-end through the screens: the whole topping flow proved on the UI (7.1)
+
+- `tests/integration/test_shared_catalog_e2e.py` drives the whole feature
+  through the screens, per the constitution's Principle III user-vantage guard
+  (no API-only setup): the manager defines the Toppings and Milk groups on the
+  catalog screen (the group-new and option-new forms), attaches both to the
+  Crêpe Classique on the recipe page's Topping-groups toggle, and the clerk's
+  start form renders the picker — Dairy as an explicit +0.00 default beside the
+  paid Almond milk (+0.25, substitution) — before an order with Extra cheese,
+  Whipped cream and Almond milk charges 3.00 + 0.50 + 0.75 + 0.25 = 4.50.
+- The placed order keeps its order-time snapshot (the manager's later catalog
+  edit to +0.90 leaves it at 4.50 with its 0.50 delta), the fired ticket prints
+  the dish, one plate and the three selections with no money, and the
+  production screen's run deducts the recipe's exact shares for one plate of a
+  20-plate batch — Flour 9.950 kg, Milk 3.980 L, Butter 1.990 kg and Sugar
+  0.995 kg on hand.
+- Screen-gap note (the guard's "flag steps with no path"): an option's
+  ingredient consumption and a production run's order-line link have no screen
+  path — the catalog option form carries the name, the delta and the
+  substitution check only, and the run form the dish and the plates only — so
+  their deduction is proven at the wire by 6.2's chain test; this test's stock
+  proof is the recipe's own exact deduction through the production screen.
+
+## User guide: attaching groups to a dish and ordering with toppings and a milk (6.3)
+
+- The user guide documents the two flows this change lands: the recipe page's
+  **Topping groups** section (§4) — every catalog group listed in name order,
+  hidden entries badged, the Add/Remove toggle attaching or detaching the group
+  through the reference endpoints, any signed-in staff able to toggle — and
+  **ordering with a milk substitution** (§7): the Milk block beside the
+  toppings with Dairy (+0.00) as the explicit default, the paid alternative
+  adding its delta at intake, the line recording the substitution, the fired
+  ticket printing the selection, and the dairy default charging nothing.
+- §4's option-id dump now quotes the catalog the guide's walkthrough builds
+  (Banana, Whipped cream, Dairy, Almond milk for dairy), so the attach and
+  order examples' ids derive from it; the `/recipes` row of the page table
+  names the topping-groups section.
+- Verified by the guide's own standard: every quoted output was run against a
+  live server (`crepos serve`) on a freshly seeded database — the toggles driven
+  through the recipe page in a browser as the clerk (Add and Remove in both
+  directions, the page reloading to the opposite control), the intake picker
+  showing both blocks with signed deltas, the almond-milk order charging
+  3.00 + 12.00 + 0.25 = 15.25 with the substitution recorded on the line, the
+  dairy default charging 3.00 unchanged, the ticket printing the selection with
+  no money, and the settlement carrying 15.25.
+
+## Modified-line chain confirmed: picker, charge, snapshot, ticket, stock (6.2)
+
+- The chain a modified line travels through the kitchen is confirmed end to
+  end in `tests/integration/test_order_modifier_chain.py` (2 tests), driven
+  over the wire on the seeded Crêpe Classique (3.00 a plate, 20 a batch):
+  the intake picker offers exactly the dish's referenced **visible** options
+  with their signed deltas — `Extra cheese (+0.50)` and `No onions (+0.00)` —
+  and a hidden option is not offered; an order with the modified line charges
+  the delta, 3.00 + 0.50 = **3.50**, the selection recorded on the line with
+  its snapshotted delta; a later catalog edit reaches new orders only — the
+  option re-costed to +0.80 leaves that order at 3.50 with its 0.50 snapshot
+  while a newer order charges **3.80**; the fired order's ticket prints the
+  dish, its plate count and the selection with no money figure on it; and the
+  production run linked to the line deducts the option's consumption — the
+  Extra cheese row (0.020 kg per batch) books 1,000 mg of cheese for one plate
+  of a 20-plate batch on top of the recipe's own quarter-batch, leaving flour
+  9.950, milk 3.980, butter 1.990, sugar 0.995 and cheese 0.499.
+- The fixture is built entirely over the wire — the ingredient and its
+  receipt, the manager-gated catalog create and hide, the dish's group
+  reference, the order intake, the ticket page and the linked production run —
+  so what is proven is the flow the kitchen actually walks, with the manager
+  and the clerk on their own sessions.
+- No production code change: the chain (the picker's reference read, the
+  delta charge, the order-time snapshots, the ticket's selection lines, the
+  option-ingredient production deduction) shipped under tasks 1.x–5.x and the
+  archived order-modifiers work; 6.2 delivers the confirmation the task names
+  as an integration test covering charge, snapshot, ticket and stock.
+
+## Recipe page: topping groups section (6.1)
+
+- The recipe editor (`/recipes/{id}`) grows a **Topping groups** section: every
+  catalog group in name order — hidden entries included, badged "hidden" (D4) —
+  with its visible option count and whether this dish references it, and a toggle
+  that attaches or detaches the group. The section says so in words when no
+  catalog group exists yet, and its note states what the design promises: the
+  reference belongs to the dish, not its version (a price or lines save never
+  strips toppings, D2/D5), and a hidden group offers nothing until shown again.
+- Every toggle is a form posting JSON to the reference endpoint that owns the
+  operation (`POST`/`DELETE /api/recipes/{id}/modifier-groups`, 2.2) — attach posts
+  the group id its `data-group-id` carries, detach carries it in its URL — so the
+  page has no second write path (INV-1) and reloads after every write to re-read
+  the dish from the database (FR-012). The toggle's gate is the recipe save's own:
+  any signed-in staff member may attach or detach, while the catalog entries
+  themselves stay manager territory.
+- `/static/app.js` gained the group-reference payload builder
+  (`groupReferencePayload`) and the flash micro-feedback for the toggled group's
+  row; `app.css` gives the section's rows the catalog screen's card layout.
+- Verified in `tests/integration/test_recipe_topping_groups_ui.py` (5 tests): the
+  editor lists the catalog in name order with each group's reference state,
+  toggling a group on the page changes `recipe_toppings` and the intake picker
+  offers the group's options with signed deltas, toggling off drops them both, a
+  hidden group stays listed badged but offers nothing, and a clerk can toggle too.
+  The whole suite (909 tests) and `ruff check src tests` are green, and the toggle
+  was driven through the screen in a browser against a running instance: the Add
+  control posts the reference, the page reloads to the Remove control, the intake
+  picker offers the group's options, and detaching drops them again.
+
+## User guide: managing the topping/substitution catalog (5.2)
+
+- The user guide grows a **The topping catalog** section — new §5, between
+  Recipes and Production — documenting the manager-only `/catalog` screen as a
+  walkthrough that runs as written: what the listing shows (signed deltas,
+  substitution markers, hidden badges, the dishes that reference each group),
+  the manager prerequisite, and every control — create, rename, add options,
+  edit in place, soft-hide — plus the clerk refusal. The guide's screens renumber
+  (§6–§12), with the contents list, the page table, the §4 catalog paragraph and
+  the endpoint-reference intro updated to match.
+- The guide's own standard holds: every quoted output was run against a live
+  server (`crepos serve`) on a freshly seeded database, and the screen was driven
+  in a browser over the same instance — the manager listing and create, rename,
+  add, edit and hide through the screen's own forms (hidden badge and gone Hide
+  control included), and the clerk's manager-only nav and refusal page, all as
+  documented.
+
+## Manager catalog screen: list, create, edit, and hide groups and options (5.1)
+
+- `GET /catalog` is the manager-only screen that curates the shared
+  customization catalog (shared-topping-catalog 5.1, D5): every catalog group
+  with its options — hidden entries included, badged "hidden" — each option's
+  signed price delta, its substitution marker, what it consumes, and the dishes
+  that reference it, so a manager sees what an edit will reach. Every edit is
+  labelled as applying live to every referencing dish for new orders.
+- Every control is a form posting JSON to the manager-gated endpoint that owns
+  the operation (`/api/modifier-groups…`, 2.1) — group create, rename and hide,
+  option create, edit and hide — so the page has no second write path (INV-1),
+  and reloads after every write to re-read the catalog from the database.
+  `/static/app.js` gained the catalog payload builder: the whole-cent delta
+  rides as a whole number and the substitution check as a boolean, present even
+  unticked so saving an option can clear the marker.
+- The screen is manager territory end to end: a clerk navigating here gets a
+  page stating the refusal in words and linking back, and an API-shaped request
+  keeps the endpoints' own `VALIDATION_ERROR` refusal — built by the same
+  `manager_refusal` the endpoints raise. The nav link is manager-only, so a
+  clerk is never offered the screen.
+- Hiding is soft and proven through both screens: a hidden option or group drops
+  out of the order-intake picker for new orders while it stays listed in the
+  catalog, badged hidden, and its database row is untouched.
+- Verified in `tests/integration/test_catalog_ui.py` (11 tests): the gate
+  (anonymous redirect, clerk refusal page and envelope, manager-only nav link),
+  the listing (state, signed deltas, consumption, referenced dishes), CRUD
+  through the rendered forms' own actions, and the soft-hide proofs — the picker
+  drops the hidden entry, the catalog keeps it, the row stays. The full suite
+  (904 tests) and `ruff check src tests` are green; a browser pass over a
+  running instance drove the same walk: create, edit, hide from the screen, the
+  picker and the clerk refusal as documented.
+
+## Recipe save: version fields append a new version, group references upsert in place (3.1)
+
+- The recipe save is split (shared-topping-catalog D5): price and lines still
+  append version N+1 (INV-3), and the save's new `modifier_groups` field — the
+  catalog group ids the dish references — upserts them into the recipe-level
+  join in place: an id the dish does not reference yet is attached, one it
+  already references is left alone, and a save never strips a reference, so the
+  carry-forward trap stays fixed. A save writes no modifier definitions of its
+  own; the inline `modifiers` payload is removed and refused by name.
+- Intake selection follows the references: a line can only select the options of
+  the groups its dish references — the same set the intake picker renders from
+  (`recipe_toppings`) — and hidden entries drop out of new orders (D4). The
+  version-pinned rule is gone with the immutable-per-version requirement it
+  operationalized; order lines still snapshot the delta at intake (INV-5), so
+  history is unaffected by later catalog edits.
+- An unknown group id in the save is a `NOT_FOUND` naming it; a non-whole id or
+  a non-list is refused in the request's own terms, and the save's transaction
+  rolls back — no version appended, no reference written.
+- Verified in `tests/integration/test_dish_group_references.py` (a version save
+  appends a version and leaves the references untouched; the save upserts in
+  place and never strips), `tests/contract/test_recipes_contract.py` (the save
+  carries references; bad references and the removed `modifiers` field are
+  refused, writing nothing), and the intake, ticket, flow, production, and
+  order-modifiers suites rewired to the catalog fixture. The full suite (890
+  tests) and `ruff check src tests` are green.
+- The user guide's recipe section now documents `modifier_groups`, and the
+  order section's selection rule follows the references.
+
+## Dish group references: attach and detach catalog groups to dishes (2.2)
+
+- Dishes reference catalog groups over the API (shared-topping-catalog D2/D5):
+  `POST /api/recipes/{id}/modifier-groups` (`{modifier_group_id}`) attaches a
+  group — the dish immediately offers its visible options through the same
+  `recipe_toppings` the intake picker renders from — and
+  `DELETE /api/recipes/{id}/modifier-groups/{group_id}` detaches it. Both
+  answer with the dish's reference set in group order: `{"recipe_id": ...,
+  "modifier_groups": [{"id", "name", "hidden"}]}`.
+- The reference is recipe-level and mutable, outside the immutable version:
+  saving a recipe again — a new price, new lines, even an inline `modifiers`
+  snapshot — appends a version and cannot touch the join, so a save can never
+  strip the dish's toppings; the carry-forward trap stays fixed until the
+  recipe-save upsert (3.1) lands.
+- Attaching is refused when the dish already references the group
+  (`VALIDATION_ERROR` naming the dish and the group, the UNIQUE constraint
+  being the second line of defence); detaching is idempotent — a group the
+  dish never referenced is still success, the reference simply is not there
+  to remove. An unknown recipe or group is a `NOT_FOUND`, an unknown payload
+  field is refused by name, and a non-whole `modifier_group_id` is refused in
+  the request's own terms.
+- The gate is the recipe save's own: any signed-in staff member may attach or
+  detach — the catalog entries are manager territory (2.1), the dish's
+  references are the recipe screen's.
+- Verified in `tests/integration/test_dish_group_references.py` (9 tests):
+  attaching makes the group's options appear in `recipe_toppings` with signed
+  deltas, a version save leaves the references untouched (the inline snapshot
+  feeds nothing), detaching drops the group from the picker and is idempotent,
+  duplicate attaches are refused, unknown ids are 404s, unknown fields and
+  non-whole ids are refused, a dish can reference more than one group, and any
+  staff member may manage references. The full suite (896 tests) and
+  `ruff check src tests` are green.
+- The endpoint reference now lists the two endpoints. In the product flow the
+  join gains its screen toggle with the recipe page (6.1).
+
+## Manager-gated catalog endpoints: create, edit, and soft-hide groups and options (2.1)
+
+- Managers shape the customization catalog over the API (D3): under
+  `/api/modifier-groups` a manager creates a group (`{name}`), renames it, and
+  soft-hides it, and adds an option (`{name, price_delta_cents, ingredients?,
+  is_substitution?}`), edits an option's name, whole-cent delta, substitution
+  flag, or consumption rows, and soft-hides an option. Every endpoint is
+  manager-gated — a clerk is refused with `VALIDATION_ERROR`, "managing the
+  customization catalog requires a manager" — and a refused request changes
+  nothing.
+- The catalog is global (D1), so edits are live: a renamed group, a new delta, or
+  a new option reaches every dish that references it for new orders, read through
+  the same `recipe_toppings` the picker renders from, with no dish edit. Option
+  consumption rows resolve through the recipe save's own converter — an unknown
+  ingredient is a `NOT_FOUND` naming it — and `ingredients` replaces wholesale,
+  an empty list clearing them.
+- Nothing is ever deleted (D4): hide is a soft flag — a hidden group drops out
+  whole and a hidden option drops out of its group, so the picker stops offering
+  them for new orders while the rows themselves stay in the database.
+- Refusals follow the envelope: unknown fields are named in the message,
+  duplicate group names and duplicate option names within a group are refused,
+  an empty edit is refused, and an unknown group or option id is a `NOT_FOUND`.
+  The endpoint reference and the refusal table in the user guide now list the
+  catalog endpoints and the manager gate.
+- Verified in `tests/integration/test_modifier_catalog.py`: manager
+  create/edit/hide at the HTTP boundary, live edits read back through
+  `recipe_toppings`, soft-hide semantics (the row stays, the picker drops it),
+  the clerk refusal at every endpoint, unique names, whole-cent deltas, wholesale
+  ingredient replacement, and the validation and 404 refusals. The documented
+  calls were proven with curl against a seeded server — every endpoint above,
+  the clerk refusal, and the hidden rows staying in the database. The full suite
+  (887 tests) and `ruff check src tests` are green.
+- In the product flow the dish↔group join is still written only by tests and
+  fixtures until the dish-reference endpoint (2.2) and the recipe-save upsert
+  (3.1) land.
+
+## The intake picker follows the groups a dish references, visible-only (1.2)
+
+- `recipe_toppings` now reads the catalog a dish references, not the version it
+  snapshots (shared-topping-catalog D3): the read joins `recipe_modifier_group`
+  — the recipe-level join a dish uses to reference the groups it offers (D2) —
+  instead of the version's modifier groups. A version's snapshot rows feed
+  nothing: the save path still writes them until the recipe-save rewire (3.1),
+  but the picker no longer reads them.
+- The soft-hide takes effect here (D4): a hidden group drops out whole and a
+  hidden option drops out of its group, so the picker offers exactly what the
+  catalog currently shows for new orders; order lines keep their order-time
+  snapshots, so history stays correct. A referenced group whose options are all
+  hidden offers none, and a dish that references no group offers nothing and
+  appears under no key — the spec's "dish without referenced groups offers no
+  customizations".
+- The read's shape is unchanged (intake-topping-picker D1): keyed by recipe id,
+  each dish's groups with their options — id, name, and the signed money-string
+  delta ("+10.00", "+0.00", "-0.50") — in dish-name, group, option order, so the
+  intake screen renders exactly what it rendered before, fed by references
+  instead of versions. `src/app/ui/orders.py`'s header now describes the read it
+  feeds.
+- Verified in `tests/unit/test_recipe_toppings.py`: a dish referencing a group
+  returns its options with signed deltas; a hidden group or option is excluded —
+  including a group whose options are all hidden; a dish with no references
+  returns nothing; a version snapshot alone no longer feeds the picker; and two
+  dishes referencing the same group each offer it (the catalog is defined once,
+  referenced many). The intake integration fixture now references its group
+  through the join, so the picker still renders for it. The full suite and
+  `ruff check src tests` are green.
+- In the product flow, nothing writes the join until the dish-reference API
+  (2.2) and the recipe-save upsert (3.1) land, so a dish saved today references
+  no group and offers nothing — the integration fixture writes the reference
+  directly, and 6.2 re-verifies the picker flow end to end.
+
+## Global modifier catalog, soft-hide flags, and the dish-reference join (`hidden`, `recipe_modifier_group`) (1.1)
+
+- `src/app/models/modifier.py` detaches the catalog from recipe versions
+  (shared-topping-catalog D1): `ModifierGroup.recipe_version_id` becomes the
+  nullable legacy anchor of the per-version snapshot the catalog replaced
+  (order-modifiers D6) — the catalog never reads it, a global group leaves it
+  null, and the save path that still snapshots groups onto versions keeps
+  writing it until the recipe-save rewire (3.1). Both catalog tables gain
+  `hidden` (D4): the soft-hide flag — a hidden group or option drops out of new
+  orders without being deleted, and the order lines that selected it keep their
+  order-time snapshots, so history stays correct without per-version
+  immutability.
+- `src/app/models/recipe.py` adds `RecipeModifierGroup(recipe_id,
+  modifier_group_id)` (D2): the recipe-level join a dish uses to reference the
+  catalog groups it offers. It is mutable and lives outside the immutable
+  version, so a version save (price/lines) appends a new version and cannot
+  touch these rows — editing a recipe can never silently strip its toppings,
+  the carry-forward trap stays fixed. One reference of a group per dish: the
+  UNIQUE constraint refuses a duplicate, as every other entity's does.
+- The entities are registered in `app.models`, so `create_schema` builds
+  `recipe_modifier_group` additively — an existing database gains it on the
+  next run and a second run changes nothing. `_migrate_modifiers` gains the two
+  `hidden` columns for an existing kitchen, idempotent and `NOT NULL DEFAULT 0`,
+  so every catalog entry a shipped kitchen already carries reads back visible
+  and ordinary; `recipe_version_id` keeps its NOT NULL on an existing table —
+  SQLite cannot drop it in place, and production carries zero modifier rows, so
+  the detach is a manual schema step there (design Migration Plan).
+- Verified in `tests/unit/test_modifier_schema.py`: a fresh database gets the
+  global catalog shape — the join, the soft-hide flags on both tables, and the
+  detached, nullable version anchor; a global group needs no version and a dish
+  references it through the join; and a duplicate group reference is refused
+  with nothing stored. `tests/unit/test_order_modifiers.py` pins the migration:
+  an existing kitchen gains both `hidden` flags with its rows intact, and a
+  second run changes nothing.
+- RED by design: nothing reads the join or the hidden flags yet — the
+  `recipe_toppings` rewire (1.2), the catalog API (2.1), the dish references
+  (2.2), and the recipe-save rewire (3.1) come later; the full suite (865
+  tests) and `ruff check src tests` are green.
+
 ## The order intake screen offers toppings as checkable checkboxes (1.4)
 
 - Choosing a dish on the **Start an order** or **Add a line** form now reveals

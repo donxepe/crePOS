@@ -13,6 +13,12 @@
   Nesting (feature 004) is carried by the picker's `<optgroup data-kind="ingredient|recipe">`
   rather than by a new option attribute, so every existing option markup is unchanged.
 
+  The topping-groups section (shared-topping-catalog 6.1) posts its toggles as
+  `form.recipe-groups[action][data-method][data-group-id?]` — attach carries the
+  group id in `data-group-id`, detach in its URL — so the reference endpoints
+  (2.2) stay the only write path (INV-1), and the page reloads after every write
+  to re-read the dish (FR-012).
+
   Every markup hook the integration tests parse is kept identical in meaning
   (contracts/pages.md §4): `tr.dish[data-recipe-id]` with `td.count`/`td.money`,
   `article.version.is-current[data-version]` with its figures line and
@@ -141,6 +147,57 @@
         </button>
         <p class="recipe-status" role="status" hidden></p>
       </form>
+    </section>
+
+    {# Topping groups (shared-topping-catalog 6.1): the dish's reference set (D2),
+       toggled through the reference endpoints (2.2) — attach posts the group id
+       its `data-group-id` carries, detach carries it in the URL, both via
+       /static/app.js, so the page has no second write path (INV-1). The whole
+       catalog is listed, hidden entries badged (D4: the soft-hide retains the
+       data, and a dish may still reference a group that is hidden now); the
+       reference belongs to the dish, not to its version, so a version save can
+       never strip toppings (D5). #}
+    <section class="editor topping-groups">
+      <h2>Topping groups</h2>
+      <p class="empty">
+        A dish offers the catalog groups it references; the order-intake picker shows
+        their visible options. Toggling a group here adds or removes it from this dish
+        for new orders. The reference belongs to the dish, not to its version, so
+        saving a price or ingredient lines never strips toppings — and a hidden group
+        offers nothing until it is shown again. Manage the groups and their options on
+        the catalog screen.
+      </p>
+      {% for group in topping_groups %}
+        <article class="topping-group{% if group.hidden %} is-hidden{% endif %}" data-group-id="{{ group.id }}">
+          <h3>
+            {{ group.name }}
+            {% if group.hidden %}<span class="badge hidden">hidden</span>{% endif %}
+          </h3>
+          <p class="meta">
+            {% if group.hidden %}
+              Hidden — its options are not offered to new orders.
+            {% elif group.option_count %}
+              {{ group.option_count }} option(s).
+            {% else %}
+              No options yet.
+            {% endif %}
+            {% if group.referenced %} This dish references it.{% else %} This dish does not reference it.{% endif %}
+          </p>
+          {% if group.referenced %}
+            <form class="recipe-groups recipe-group-detach" action="/api/recipes/{{ recipe.id }}/modifier-groups/{{ group.id }}" data-method="DELETE">
+              <button type="submit" class="ghost">Remove {{ group.name }} from this dish</button>
+              <p class="recipe-status" role="status" hidden></p>
+            </form>
+          {% else %}
+            <form class="recipe-groups recipe-group-attach" action="/api/recipes/{{ recipe.id }}/modifier-groups" data-method="POST" data-group-id="{{ group.id }}">
+              <button type="submit">Add {{ group.name }} to this dish</button>
+              <p class="recipe-status" role="status" hidden></p>
+            </form>
+          {% endif %}
+        </article>
+      {% else %}
+        <p class="empty">No catalog groups yet — a manager defines them on the catalog screen.</p>
+      {% endfor %}
     </section>
 
     <h2>Version history</h2>

@@ -8,6 +8,12 @@ SC-004 asks for (a dish from an empty catalog to production-ready in under ten
 minutes, "with no developer contact") is on these two screens: there is no step that
 needs a developer, a config file or a restart.
 
+The editor also carries the dish's **topping groups** section (shared-topping-catalog
+6.1): every catalog group in name order, badged hidden when it is (D4), with its
+visible option count and whether this dish references it (D2), and a toggle that
+attaches or detaches the group through the reference endpoints (2.2) — the same
+join `recipe_toppings` follows, so the toggle and the intake picker cannot disagree.
+
 Both forms post JSON straight to `POST /api/recipes` and `PUT /api/recipes/{recipe_id}`
 via the shared `/static/app.js`, so the page has no second write path (INV-1):
 saving from the screen runs `services/recipes.py::save_version`, which appends a
@@ -41,7 +47,14 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.auth import get_session
 from app.errors import NOT_FOUND, DomainError
-from app.models import Recipe, RecipeLine, RecipeVersion, utc_now
+from app.models import (
+    ModifierGroup,
+    Recipe,
+    RecipeLine,
+    RecipeModifierGroup,
+    RecipeVersion,
+    utc_now,
+)
 from app.services.costing import price_at, version_cost
 from app.services.recipes import recipe_header, version_summary
 from app.services.stock import list_stock
@@ -146,6 +159,40 @@ def version_history(session: Session, recipe: Recipe) -> list[dict[str, object]]
     ]
 
 
+def topping_group_options(session: Session, recipe: Recipe) -> list[dict[str, object]]:
+    """Every catalog group in name order, with what the recipe page's toggle needs.
+
+    The section lists the whole catalog — hidden entries included, badged the way
+    the catalog screen lists them (D4: the soft-hide retains the data, and a dish
+    may still reference a group that is hidden now) — each with its name, its
+    hidden flag, how many options it visibly offers, and whether this dish
+    references it (D2). The page computes nothing: these are the stored rows the
+    reference endpoints (2.2) read and write, and the same join `recipe_toppings`
+    follows, so the toggle and the intake picker cannot disagree.
+    """
+    groups = session.execute(
+        select(ModifierGroup)
+        .where(ModifierGroup.recipe_version_id.is_(None))
+        .order_by(ModifierGroup.name)
+        .options(selectinload(ModifierGroup.options))
+    ).scalars()
+    referenced_ids = set(
+        session.execute(
+            select(RecipeModifierGroup.modifier_group_id).where(RecipeModifierGroup.recipe_id == recipe.id)
+        ).scalars()
+    )
+    return [
+        {
+            "id": group.id,
+            "name": group.name,
+            "hidden": group.hidden,
+            "referenced": group.id in referenced_ids,
+            "option_count": sum(1 for option in group.options if not option.hidden),
+        }
+        for group in groups
+    ]
+
+
 def _loaded_recipes(session: Session) -> list[Recipe]:
     return list(
         session.execute(
@@ -207,6 +254,7 @@ def create_recipes_ui_router() -> APIRouter:
                 "history": version_history(session, recipe),
                 "ingredients": ingredient_options(session),
                 "nested_dishes": recipe_options(session),
+                "topping_groups": topping_group_options(session, recipe),
             },
         )
 

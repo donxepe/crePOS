@@ -89,9 +89,10 @@ recorded line. The deltas join the line's charge per plate:
 `line_total_cents` is `(unit_price_cents + Σ deltas) × plates`, which is why a
 +50-cent option raises the charged total and a zero-delta option — "No onions"
 — leaves it unchanged, and why a comped line zeroes the whole charge including
-its extras (3.5). An option must be a modifier of the version the line pins:
-the customizations a dish's version offers are the only ones the line can
-select (D6).
+its extras (3.5). An option must be one the dish offers right now: a line can
+only select the options of the groups its dish references (D2/D3) — the same
+set the intake picker renders from — and hidden entries drop out of new orders
+(D4).
 
 Intake starts the order in `received` (D2) and appends no `OrderEvent`;
 edits likewise append none. The log records transitions: `transition_order`
@@ -136,7 +137,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.db import begin_immediate
 from app.errors import NOT_FOUND, VALIDATION_ERROR, DomainError
 from app.models import utc_now
-from app.models.modifier import ModifierOption
+from app.models.modifier import ModifierGroup, ModifierOption
 from app.models.order import (
     Order,
     OrderChannel,
@@ -145,7 +146,7 @@ from app.models.order import (
     OrderLineModifier,
     OrderStatus,
 )
-from app.models.recipe import Recipe, RecipeVersion
+from app.models.recipe import Recipe, RecipeModifierGroup, RecipeVersion
 from app.models.sale import PaymentMethod, Sale
 from app.models.user import User, UserRole
 from app.times import format_timestamp
@@ -249,7 +250,7 @@ def _parse_lines(lines: object) -> list[tuple[int, int, list[int]]]:
     `plates >= 1` (research R3: a plate is the smallest division of a dish).
     A line may carry `modifiers` (5.1) — the ids of the modifier options the
     customer selected; shape and whole-numberness are checked here, while
-    whether each option exists and is a modifier of the dish's version is
+    whether each option exists and is one the dish offers is
     resolved inside the transaction, like a line's recipe id. An empty order
     is refused — an order that sells nothing is not an order — and a malformed
     line is refused by position, so the clerk sees which tap went wrong.
@@ -280,7 +281,7 @@ def _parse_modifier_ids(value: object, *, name: str) -> list[int]:
     `modifiers` is a list of whole-number `modifier_option_id`s >= 1 (5.1):
     the options the customer selected for this dish. A line with none simply
     carries none. Shape and whole-numberness are checked here; whether each
-    option exists and is a modifier of the dish's version is resolved inside
+    option exists and is one the dish offers is resolved inside
     the transaction, like a line's recipe id.
     """
     if value is None:
@@ -326,6 +327,22 @@ def _resolve_priced_version(session: Session, recipe_id: object) -> RecipeVersio
     return version
 
 
+def _offered_option_ids(session: Session, recipe_id: int) -> set[int]:
+    """The option ids the dish offers right now: the visible options of its
+    referenced, visible groups (shared-topping-catalog D2/D3/D4) — the same set
+    `recipe_toppings` returns and the intake picker renders from, so a line can
+    only select what the screen presented."""
+    return set(
+        session.scalars(
+            select(ModifierOption.id)
+            .join(ModifierGroup, ModifierOption.modifier_group_id == ModifierGroup.id)
+            .join(RecipeModifierGroup, RecipeModifierGroup.modifier_group_id == ModifierGroup.id)
+            .where(RecipeModifierGroup.recipe_id == recipe_id)
+            .where(ModifierGroup.hidden.is_(False), ModifierOption.hidden.is_(False))
+        )
+    )
+
+
 def _resolve_selections(
     session: Session,
     version: RecipeVersion,
@@ -335,27 +352,28 @@ def _resolve_selections(
 ) -> list[tuple[ModifierOption, int]]:
     """The selected option ids as `(option, snapshotted delta)` pairs, or the refusal.
 
-    Every option must exist and be a modifier of the version the line pins
-    (D6): an option belongs to the group its version was saved with, and a
-    line can only select the customizations its dish's version offers — an
-    option of another dish, or of an earlier version of the same dish, is not
-    this line's to select. The delta is read here and snapshotted onto the
-    selection row, so a later change to the option can never rewrite the
-    recorded line (INV-5). The same option twice on one line is refused: a
+    Every option must exist and be one the dish offers right now (D2/D3): a line
+    can only select the options of the groups its dish references — the same set
+    the intake picker renders from — and a hidden entry drops out of new orders
+    (D4), so an option of a group the dish does not reference, or one the catalog
+    hides, is not this line's to select. The delta is read here and snapshotted
+    onto the selection row, so a later change to the option can never rewrite
+    the recorded line (INV-5). The same option twice on one line is refused: a
     selection is a choice, not a quantity.
     """
+    offered = _offered_option_ids(session, version.recipe_id)
     resolved: list[tuple[ModifierOption, int]] = []
     seen: set[int] = set()
     for option_id in option_ids:
         option = session.get(ModifierOption, option_id)
         if option is None:
             raise DomainError(NOT_FOUND, f"modifier option {option_id} does not exist")
-        if option.group.recipe_version_id != version.id:
+        if option_id not in offered:
             raise DomainError(
                 NOT_FOUND,
-                f"{line_name} selects modifier option {option_id} ({option.name}), which is not a modifier of "
-                f"recipe {version.recipe_id} version {version.version} — a line can only select the modifiers "
-                "its dish's version offers",
+                f"{line_name} selects modifier option {option_id} ({option.name}), which recipe "
+                f"{version.recipe_id} does not offer — a line can only select the options of the "
+                "groups its dish references",
             )
         if option_id in seen:
             raise DomainError(
@@ -578,7 +596,7 @@ def intake_order(session: Session, channel: object, lines: object, *, user_id: i
     unknown channel (400, naming the allowed set), empty or malformed lines or
     a plate count below one (400), an unknown dish (404), a dish with no saved
     version (404, naming the dish), an unknown modifier option (404), an
-    option that is not a modifier of the dish's version (404), the same option
+    option the dish does not offer (404), the same option
     selected twice on one line (400), selections that drive the line's charge
     below zero (400), or an unknown staff account (400, FR-003).
     """
@@ -665,7 +683,7 @@ def add_order_line(
     a whole number >= 1 (400), the order does not exist (404), the order has
     left the edit window (400, naming it), the dish is unknown (404), the dish
     has no saved version (404, naming the dish), a modifier option is unknown
-    or not a modifier of the dish's version (404), the same option is selected
+    or not one the dish offers (404), the same option is selected
     twice (400), or the selections drive the line's charge below zero (400).
     """
     parsed_recipe_id = _whole_number("recipe_id", recipe_id, minimum=1)

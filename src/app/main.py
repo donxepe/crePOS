@@ -48,6 +48,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.staticfiles import StaticFiles
 
 from app.api.ingredients import create_ingredients_router
+from app.api.modifiers import create_modifiers_router
 from app.api.orders import create_orders_router
 from app.api.prices import create_prices_router
 from app.api.production import create_production_router
@@ -60,6 +61,7 @@ from app.errors import DomainError, envelope
 from app.models import create_schema
 from app.services.stock import list_stock
 from app.services.summaries import stock_valuation
+from app.ui.catalog import create_catalog_ui_router
 from app.ui.layout import add_page_auth, render_page
 from app.ui.orders import create_orders_ui_router
 from app.ui.production import create_production_ui_router
@@ -228,6 +230,7 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
     app.include_router(create_ingredients_router())
     app.include_router(create_prices_router())
     app.include_router(create_recipes_router())
+    app.include_router(create_modifiers_router())
     app.include_router(create_production_router())
     app.include_router(create_orders_router())
     app.include_router(create_sales_router())
@@ -238,6 +241,7 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
     app.include_router(create_orders_ui_router())
     app.include_router(create_sales_ui_router())
     app.include_router(create_reports_ui_router())
+    app.include_router(create_catalog_ui_router())
     # The shared stylesheet and script (research R9: Starlette is vendored by
     # FastAPI, so this mount adds no dependency).
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")

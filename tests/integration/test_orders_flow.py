@@ -43,7 +43,8 @@ from app.cli import seed_demo
 from app.db import build_engine, session_factory
 from app.main import create_app
 from app.models import create_schema
-from app.models.recipe import Recipe, RecipeVersion
+from app.models.modifier import ModifierGroup, ModifierOption
+from app.models.recipe import Recipe, RecipeModifierGroup, RecipeVersion
 from app.models.sale import Sale
 from app.models.user import User, UserRole, hash_password
 
@@ -137,11 +138,11 @@ def _seeded_crepe(client: TestClient) -> dict:
 
 
 def _dish_with_modifiers(client: TestClient, db_path: Path) -> tuple[int, dict[str, int]]:
-    """Create the flow dish over the API (the recipe save carries modifiers,
-    2.1) at 4.00/plate with a paid option, a free one, and a substitution,
-    and return its recipe id with the option ids by name — read from the
-    rows the save wrote, the recipe-contract precedent (the catalog read
-    shapes do not render modifiers)."""
+    """Create the flow dish over the API at 4.00/plate with a paid option, a free
+    one, and a substitution, and return its recipe id with the option ids by
+    name — the options are catalog rows the dish references through the join (the
+    recipe save carries group references, not inline definitions, 3.1), the
+    manager-account precedent: the read shapes do not render modifiers."""
     response = client.post(
         "/api/recipes",
         json={
@@ -150,16 +151,6 @@ def _dish_with_modifiers(client: TestClient, db_path: Path) -> tuple[int, dict[s
             "selling_price": "4.00",
             "lines": [
                 {"ingredient_id": _seeded_crepe(client)["lines"][0]["ingredient_id"], "quantity_per_batch": "0.200"}
-            ],
-            "modifiers": [
-                {
-                    "name": "Extras",
-                    "options": [
-                        {"name": "Extra cheese", "price_delta_cents": 50},
-                        {"name": "No onions", "price_delta_cents": 0},
-                        {"name": "Almond milk for dairy", "price_delta_cents": 25, "is_substitution": True},
-                    ],
-                }
             ],
         },
         headers=ORIGIN,
@@ -170,7 +161,28 @@ def _dish_with_modifiers(client: TestClient, db_path: Path) -> tuple[int, dict[s
         assert recipe is not None, "the save did not create the dish"
         version = db.scalar(select(RecipeVersion).where(RecipeVersion.recipe_id == recipe.id))
         assert version is not None, "the save did not create the version"
-        return recipe.id, {option.name: option.id for group in version.modifier_groups for option in group.options}
+        group = ModifierGroup(name="Extras")
+        db.add(group)
+        db.flush()
+        for option_name, delta_cents, is_substitution in (
+            ("Extra cheese", 50, False),
+            ("No onions", 0, False),
+            ("Almond milk for dairy", 25, True),
+        ):
+            db.add(
+                ModifierOption(
+                    modifier_group_id=group.id,
+                    name=option_name,
+                    price_delta_cents=delta_cents,
+                    is_substitution=is_substitution,
+                )
+            )
+        db.add(RecipeModifierGroup(recipe_id=recipe.id, modifier_group_id=group.id))
+        db.commit()
+        rows = db.execute(
+            select(ModifierOption.name, ModifierOption.id).where(ModifierOption.modifier_group_id == group.id)
+        ).all()
+        return recipe.id, {name: option_id for name, option_id in rows}
 
 
 def intake(client: TestClient, lines: list[dict]) -> dict:

@@ -366,6 +366,8 @@ select {
 .editor,
 article.run,
 article.version,
+article.catalog-group,
+article.topping-group,
 .totals .figure {
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -420,13 +422,24 @@ article.run p.meta strong {
   color: var(--badge-warn-text);
 }
 
+.badge.hidden,
+.badge.substitution {
+  /* The catalog screen's markers (change 5.1): a hidden entry and a substitution
+     are informational states, not warnings — a quiet badge, with the badge text
+     itself as the cue (FR-019's non-colour rule). */
+  background: var(--surface-alt);
+  color: var(--muted);
+}
+
 /* ------------------------------------------------------------------ forms */
 form.movement-picker,
 form.edit-picker,
 form.production,
 form.recipe,
 form.window,
-form.new-ingredient {
+form.new-ingredient,
+form.catalog,
+form.recipe-groups {
   display: flex;
   flex-wrap: wrap;
   gap: 0.75rem;
@@ -502,7 +515,8 @@ form.edit-picker label:has(select) {
 .movement-status,
 .edit-status,
 .production-status,
-.recipe-status {
+.recipe-status,
+.catalog-status {
   margin: 0.4rem 0 0;
   font-size: 0.9rem;
   min-height: 1.3em; /* refusal text has a home at 360 px (contracts §6) */
@@ -512,7 +526,8 @@ form.edit-picker label:has(select) {
 .movement-status.error,
 .edit-status.error,
 .production-status.error,
-.recipe-status.error {
+.recipe-status.error,
+.catalog-status.error {
   color: var(--danger);
 }
 
@@ -520,7 +535,8 @@ form.edit-picker label:has(select) {
 .movement-status.ok,
 .edit-status.ok,
 .production-status.ok,
-.recipe-status.ok {
+.recipe-status.ok,
+.catalog-status.ok {
   color: var(--success);
 }
 
@@ -747,6 +763,57 @@ button.order-remove {
   /* The selected modifier options, printed after the dish name as the
      kitchen ticket reads them. */
   color: var(--muted);
+}
+
+/* ------------------------------------------------------- catalog screen */
+/* Change 5.1: the manager's customization catalog. One card per group, its
+   options printed as rows carrying the signed delta the picker prints, and the
+   group's controls — rename, add option, hide — wrapping below them. */
+
+ul.catalog-options {
+  list-style: none;
+  margin: 0.6rem 0 0;
+  padding: 0;
+}
+
+ul.catalog-options li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.5rem;
+  align-items: baseline;
+  padding: 0.4rem 0;
+  border-bottom: 1px solid var(--border-soft);
+  font-size: 0.9rem;
+}
+
+.option-name {
+  font-weight: 600;
+}
+
+.option-delta,
+.option-consumption {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+article.catalog-group p.meta,
+article.topping-group p.meta {
+  margin: 0.2rem 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+form.catalog .catalog-status {
+  /* The form's message region gets a row of its own, as the production
+     form's does (contracts §6). */
+  flex-basis: 100%;
+}
+
+label.check {
+  /* A checkbox label reads as one line: the box beside its words. */
+  flex-direction: row;
+  align-items: center;
+  gap: 0.5rem;
 }
 
 /* ------------------------------------------------------------- kitchen ticket */

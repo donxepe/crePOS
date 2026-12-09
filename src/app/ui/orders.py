@@ -11,11 +11,11 @@ until the order settles, so the whole intake → fire → settle walk happens on
 one screen. A clerk holding no order in progress sees the intake form:
 channel, first dish, plate count — the start of the order (3.1).
 
-The screen also feeds the picker its topping data (intake-topping-picker, D1):
-`recipe_toppings` reads the version in force's modifier groups and options —
-option id, name, price delta — in a dedicated read rather than the shared
-`recipe_catalog`, and the template renders a hidden topping-checkbox block per
-topping-bearing dish into both the start-order and add-line forms (D2, D4).
+The screen also feeds the picker its topping data (shared-topping-catalog D3):
+`recipe_toppings` reads the groups the dish references and their visible
+options — option id, name, price delta — in a dedicated read rather than the
+shared `recipe_catalog`, and the template renders a hidden topping-checkbox
+block per topping-bearing dish into both the start-order and add-line forms.
 
 The screen holds no order state of its own: every control is a form posting
 JSON to the API endpoint an API client uses (INV-1), and every figure it

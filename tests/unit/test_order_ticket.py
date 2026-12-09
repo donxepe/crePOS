@@ -18,15 +18,16 @@ Interface these tests pin:
 """
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db import build_engine, session_factory
 from app.errors import NOT_FOUND, DomainError
 from app.models import create_schema
 from app.models.ingredient import Ingredient, IngredientPrice, IngredientStock
-from app.models.modifier import ModifierOption
+from app.models.modifier import ModifierGroup, ModifierOption
 from app.models.order import Order, OrderStatus
-from app.models.recipe import Recipe
+from app.models.recipe import Recipe, RecipeModifierGroup, RecipeVersion
 from app.models.user import User, hash_password
 from app.services.orders import (
     get_order,
@@ -67,16 +68,41 @@ def _dish(session: Session, name: str, selling_price_cents: int, modifiers=None)
     recipe = Recipe(name=name)
     session.add(recipe)
     session.flush()
-    save_version(
+    version = save_version(
         session,
         recipe.id,
         plates_per_batch=10,
         selling_price_cents=selling_price_cents,
         lines=[{"ingredient_id": item.id, "quantity_per_batch": 100_000}],
-        modifiers=modifiers,
     )
+    if modifiers:
+        _anchor_groups(session, version, modifiers)
     session.commit()
     return recipe
+
+
+def _anchor_groups(session: Session, version: RecipeVersion, groups) -> None:
+    """Write the modifier group payloads as catalog rows the dish references —
+    the fixture these tests build on now that the recipe save carries group
+    references, not inline definitions (shared-topping-catalog 3.1): a global
+    group with its options, referenced by the dish through the recipe-level join
+    (D2), the shape the catalog endpoints create and the picker and the intake
+    validation read from."""
+    for group_payload in groups:
+        group = ModifierGroup(name=group_payload["name"])
+        session.add(group)
+        session.flush()
+        for option_payload in group_payload["options"]:
+            session.add(
+                ModifierOption(
+                    modifier_group_id=group.id,
+                    name=option_payload["name"],
+                    price_delta_cents=option_payload["price_delta_cents"],
+                    is_substitution=option_payload.get("is_substitution", False),
+                )
+            )
+        session.add(RecipeModifierGroup(recipe_id=version.recipe_id, modifier_group_id=group.id))
+    session.flush()
 
 
 def _extras(*options: dict) -> list[dict]:
@@ -94,9 +120,17 @@ def _option(name: str, price_delta_cents: int, *, is_substitution: bool = False)
 
 
 def _options_of(session: Session, recipe: Recipe) -> dict[str, ModifierOption]:
-    """The recipe's current version's modifier options, by name."""
-    version = recipe.current_version
-    return {option.name: option for group in version.modifier_groups for option in group.options}
+    """The recipe's offered options, by name — the visible options of its
+    referenced groups, read through the join the dish's offerings live in
+    (shared-topping-catalog D2/D3)."""
+    rows = session.execute(
+        select(ModifierOption)
+        .join(ModifierGroup, ModifierOption.modifier_group_id == ModifierGroup.id)
+        .join(RecipeModifierGroup, RecipeModifierGroup.modifier_group_id == ModifierGroup.id)
+        .where(RecipeModifierGroup.recipe_id == recipe.id)
+        .where(ModifierGroup.hidden.is_(False), ModifierOption.hidden.is_(False))
+    ).scalars()
+    return {option.name: option for option in rows}
 
 
 def _fire(session: Session, order: Order, user_id: int) -> Order:

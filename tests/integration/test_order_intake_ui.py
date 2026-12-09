@@ -173,14 +173,16 @@ def add_versionless_recipe(db_path: Path, name: str) -> int:
 
 
 def add_modifier_option(db_path: Path, recipe_name: str, name: str, price_delta_cents: int) -> int:
-    """One modifier option on the seeded dish's current version, written straight
-    to the database."""
+    """One modifier option in a catalog group the dish references, written straight
+    to the database: the group is global and the recipe-level join carries the
+    reference — the shape the catalog endpoints create (the recipe save carries
+    group references, not inline definitions, 3.1)."""
     from sqlalchemy import select
 
     from app.db import build_engine, session_factory
     from app.models import create_schema
     from app.models.modifier import ModifierGroup, ModifierOption
-    from app.models.recipe import Recipe
+    from app.models.recipe import Recipe, RecipeModifierGroup
 
     engine = build_engine(db_path)
     create_schema(engine)
@@ -188,11 +190,12 @@ def add_modifier_option(db_path: Path, recipe_name: str, name: str, price_delta_
         with session_factory(engine)() as session:
             recipe = session.scalar(select(Recipe).where(Recipe.name == recipe_name))
             assert recipe is not None and recipe.current_version is not None
-            group = ModifierGroup(recipe_version_id=recipe.current_version.id, name="Extras")
+            group = ModifierGroup(name="Extras")
             session.add(group)
             session.flush()
             option = ModifierOption(modifier_group_id=group.id, name=name, price_delta_cents=price_delta_cents)
             session.add(option)
+            session.add(RecipeModifierGroup(recipe_id=recipe.id, modifier_group_id=group.id))
             session.commit()
             return option.id
     finally:
@@ -200,24 +203,25 @@ def add_modifier_option(db_path: Path, recipe_name: str, name: str, price_delta_
 
 
 def topping_options(db_path: Path, recipe_name: str) -> list[tuple[int, str, int]]:
-    """The option ids, names, and whole-cent price deltas of the dish's version
-    in force, read straight from the database — the API's catalog carries no
-    modifier options, and the page renders from the same rows."""
+    """The option ids, names, and whole-cent price deltas of the dish's referenced
+    groups, read straight from the database — the same rows the page's picker
+    renders from (the recipe_toppings read shape, D3)."""
     from sqlalchemy import select
 
     from app.db import build_engine, session_factory
     from app.models.modifier import ModifierGroup, ModifierOption
-    from app.models.recipe import Recipe
+    from app.models.recipe import Recipe, RecipeModifierGroup
 
     engine = build_engine(db_path)
     try:
         with session_factory(engine)() as session:
             recipe = session.scalar(select(Recipe).where(Recipe.name == recipe_name))
-            assert recipe is not None and recipe.current_version is not None
+            assert recipe is not None
             rows = session.execute(
                 select(ModifierOption.id, ModifierOption.name, ModifierOption.price_delta_cents)
                 .join(ModifierGroup, ModifierOption.modifier_group_id == ModifierGroup.id)
-                .where(ModifierGroup.recipe_version_id == recipe.current_version.id)
+                .join(RecipeModifierGroup, RecipeModifierGroup.modifier_group_id == ModifierGroup.id)
+                .where(RecipeModifierGroup.recipe_id == recipe.id)
                 .order_by(ModifierOption.id)
             ).all()
             return [(row[0], row[1], row[2]) for row in rows]
@@ -228,9 +232,18 @@ def topping_options(db_path: Path, recipe_name: str) -> list[tuple[int, str, int
 def create_topping_dish(
     client: TestClient, db_path: Path, name: str, toppings: tuple[tuple[str, int], ...]
 ) -> tuple[int, list[tuple[int, str, int]]]:
-    """A dish carrying a toppings modifier group, created over the recipe API —
-    the save path that owns versions — with its options' ids, names, and
-    deltas read back from the database the page renders from."""
+    """A dish carrying a toppings modifier group, created over the recipe API and
+    referenced to the group through the recipe-level join (shared-topping-catalog
+    D2): the save carries group references, not inline definitions (3.1), so the
+    fixture writes the catalog group, its options, and the join row straight to the
+    database — the precedent the dish-reference tests set — and returns the option
+    ids, names, and deltas the page renders from."""
+    from sqlalchemy import select
+
+    from app.db import build_engine, session_factory
+    from app.models.modifier import ModifierGroup, ModifierOption
+    from app.models.recipe import Recipe, RecipeModifierGroup
+
     response = client.post(
         "/api/recipes",
         json={
@@ -238,16 +251,24 @@ def create_topping_dish(
             "plates_per_batch": 20,
             "selling_price": "4.00",
             "lines": [{"ingredient_id": ingredient_id(client, "Flour"), "quantity_per_batch": "1.000"}],
-            "modifiers": [
-                {
-                    "name": "Toppings",
-                    "options": [{"name": option_name, "price_delta_cents": delta} for option_name, delta in toppings],
-                }
-            ],
         },
         headers=ORIGIN,
     )
     assert response.status_code == 201, response.text
+    engine = build_engine(db_path)
+    try:
+        with session_factory(engine)() as session:
+            recipe = session.scalar(select(Recipe).where(Recipe.name == name))
+            assert recipe is not None, f"{name} was not saved"
+            group = ModifierGroup(name="Toppings")
+            session.add(group)
+            session.flush()
+            for option_name, delta in toppings:
+                session.add(ModifierOption(modifier_group_id=group.id, name=option_name, price_delta_cents=delta))
+            session.add(RecipeModifierGroup(recipe_id=recipe.id, modifier_group_id=group.id))
+            session.commit()
+    finally:
+        engine.dispose()
     return dish_id(client, name), topping_options(db_path, name)
 
 
@@ -417,7 +438,7 @@ def test_the_picker_feeds_a_whole_build_your_own_order_end_to_end(session: TestC
     dish, options = create_topping_dish(session, db_path, BUILD_YOUR_OWN_DISH, FIVE_TOPPINGS)
     body = page(session)
 
-    # The picker offers exactly the version in force's five options, in render order.
+    # The picker offers exactly the referenced group's five options, in render order.
     offered = rendered_topping_ids(body, dish)
     assert offered == [option_id for option_id, _, _ in options]
 

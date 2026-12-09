@@ -1,0 +1,25 @@
+<!doctype html>
+{#
+  The catalog refusal page (shared-topping-catalog 5.1, D5): the screen is
+  manager territory end to end. Rendered only when `Accept` contains
+  `text/html` and the signed-in member is not a manager — the unknown-dish
+  pattern: the page states the refusal in words and links back; every other
+  caller keeps the endpoints' own `VALIDATION_ERROR` envelope, built by the
+  same `manager_refusal` the catalog endpoints raise. The page prints no
+  figures, so there is nothing here that could disagree with the API (FR-012).
+#}
+{% extends "base.html" %}
+
+{% block title %}Catalog{% endblock %}
+
+{% block content %}
+  <h1>Catalog</h1>
+  <p>
+    Managing the customization catalog requires a manager — your account is a {{ role }}.
+    The topping and substitution groups dishes offer are curated by managers alone;
+    ask a manager to create, edit or hide a group or option.
+  </p>
+  <p>
+    <a href="/">Back to the dashboard</a>
+  </p>
+{% endblock %}

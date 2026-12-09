@@ -15,12 +15,12 @@ a refused save leaves no version, no lines and no repoint (conformance #3):
 * every ingredient a version is finally made of — directly, or through any nesting —
   must already have an `IngredientPrice` row, otherwise the save is refused naming
   that ingredient (FR-014): cost is never computed from a price nobody recorded;
-* modifier groups and options are snapshotted onto the version that was saved and
-  never repointed: editing a modifier is a save, not an edit (order-modifiers spec,
-  design D6);
-* modifier consumption rows are exempt from the price rule above — design D6 keeps
-  modifier consumption out of costing, so a modifier may name an ingredient that has
-  no price row.
+* a version carries no modifier definitions: the customization catalog is global
+  (shared-topping-catalog D1) and a dish references the groups it offers through the
+  recipe-level join, which the recipe save upserts in place (D5) — so a save's price
+  and lines never touch the references;
+* modifier consumption stays out of costing: an option may name an ingredient that
+  has no price row — the FR-014 rule above is about recipe lines only.
 
 `requirements(session, recipe_version, plates)` answers "what do N plates take?" with
 `units.ceil_quantity` — the same round-up rule the production logger uses (INV-6) — so
@@ -45,8 +45,8 @@ from app.db import begin_immediate
 from app.errors import MISSING_PRICE, NOT_FOUND, VALIDATION_ERROR, DomainError
 from app.models import utc_now
 from app.models.ingredient import Ingredient, IngredientPrice
-from app.models.modifier import ModifierGroup, ModifierOption, ModifierOptionIngredient
-from app.models.recipe import Recipe, RecipeLine, RecipeVersion
+from app.models.modifier import ModifierGroup, ModifierOption
+from app.models.recipe import Recipe, RecipeLine, RecipeModifierGroup, RecipeVersion
 from app.services.costing import (
     flatten_candidate,
     flatten_version,
@@ -65,14 +65,6 @@ from app.units import (
 # A parsed line: which kind of source it names, the row it names, and the quantity.
 LineKind = str
 ParsedLine = tuple[LineKind, int, int]
-
-# A parsed modifier option: its name, its whole-cent price delta, the consumption
-# rows it carries as (ingredient_id, quantity_per_batch) pairs in the ingredient's
-# minor units, and its substitution marker (5.1). A parsed group: its name and
-# its options, in payload order.
-ParsedConsumption = tuple[int, int]
-ParsedOption = tuple[str, int, list[ParsedConsumption], bool]
-ParsedGroup = tuple[str, list[ParsedOption]]
 
 
 def _line_row(line: RecipeLine) -> dict[str, object]:
@@ -167,15 +159,19 @@ def recipe_catalog(session: Session) -> list[dict[str, object]]:
 
 
 def recipe_toppings(session: Session) -> dict[int, list[dict[str, object]]]:
-    """The toppings each dish offers, keyed by recipe id (intake-topping-picker, D1).
+    """The toppings each dish offers, keyed by recipe id (shared-topping-catalog D3).
 
-    For every dish: the version in force's modifier groups, each with its
-    options — the option id, its name, and its price delta as a signed money
-    string ("+0.50") — and nothing else. `recipe_catalog` stays the shared
-    header contract (SC-002): this read duplicates no dish list and no cost,
-    only the customization catalog the picker needs. The join pins
-    `Recipe.current_version_id`, the same version the dish list renders, so
-    the picker and the line cannot disagree about which options exist (INV-3).
+    For every dish: the groups it references through `recipe_modifier_group`
+    (D2) — not the version's snapshots — each with its visible options: the
+    option id, its name, and its price delta as a signed money string ("+0.50")
+    — and nothing else. The soft-hide takes effect here (D4): a hidden group
+    drops out whole and a hidden option drops out of its group, so the picker
+    offers exactly what the catalog currently shows for new orders; order lines
+    keep their order-time snapshots, so history stays correct. A dish that
+    references no group offers nothing and appears under no key. `recipe_catalog`
+    stays the shared header contract (SC-002): this read duplicates no dish list
+    and no cost, only the customization catalog the picker needs, and the intake
+    picker is unchanged — it keeps rendering whatever this returns.
     """
     rows = session.execute(
         select(
@@ -186,9 +182,10 @@ def recipe_toppings(session: Session) -> dict[int, list[dict[str, object]]]:
             ModifierOption.name,
             ModifierOption.price_delta_cents,
         )
-        .join(RecipeVersion, RecipeVersion.id == Recipe.current_version_id)
-        .join(ModifierGroup, ModifierGroup.recipe_version_id == RecipeVersion.id)
+        .join(RecipeModifierGroup, RecipeModifierGroup.recipe_id == Recipe.id)
+        .join(ModifierGroup, ModifierGroup.id == RecipeModifierGroup.modifier_group_id)
         .join(ModifierOption, ModifierOption.modifier_group_id == ModifierGroup.id)
+        .where(ModifierGroup.hidden.is_(False), ModifierOption.hidden.is_(False))
         .order_by(Recipe.name, ModifierGroup.id, ModifierOption.id)
     ).all()
     group_names: dict[tuple[int, int], str] = {}
@@ -275,112 +272,6 @@ def _parse_lines(lines: Sequence[object]) -> list[ParsedLine]:
     return parsed
 
 
-def _modifier_name(raw: object, name: str) -> str:
-    """A group or option name: a non-empty string, stripped of surrounding whitespace."""
-    if not isinstance(raw, str) or not raw.strip():
-        raise DomainError(VALIDATION_ERROR, f"{name} must be a non-empty string, got {type(raw).__name__} ({raw!r})")
-    return raw.strip()
-
-
-def _parse_consumption(rows: object, name: str) -> list[ParsedConsumption]:
-    """An option's ingredient-consumption rows, optional and `RecipeLine`-shaped.
-
-    Each row names an ingredient and a positive integer of minor units — the same
-    shape a line has, minus the sub-recipe option — and whether the ingredient
-    exists is resolved inside the transaction, like a line's.
-    """
-    if rows is None:
-        return []
-    if not isinstance(rows, Sequence) or isinstance(rows, (str, bytes)):
-        raise DomainError(VALIDATION_ERROR, f"{name} ingredients must be a list of {{ingredient_id, quantity_per_batch}} objects")
-    parsed: list[ParsedConsumption] = []
-    for position, row in enumerate(rows, start=1):
-        row_name = f"{name} ingredient {position}"
-        if not isinstance(row, Mapping):
-            raise DomainError(VALIDATION_ERROR, f"{row_name} must be an object with ingredient_id and quantity_per_batch, got {type(row).__name__}")
-        if "ingredient_id" not in row:
-            raise DomainError(VALIDATION_ERROR, f"{row_name} is missing ingredient_id")
-        ingredient_id = _whole_number(f"{row_name} ingredient_id", row["ingredient_id"], minimum=1)
-        if "quantity_per_batch" not in row:
-            raise DomainError(VALIDATION_ERROR, f"{row_name} is missing quantity_per_batch")
-        quantity = _whole_number(f"{row_name} quantity_per_batch", row["quantity_per_batch"], minimum=1)
-        parsed.append((ingredient_id, quantity))
-    return parsed
-
-
-def _parse_modifiers(modifiers: Sequence[object] | None) -> list[ParsedGroup]:
-    """The modifier payloads as `(name, options)` groups, each option a
-    `(name, price_delta_cents, consumption, is_substitution)` quadruple.
-
-    Mirrors `_parse_lines`: shape and whole-number validation happen here, before any
-    write; whether an ingredient exists is resolved inside the transaction. `modifiers`
-    is optional — a dish with no customization simply carries none (order-modifiers
-    spec). Group and option names are unique within their level (the database's UNIQUE
-    constraints are the second line of defence), and a consumption quantity is a
-    positive integer of minor units, mirroring `RecipeLine`. A `price_delta_cents` may
-    be any whole number of cents; the sign is the payload's. An option may carry
-    `is_substitution` — the marker that lets it express a substitution ("Almond
-    milk for dairy", order-modifiers spec): optional, defaulting to false, and a
-    boolean when present.
-    """
-    if modifiers is None:
-        return []
-    if not isinstance(modifiers, Sequence) or isinstance(modifiers, (str, bytes)):
-        raise DomainError(VALIDATION_ERROR, f"modifiers must be a list of modifier groups, got {type(modifiers).__name__}")
-    parsed: list[ParsedGroup] = []
-    seen_groups: dict[str, int] = {}
-    for position, group in enumerate(modifiers, start=1):
-        if not isinstance(group, Mapping):
-            raise DomainError(VALIDATION_ERROR, f"modifier group {position} must be an object with name and options, got {type(group).__name__}")
-        if "name" not in group:
-            raise DomainError(VALIDATION_ERROR, f"modifier group {position} is missing name")
-        name = _modifier_name(group["name"], f"modifier group {position} name")
-        if name in seen_groups:
-            raise DomainError(
-                VALIDATION_ERROR,
-                f"the modifier group {name!r} appears more than once in this save",
-                [f"modifier groups {seen_groups[name]} and {position} are both named {name!r}"],
-            )
-        if "options" not in group:
-            raise DomainError(VALIDATION_ERROR, f"modifier group {position} is missing options")
-        options = group["options"]
-        if not isinstance(options, Sequence) or isinstance(options, (str, bytes)):
-            raise DomainError(VALIDATION_ERROR, f"modifier group {name!r} options must be a list of option objects, got {type(options).__name__}")
-        parsed_options: list[ParsedOption] = []
-        seen_options: dict[str, int] = {}
-        for option_position, option in enumerate(options, start=1):
-            option_name = f"option {option_position} of modifier group {name!r}"
-            if not isinstance(option, Mapping):
-                raise DomainError(VALIDATION_ERROR, f"{option_name} must be an object with name and price_delta_cents, got {type(option).__name__}")
-            if "name" not in option:
-                raise DomainError(VALIDATION_ERROR, f"{option_name} is missing name")
-            option_label = _modifier_name(option["name"], f"{option_name} name")
-            if option_label in seen_options:
-                raise DomainError(
-                    VALIDATION_ERROR,
-                    f"the option {option_label!r} appears more than once in modifier group {name!r}",
-                    [f"options {seen_options[option_label]} and {option_position} of {name!r} are both named {option_label!r}"],
-                )
-            if "price_delta_cents" not in option:
-                raise DomainError(VALIDATION_ERROR, f"{option_name} is missing price_delta_cents")
-            delta = _whole_number(f"{option_name} price_delta_cents", option["price_delta_cents"], minimum=None)
-            consumption = _parse_consumption(option.get("ingredients"), option_name)
-            if "is_substitution" not in option:
-                is_substitution = False
-            else:
-                is_substitution = option["is_substitution"]
-                if not isinstance(is_substitution, bool):
-                    raise DomainError(
-                        VALIDATION_ERROR,
-                        f"{option_name} is_substitution must be a boolean, got {type(is_substitution).__name__} ({is_substitution!r})",
-                    )
-            parsed_options.append((option_label, delta, consumption, is_substitution))
-            seen_options[option_label] = option_position
-        parsed.append((name, parsed_options))
-        seen_groups[name] = position
-    return parsed
-
-
 def _has_recorded_price(session: Session, ingredient_id: int) -> bool:
     """FR-014 / INV-7: a line is only savable when the ingredient has a price row."""
     return (
@@ -396,7 +287,6 @@ def save_version(
     plates_per_batch: int,
     selling_price_cents: int,
     lines: Sequence[object],
-    modifiers: Sequence[object] | None = None,
 ) -> RecipeVersion:
     """Append a new version of `recipe_id` and make it the current one (FR-006, FR-007).
 
@@ -404,25 +294,20 @@ def save_version(
     `{"recipe_id": int, "quantity_per_batch": int}` — never both keys. Ingredient
     quantities are integer minor units; a nested dish's quantity is whole plates of it
     (`app.units.PLATES`), resolved to that dish's version in force and snapshotted on
-    the saved line. `modifiers` (optional) is the customization catalog this version
-    offers: `[{"name": str, "options": [{"name": str, "price_delta_cents": int,
-    "ingredients": [{"ingredient_id": int, "quantity_per_batch": int}],
-    "is_substitution": bool?}]}]` — the groups and options are snapshotted onto
-    this version and never repointed, so editing a modifier is a save, not an edit
-    (order-modifiers spec, design D6). An option may carry `is_substitution`: the
-    marker that lets it express a substitution ("Almond milk for dairy"); order
-    lines record their selections of it, with the delta snapshotted at intake (5.1).
+    the saved line. A version carries no modifier definitions: the customization
+    catalog is global (shared-topping-catalog D1) and a dish references the groups
+    it offers through the recipe-level join (D2), which the recipe save upserts in
+    place (D5) — this save appends the version for the price and lines only.
     Returns the flushed `RecipeVersion`; its `lines` are loaded, and
     `Recipe.current_version_id` now points at it.
 
     Every rejection raises `DomainError` before anything is written: no `RecipeVersion`
-    row, no `RecipeLine` row, no modifier row, no repoint (conformance #3). A saved
+    row, no `RecipeLine` row, no repoint (conformance #3). A saved
     version is never edited or deleted (INV-3).
     """
     batch = _whole_number("plates_per_batch", plates_per_batch, minimum=1)  # FR-008: a batch yields >= 1 plate
     price = _whole_number("selling_price_cents", selling_price_cents, minimum=0)  # FR-011: margin input
     parsed_lines = _parse_lines(lines)
-    parsed_modifiers = _parse_modifiers(modifiers)
 
     with begin_immediate(session):
         recipe = session.get(Recipe, recipe_id)
@@ -501,20 +386,6 @@ def save_version(
                 ],
             )
 
-        # Modifier consumption rows name ingredients like lines do, and are resolved
-        # inside the transaction for the same reason: an unknown id is a 404, and
-        # nothing is written until every row has been validated. The rows are exempt
-        # from the price rule above (design D6 keeps modifier consumption out of
-        # costing), so no FR-014 check applies to them.
-        for group_name, options in parsed_modifiers:
-            for option_name, _delta, consumption, _is_substitution in options:
-                for ingredient_id, _quantity in consumption:
-                    if session.get(Ingredient, ingredient_id) is None:
-                        raise DomainError(
-                            NOT_FOUND,
-                            f"modifier group {group_name!r} option {option_name!r} names ingredient {ingredient_id}, which does not exist",
-                        )
-
         latest_version = session.scalar(
             select(RecipeVersion.version)
             .where(RecipeVersion.recipe_id == recipe.id)
@@ -539,31 +410,6 @@ def save_version(
                 )
             )
 
-        # Modifier groups and options are snapshotted onto this version: new rows on
-        # every save, never repointed, so an edit leaves earlier versions and the
-        # order lines that reference them untouched (order-modifiers spec, design D6,
-        # INV-3).
-        for group_name, options in parsed_modifiers:
-            group_row = ModifierGroup(recipe_version_id=version.id, name=group_name)
-            session.add(group_row)
-            session.flush()  # the group's id is needed by its options
-            for option_name, delta, consumption, is_substitution in options:
-                option_row = ModifierOption(
-                    modifier_group_id=group_row.id,
-                    name=option_name,
-                    price_delta_cents=delta,
-                    is_substitution=is_substitution,
-                )
-                session.add(option_row)
-                session.flush()  # the option's id is needed by its consumption rows
-                for ingredient_id, quantity in consumption:
-                    session.add(
-                        ModifierOptionIngredient(
-                            modifier_option_id=option_row.id,
-                            ingredient_id=ingredient_id,
-                            quantity_per_batch=quantity,
-                        )
-                    )
         recipe.current_version_id = version.id
         session.flush()
         return version

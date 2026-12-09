@@ -2,6 +2,29 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Correction: the browser's native validation gates the channel choice (3.3)
+
+Task 3.3 of the tap-first-dish-grid change (browser verification, constitution
+Principle III) settled the channel gate empirically and corrected two claims —
+the 2.5 entry below and the change's design D3/D6:
+
+- Submitting **Start an order** with no channel checked is blocked with nothing
+  written — no `POST /api/orders`, zero order rows in the database — and the
+  clerk sees why: the browser's own validation bubble (Chrome: "Please select
+  one of these options."; WebKit: "Select one of these options"). Observed at
+  360 px on both engines with real taps, with a positive control (tap a channel
+  → `POST /api/orders` 201, order created) proving the block is the channel
+  gate specifically.
+- The gate is the browser's **native interactive validation** on the required
+  channel control: the pre-change `required` select and the post-change radio
+  group are both natively invalid until one is chosen, so the tap-level
+  behavior is unchanged by this change. The app's `Fill in channel.` message
+  only appears when a submit event actually fires — a real tap cannot reach it
+  on a form without `novalidate` — so the `missingRequired` radio branch is the
+  app-level enforcement (stubbed-form harness, 2.3; handler chain intact under
+  a labeled synthetic dispatch, 3.3), not the on-screen message the 2.5 entry
+  implied. Design D3/D6 amended to name the native gate.
+
 ## User guide: the tap-to-select intake screen (2.5)
 
 Task 2.5 of the tap-first-dish-grid change (constitution Principle V — the

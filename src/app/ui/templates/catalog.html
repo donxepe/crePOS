@@ -1,0 +1,148 @@
+<!doctype html>
+{#
+  The manager-only customization catalog screen (shared-topping-catalog 5.1, D5).
+
+  Extends `base.html` — the shell owns `<head>`, nav, the message region and the
+  one stylesheet/one defer script (contracts/pages.md §2), so this page carries no
+  inline `<style>`/`<script>`: form submission, refusal display, in-flight submit
+  disabling (FR-024) and the expired-session refill (§7) all live in
+  `/static/app.js`, which expects exactly the hooks this template renders
+  (`form.catalog[action][data-method]`, one `[role="status"]` region per form).
+
+  Every control is a form posting JSON to the manager-gated endpoint that owns the
+  operation — `/api/modifier-groups…` (2.1) — so the page has no second write path
+  (INV-1); after a write the page reloads and re-reads the catalog from the
+  database (FR-012). Hidden entries are listed too, badged "hidden" (D4: the
+  soft-hide retains the data, so the screen shows what is hidden, not only what
+  is offered), and every edit is labelled as applying live to every referencing
+  dish, so a manager is not surprised by the shared catalog's reach. Nothing on
+  this page is computed here: deltas and consumption quantities are the stored
+  values the services render (FR-012).
+#}
+{% extends "base.html" %}
+
+{% block title %}Catalog{% endblock %}
+
+{% block content %}
+  <h1>Catalog</h1>
+  <p>
+    {{ groups | length }} group(s) on file. A dish offers the groups it references;
+    every edit here applies live to every referencing dish for new orders, and
+    hiding an entry drops it from new orders without deleting it — the row stays.
+  </p>
+
+  {% for group in groups %}
+    <article class="catalog-group{% if group.hidden %} is-hidden{% endif %}" data-group-id="{{ group.id }}">
+      <h2>
+        {{ group.name }}
+        {% if group.hidden %}<span class="badge hidden">hidden</span>{% endif %}
+      </h2>
+      <p class="meta">
+        {% if group.referenced_by %}
+          Referenced by {{ group.referenced_by | join(", ") }}.
+        {% else %}
+          No dish references this group yet.
+        {% endif %}
+      </p>
+
+      {% if group.options %}
+        <ul class="catalog-options">
+          {% for option in group.options %}
+            <li class="catalog-option{% if option.hidden %} is-hidden{% endif %}" data-option-id="{{ option.id }}">
+              <span class="option-name">{{ option.name }}</span>
+              <span class="option-delta">{{ option.price_delta }}</span>
+              {% if option.is_substitution %}<span class="badge substitution">substitution</span>{% endif %}
+              {% if option.hidden %}<span class="badge hidden">hidden</span>{% endif %}
+              {% if option.consumption %}
+                <span class="option-consumption">consumes
+                  {% for row in option.consumption %}{{ row.quantity }} {{ row.unit }} of {{ row.ingredient }}{% if not loop.last %}, {% endif %}{% endfor %}
+                </span>
+              {% endif %}
+            </li>
+          {% endfor %}
+        </ul>
+      {% else %}
+        <p class="empty">No options yet — add the first one below.</p>
+      {% endif %}
+
+      {# Rename: PATCH the group; every referencing dish sees the new name for
+         new orders (D4 — the catalog is the source of truth, not a copy). #}
+      <form class="catalog catalog-group-rename" action="/api/modifier-groups/{{ group.id }}" data-method="PATCH">
+        <label>Group name
+          <input name="name" type="text" value="{{ group.name }}" required>
+        </label>
+        <button type="submit" class="ghost">Rename</button>
+        <p class="catalog-status" role="status" hidden></p>
+      </form>
+
+      {# Add an option: POST the endpoint's own keys — the delta is whole cents,
+         and the substitution check rides as the boolean the endpoint expects. #}
+      <form class="catalog catalog-option-new" action="/api/modifier-groups/{{ group.id }}/options" data-method="POST">
+        <label>Option name
+          <input name="name" type="text" placeholder="Extra cheese" required>
+        </label>
+        <label>Price delta (cents)
+          <input name="price_delta_cents" type="number" step="1" value="0" required>
+        </label>
+        <label class="check">
+          <input type="checkbox" name="is_substitution">
+          Substitution (e.g. almond milk for dairy)
+        </label>
+        <button type="submit">Add option</button>
+        <p class="catalog-status" role="status" hidden></p>
+      </form>
+
+      {% if not group.hidden %}
+        {# Soft-hide (D4): the row stays in the catalog, the picker drops the
+           group for new orders; order lines keep their snapshots. #}
+        <form class="catalog catalog-group-hide" action="/api/modifier-groups/{{ group.id }}/hide" data-method="POST">
+          <button type="submit" class="ghost">Hide the group</button>
+          <p class="catalog-status" role="status" hidden></p>
+        </form>
+      {% endif %}
+
+      {% for option in group.options %}
+        {# Edit in place: name, delta and substitution marker; every referencing
+           dish sees the change for new orders (D4). Unticking the check saves
+           `is_substitution: false`, clearing the marker. #}
+        <form class="catalog catalog-option-edit" action="/api/modifier-groups/{{ group.id }}/options/{{ option.id }}" data-method="PATCH">
+          <label>Option name
+            <input name="name" type="text" value="{{ option.name }}" required>
+          </label>
+          <label>Price delta (cents)
+            <input name="price_delta_cents" type="number" step="1" value="{{ option.price_delta_cents }}" required>
+          </label>
+          <label class="check">
+            <input type="checkbox" name="is_substitution"{% if option.is_substitution %} checked{% endif %}>
+            Substitution
+          </label>
+          <button type="submit" class="ghost">Save option</button>
+          <p class="catalog-status" role="status" hidden></p>
+        </form>
+        {% if not option.hidden %}
+          <form class="catalog catalog-option-hide" action="/api/modifier-groups/{{ group.id }}/options/{{ option.id }}/hide" data-method="POST">
+            <button type="submit" class="ghost">Hide the option</button>
+            <p class="catalog-status" role="status" hidden></p>
+          </form>
+        {% endif %}
+      {% endfor %}
+    </article>
+  {% else %}
+    <p class="empty">No catalog groups yet — create the first one below.</p>
+  {% endfor %}
+
+  <section class="editor">
+    <h2>New group</h2>
+    <p class="empty">
+      A group is defined once, globally: every dish that references it offers its
+      options, and a later edit or new option reaches them without any dish edit.
+    </p>
+    <form class="catalog catalog-group-new" action="/api/modifier-groups" data-method="POST">
+      <label>Group name
+        <input name="name" type="text" placeholder="Toppings" required>
+      </label>
+      <button type="submit">Create group</button>
+      <p class="catalog-status" role="status" hidden></p>
+    </form>
+  </section>
+{% endblock %}

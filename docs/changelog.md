@@ -2,6 +2,38 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Manager catalog screen: list, create, edit, and hide groups and options (5.1)
+
+- `GET /catalog` is the manager-only screen that curates the shared
+  customization catalog (shared-topping-catalog 5.1, D5): every catalog group
+  with its options — hidden entries included, badged "hidden" — each option's
+  signed price delta, its substitution marker, what it consumes, and the dishes
+  that reference it, so a manager sees what an edit will reach. Every edit is
+  labelled as applying live to every referencing dish for new orders.
+- Every control is a form posting JSON to the manager-gated endpoint that owns
+  the operation (`/api/modifier-groups…`, 2.1) — group create, rename and hide,
+  option create, edit and hide — so the page has no second write path (INV-1),
+  and reloads after every write to re-read the catalog from the database.
+  `/static/app.js` gained the catalog payload builder: the whole-cent delta
+  rides as a whole number and the substitution check as a boolean, present even
+  unticked so saving an option can clear the marker.
+- The screen is manager territory end to end: a clerk navigating here gets a
+  page stating the refusal in words and linking back, and an API-shaped request
+  keeps the endpoints' own `VALIDATION_ERROR` refusal — built by the same
+  `manager_refusal` the endpoints raise. The nav link is manager-only, so a
+  clerk is never offered the screen.
+- Hiding is soft and proven through both screens: a hidden option or group drops
+  out of the order-intake picker for new orders while it stays listed in the
+  catalog, badged hidden, and its database row is untouched.
+- Verified in `tests/integration/test_catalog_ui.py` (11 tests): the gate
+  (anonymous redirect, clerk refusal page and envelope, manager-only nav link),
+  the listing (state, signed deltas, consumption, referenced dishes), CRUD
+  through the rendered forms' own actions, and the soft-hide proofs — the picker
+  drops the hidden entry, the catalog keeps it, the row stays. The full suite
+  (904 tests) and `ruff check src tests` are green; a browser pass over a
+  running instance drove the same walk: create, edit, hide from the screen, the
+  picker and the clerk refusal as documented.
+
 ## Recipe save: version fields append a new version, group references upsert in place (3.1)
 
 - The recipe save is split (shared-topping-catalog D5): price and lines still

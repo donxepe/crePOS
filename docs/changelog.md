@@ -2,6 +2,250 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Correction: the browser's native validation gates the channel choice (3.3)
+
+Task 3.3 of the tap-first-dish-grid change (browser verification, constitution
+Principle III) settled the channel gate empirically and corrected two claims —
+the 2.5 entry below and the change's design D3/D6:
+
+- Submitting **Start an order** with no channel checked is blocked with nothing
+  written — no `POST /api/orders`, zero order rows in the database — and the
+  clerk sees why: the browser's own validation bubble (Chrome: "Please select
+  one of these options."; WebKit: "Select one of these options"). Observed at
+  360 px on both engines with real taps, with a positive control (tap a channel
+  → `POST /api/orders` 201, order created) proving the block is the channel
+  gate specifically.
+- The gate is the browser's **native interactive validation** on the required
+  channel control: the pre-change `required` select and the post-change radio
+  group are both natively invalid until one is chosen, so the tap-level
+  behavior is unchanged by this change. The app's `Fill in channel.` message
+  only appears when a submit event actually fires — a real tap cannot reach it
+  on a form without `novalidate` — so the `missingRequired` radio branch is the
+  app-level enforcement (stubbed-form harness, 2.3; handler chain intact under
+  a labeled synthetic dispatch, 3.3), not the on-screen message the 2.5 entry
+  implied. Design D3/D6 amended to name the native gate.
+
+## User guide: the tap-to-select intake screen (2.5)
+
+Task 2.5 of the tap-first-dish-grid change (constitution Principle V — the
+user-visible change reflected in the guide and here): §7's orders walkthrough
+now tells the clerk's flow as delivered, covering the dish cards and the
+channel/payment radios:
+
+- The dishes stand as a grid of tapable cards on both the **Start an order**
+  and **Add a line** forms — one card per dish, each carrying its name, its
+  price, and the plate unit (`Crêpe Classique — 3.00 EUR / plate`) — the first
+  dish with a saved version checked on load, a version-less dish a disabled
+  card stating its reason. Tapping a card selects the dish and its toppings
+  appear below the cards; the plate count is set, and **Start the order** /
+  **Add line** confirms, the page reloading to re-read the order from the
+  database. The topping-picker section's "below the select" wording and the
+  "changing the dish" swap follow the cards.
+- The channel section gains the start form's visible choices — nothing checked
+  until one is tapped, and the form refuses to submit naming what is missing
+  (`Fill in channel.`); the settlement section gains the settle form's payment
+  radios — one per method, the first checked — while uber_eats still settles
+  through the platform with no control.
+- Verified by the guide's own standard: every quoted string was captured
+  against a live server (`crepos serve`) on a freshly seeded database — the
+  start form's cards and legends (the version-less card's reason included, a
+  dish written straight to the database as the intake tests' fixture does),
+  the add-line form's grid, and the settle form's payment radios over an
+  order carried to `handed_off`; `Fill in channel.` comes from app.js's own
+  message template. The server was stopped and the temp database removed.
+
+## Dish cards and radio groups get their stylesheet (2.4)
+
+Task 2.4 of the tap-first-dish-grid change (design D8): the 2.1 radio markup
+on the intake screen now carries its card-grid CSS in
+`src/app/ui/static/app.css`:
+
+- `.dish-grid` lays the cards out with `repeat(auto-fill, minmax(8.5rem, 1fr))`:
+  at a 360 px viewport the body's 0.75rem side margins and the entry card's 1rem
+  padding leave 302 px and the fieldsets' own chrome about 284, so two 8.5rem
+  tracks plus the 0.5rem gap fit — cards render two-per-row on a phone. Every
+  card is a ≥ 44 px tap target (research R13); the card's text wraps inside the
+  card and long dish names break rather than push it wide (R5).
+- The group fieldsets take the codebase card chrome instead of the browser's
+  groove border and take a row of their own, so the tracks size against the
+  viewport instead of the form's content. The checked card carries the
+  focus-colour border cue; the version-less dish is a dashed, muted card
+  stating its reason (D5), mirroring the disabled option and the pre-6.2
+  unavailable dish button.
+- The card's radio rides as a bare glyph beside the name instead of the global
+  field chrome — the bordered 44 px box belongs to text fields and pickers, not
+  to a card's radio. The channel and payment options get the same treatment in
+  a ≥ 44 px row: visible choices, not a picker (D6).
+- The dish-picker option-width workaround (app.css:450) is superseded for
+  intake — card text wraps inside the card, so no option text can widen the
+  form — and stays for production: it is scoped to `form.production`, whose
+  dish picker is still a `<select>` and stays as-is (the change's non-goal).
+  Removing it was proven a regression in a browser: /production's scrollWidth
+  goes 360 → 804 at a 360 px viewport without it.
+
+Verification: at 360 px in a browser, both intake forms render the cards
+two-per-row (138 px and 155 px tracks) with ≥ 44 px targets and no horizontal
+scroll (scrollWidth = 360); tapping a non-first card selects it, and the
+submitted line is the tapped dish. The asset-boundary suites (shell, feedback)
+pass unchanged.
+
+## Radio-aware shared payload helpers (2.3)
+
+Task 2.3 of the tap-first-dish-grid change (design D3): the two shared form
+helpers in `src/app/ui/static/app.js` stop reading radios as single-value
+fields — the fix the 2.1 radio markup needs, behavior-neutral everywhere
+else:
+
+- `scalarPayload` skips unchecked radios (`element.type === "radio" &&
+  !element.checked`): every radio of a group carries its own value, so
+  `payload[name]` used to end up as the last radio in DOM order regardless
+  of which card was tapped — `order-add` (and the 401 pending save) would
+  post the wrong dish. The payload now carries the checked radio's value;
+  the RadioNodeList paths (`orderPayload`, the refill) keep working
+  unchanged.
+- `missingRequired` treats a radio group as required as a group: it names
+  the group when nothing in it is checked. An unchecked radio's own value is
+  never empty, so the value check alone let the whole channel group slip
+  past — D6's "nothing checked until chosen" is now enforced on the spot:
+  "Fill in channel." The group's first radio names it once, not once per
+  radio.
+- The radio branch is a no-op without radios: the stock, recipes, and
+  catalog forms render none, so their payloads and validation are unchanged.
+
+Verification: the full integration suite passes — 303 passed. The new
+branches proven at logic level by a throwaway stubbed-form harness (checked
+dish wins over the last radio, empty channel group named once, radio-less
+forms unchanged), deleted; `node --check` clean. The browser proofs are
+tasks 3.2/3.3.
+
+## Topping picker re-pointed at the dish radio group (2.2)
+
+Task 2.2 of the tap-first-dish-grid change (design D4): the intake screen's
+topping swap follows the dish from its `<select>` to its radio group — a
+behavior-neutral re-point; the clerk sees the same picker:
+
+- `src/app/ui/static/app.js` re-points `syncToppings` at the radio group:
+  each intake form reads `form.elements.recipe_id` — a RadioNodeList whose
+  value is the checked card's dish id — and listens for the group's bubbled
+  `change` once, re-syncing only when a `recipe_id` radio changes (the
+  topping checkboxes carry no name, the channel group differs). The chosen
+  dish's `.order-toppings[data-recipe-id]` block shows; every other block
+  hides and its `.order-topping` checks clear, so a check never rides a line
+  for a dish that does not own it. The sync still runs on load, so the dish
+  the radios start on — and the 401 refill's restored dish — shows its block.
+- The `.order-toppings` blocks and `.order-topping` checkboxes keep their
+  markup: `toppingIds`, the block-parsing tests, and the hidden-block
+  behavior are unchanged.
+
+Verification: the topping-block suites pass without modification —
+`tests/integration/test_order_intake_ui.py`, `test_shared_catalog_e2e.py`,
+`test_order_modifier_chain.py`, `test_recipe_topping_groups_ui.py`,
+`test_catalog_ui.py`, plus the app.js source pins (`test_production_ui.py`,
+`test_ui_feedback.py`): 65 passed. Proven in a browser over a seeded
+kitchen: on load the checked dish's block shows; checking a topping and
+tapping another dish's card hides the block and clears the check; tapping
+back re-shows it. `node --check` clean.
+
+## Tap-first dish cards and channel/payment radios on the intake screen (2.1)
+
+Task 2.1 of the tap-first-dish-grid change: the intake screen renders the
+radio markup tasks 1.1-1.3 pin (constitution Principle II):
+
+- `src/app/ui/templates/order_intake.html` replaces the dish `<select>` on
+  both intake forms — start order and add line — with a radio-card grid: one
+  `<input type="radio" name="recipe_id">` per dish, the label wrapping the
+  radio, the name, the price, and the plate unit — `Crêpe Classique — 3.00
+  EUR / plate` (design D1/D8). The first dish with a saved version is
+  checked on load, matching the select's default: a disabled option is never
+  the default, so a version-less first dish does not take the checked spot.
+- A dish with no saved version is a disabled radio card stating its reason
+  (D5), mirroring the disabled `<option>`; the API's 409 stands, the card
+  only prevents the dead tap.
+- The channel select becomes a radio group with nothing checked until chosen
+  (D6 — the placeholder's job, kept); the settle form's `payment_method`
+  select becomes radios with the first method checked (D6), when two or more
+  methods exist. uber_eats still settles through the platform with no
+  control.
+- The topping blocks, plate steppers, payloads, and write paths are
+  untouched — `syncToppings` and the shared helpers are re-pointed in
+  2.2/2.3; the card-grid CSS lands in 2.4.
+
+GREEN: group 1's tests pass — `tests/integration/test_order_intake_ui.py`
+and `tests/integration/test_shared_catalog_e2e.py` go from 4 failed to
+24 passed (the start-form, add-line-form, settle-radio, and E2E
+dish-lookup pins all pass against the new markup); the four other suites
+rendering `/orders` stay green (23 passed); `ruff check src tests` clean.
+The version-less-first-dish ordering — disabled card first, the first
+versioned dish checked — proven by a throwaway render check, deleted.
+
+## RED radio-card dish lookup for the shared-catalog E2E (1.3)
+
+Task 1.3 of the tap-first-dish-grid change: the end-to-end dish lookup reads
+the radio-card markup before any radio code exists (constitution Principle II):
+
+- `tests/integration/test_shared_catalog_e2e.py` replaces `DISH_OPTION_RE`
+  with `DISH_CARD_RE`: the lookup (`dish_card`, formerly `dish_option`) finds
+  the start form's dish card — the label wrapping the dish's `recipe_id`
+  radio — reading the id from the radio's value and the plate price from the
+  card text (`Crêpe Classique — 3.00 EUR / plate`, design D1/D8), the figure
+  the order is charged from.
+
+RED by design: the regex requires the radio input itself, so the lookup
+cannot pair the current `<select>`'s `name="recipe_id"` with its option
+values — against today's markup it finds no card and the E2E fails at its
+first step, exactly task 2.1's implementation scope. The flow assertions
+stay unchanged: the milk substitution (+0.25), the 3.00 + 0.50 + 0.75 +
+0.25 = 4.50 charge with its 0.50 order-time snapshot, the ticket, and the
+stock deductions — proven by the lookup passing against a throwaway
+radio-card template patch, reverted byte-identical.
+
+## RED radio-markup tests for the add-line form's dish cards (1.2)
+
+Task 1.2 of the tap-first-dish-grid change: the add-line form gets the same
+failing dish-radio pin before any radio code exists (constitution Principle
+II):
+
+- `tests/integration/test_order_intake_ui.py` adds
+  `test_the_add_line_form_offers_the_same_dish_radio_group`: with an order in
+  progress, the add-line form renders the start form's dish radio group — one
+  radio per dish, the card text carrying name, price, and plate unit
+  (`Crêpe Classique — 3.00 EUR / plate`), and a dish with no saved version a
+  disabled radio whose card states the "no saved version" reason (design
+  D1/D5) — reusing task 1.1's four radio-parsing helpers.
+
+RED by design: the new test fails against the current `<select>` markup —
+the radio group parses empty — exactly task 2.1's implementation scope. The
+file's 20 green tests stay green regression nets, and the pin was proven
+satisfiable against a throwaway radio-markup template patch, reverted
+byte-identical.
+
+## RED radio-markup tests for the tap-first intake screen (1.1)
+
+The tap-first-dish-grid change has its failing markup pins before any radio
+code exists (constitution Principle II):
+
+- `tests/integration/test_order_intake_ui.py` rewrites the start form's pins
+  from `<select>` markup to radio markup: the channel is a radio group of
+  `whatsapp`, `uber_eats`, and `counter` with nothing checked until chosen
+  (design D6); one dish radio per dish, the card text carrying name, price,
+  and plate unit — `Crêpe Classique — 3.00 EUR / plate` — with the first dish
+  checked by default; a dish with no saved version is a disabled radio whose
+  card states the "no saved version" reason (D5); the plates input keeps
+  `min="1"`.
+- The settle form's pin becomes `payment_method` radios — `CASH`, `CARD`,
+  `TRANSFER` — exactly one checked and it the first, when two or more methods
+  exist; uber_eats keeps settling as PLATFORM with no control.
+- Radio parsing lives in four helpers (`radios`, `radio_value`, `radio_tag`,
+  `dish_card`): a group's tags in DOM order, one radio's value, one radio's
+  tag, and one dish card's visible text — task 1.2 reuses them for the
+  add-line form.
+
+RED by design: the two rewritten tests fail against the current `<select>`
+markup — the radio groups parse empty — exactly task 2.1's implementation
+scope. The file's other 20 tests are green regression nets, and the pins were
+proven satisfiable against a throwaway radio-markup template patch, reverted
+byte-identical.
+
 ## End-to-end through the screens: the whole topping flow proved on the UI (7.1)
 
 - `tests/integration/test_shared_catalog_e2e.py` drives the whole feature

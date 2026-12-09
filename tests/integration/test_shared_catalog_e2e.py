@@ -63,7 +63,7 @@ DISH = "Crêpe Classique"
 # The rendered shapes, addressed by class so the tests read values rather than
 # free text (the repo's UI-test convention): catalog group articles and option
 # rows, the recipe page's toggle forms, the intake picker's block and checks,
-# the start form's dish option, the working order card's charge and selections,
+# the start form's dish card, the working order card's charge and selections,
 # the ticket's line, the production run's rows and the on-hand strip.
 CATALOG_GROUP_RE = re.compile(
     r'<article class="catalog-group([^"]*)" data-group-id="(\d+)">(.*?)</article>', re.DOTALL
@@ -88,7 +88,10 @@ LEGEND_RE = re.compile(r"<legend>(.*?)</legend>", re.DOTALL)
 PICKER_OPTION_RE = re.compile(
     r'<input type="checkbox" class="order-topping" value="(\d+)">\s*(.+?)\s*\(([^)]*)\)\s*</label>', re.DOTALL
 )
-DISH_OPTION_RE = re.compile(r'<option value="(\d+)">([^<]*)</option>')
+DISH_CARD_RE = re.compile(
+    r'<label\b[^>]*>(?:(?!</?label\b).)*?<input type="radio" name="recipe_id"[^>]*value="(\d+)"[^>]*>(?:(?!</?label\b).)*?</label>',
+    re.DOTALL,
+)
 START_FORM_RE = re.compile(r'<form class="order order-start" action="([^"]+)"')
 TRANSITION_FORM_RE = re.compile(r'<form class="order order-transition" action="([^"]+)" data-to-status="([a-z_]+)"')
 PRODUCTION_FORM_RE = re.compile(r'<form class="production" action="([^"]+)" data-method="POST"')
@@ -271,12 +274,16 @@ def attach_group(client: TestClient, recipe_id: int, group_id: int) -> None:
     assert action == f"/api/recipes/{recipe_id}/modifier-groups/{group_id}"
 
 
-def dish_option(page: str) -> tuple[int, str]:
-    """The dish the start form offers, as `(id, the price per plate)` — read from
-    the rendered option, the figure the order is charged from."""
-    for value, label in DISH_OPTION_RE.findall(page):
-        if label.startswith(f"{DISH} — "):
-            return int(value), label.split(" — ", 1)[1].split(" ")[0]
+def dish_card(page: str) -> tuple[int, str]:
+    """The dish the start form offers, as `(id, the price per plate)` — read
+    from the dish's radio card, the label wrapping its `recipe_id` radio and
+    its text stripped: the figure the order is charged from. RED until
+    `order_intake.html` renders the dish radio cards (tap-first-dish-grid
+    2.1): against today's `<select>` markup no card exists to read."""
+    for match in DISH_CARD_RE.finditer(page):
+        text = " ".join(re.sub(r"<[^>]+>", " ", match.group(0)).split())
+        if text.startswith(f"{DISH} — "):
+            return int(match.group(1)), text.split(" — ", 1)[1].split(" ")[0]
     raise AssertionError(f"the start form offers no {DISH!r}")
 
 
@@ -368,7 +375,7 @@ def test_the_shared_catalog_flow_runs_end_to_end_through_the_screens(
     plate and the three selections with no money; and the production screen's run
     deducts the recipe's exact shares for one plate of a 20-plate batch, leaving
     Flour 9.950 kg, Milk 3.980 L, Butter 1.990 kg and Sugar 0.995 kg."""
-    dish, base_price = dish_option(page_of(clerk, "/orders"))
+    dish, base_price = dish_card(page_of(clerk, "/orders"))
 
     # --- the manager defines the catalog on the catalog screen ---
     toppings = create_group(manager, "Toppings")

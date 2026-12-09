@@ -656,7 +656,7 @@ from=2026-11-22T14:00:00+02:00`. Leaving a bound empty leaves that side open.
 `/orders` is where an order is born and where it dies. The intake screen shows
 the clerk's order in progress — the newest one they hold that has not settled,
 been cancelled or been closed — or the **Start an order** form when they hold
-none: a channel, a first dish, a plate count. One screen carries the whole
+none: a channel to choose, a dish to tap, a plate count. One screen carries the whole
 lifecycle: build, edit, fire, cancel, comp, settle, and the screen names the
 order's next step ("Accept the order", "Fire to the kitchen", "Mark ready",
 "Hand off to the customer") and offers cancel, comp and settle when the state
@@ -669,8 +669,10 @@ never report two different orders.
 
 An order names the channel it arrived on — `whatsapp`, `uber_eats` or
 `counter` — and the channel is not just a label: it decides how the order is
-paid at settlement. An unknown channel is refused at intake, before anything
-is written:
+paid at settlement. On the screen, the three channels are visible choices on
+the start form — nothing checked until one is tapped, and the form refuses to
+submit until then, naming what is missing: `Fill in channel.`. An unknown
+channel is refused at intake, before anything is written:
 
 ```bash
 curl -b cookies.txt -X POST http://127.0.0.1:8000/api/orders \
@@ -737,12 +739,20 @@ offer — a line can only select the options of the groups its dish references`.
 
 ### The topping picker
 
-The screen offers toppings where the order is built. Choose a dish — on the
-**Start an order** form or the **Add a line** form — and a dish that carries a
-modifier group shows its toppings below the select: one checkbox per option,
+The screen offers toppings where the order is built, and the dish is chosen by
+tapping its card. The dishes stand as a grid of cards on both the **Start an
+order** form and the **Add a line** form — one card per dish, each carrying the
+dish's name, its price, and the plate unit: `Crêpe Classique — 3.00 EUR / plate`.
+The first dish with a saved version is checked on load; a dish with no
+saved version has no price to charge, so its card is disabled and states the
+reason — `no saved version yet; save a version on the recipe page` — and the
+dish cannot be tapped. Tap a card and the dish is selected: a dish that carries
+a modifier group shows its toppings below the cards — one checkbox per option,
 labelled with its name and its price delta, the group's name as the legend.
 Every figure is server-rendered like the rest of the page, and a dish without
-a toppings group shows no block at all.
+a toppings group shows no block at all. Set the plate count and confirm —
+**Start the order**, or **Add line** on an open order — and the page reloads
+to re-read the order from the database.
 
 The checked options ride the line's `modifiers` — the selections the previous
 section prices and validates — so a topping-bearing line prices per plate,
@@ -761,9 +771,9 @@ curl -b cookies.txt -X POST http://127.0.0.1:8000/api/orders \
 #    "is_substitution":false}]}]} — 4.00 plus the two checked deltas
 ```
 
-Changing the dish swaps the topping blocks: the previous dish's toppings hide
-and uncheck, so a check never rides a line for a dish that does not own it —
-toppings belong to the dish, not to the order.
+Tapping a different card swaps the topping blocks: the previous dish's toppings
+hide and uncheck, so a check never rides a line for a dish that does not own
+it — toppings belong to the dish, not to the order.
 
 Two edges, both the API's own. A line already added keeps its toppings as
 recorded, because line editing stays plates-only — correct a topping by
@@ -920,7 +930,8 @@ been handed off cannot be paid — and it writes the order's **Sale**, the
 revenue record, with the charged total and the channel's method. whatsapp and
 counter settle with a choice of `CASH`, `CARD` or `TRANSFER`; settle without
 one and the refusal names them: `a whatsapp settlement requires a payment
-method — choose one of CASH, CARD, TRANSFER`.
+method — choose one of CASH, CARD, TRANSFER`. On the screen the settle form lays
+out the methods as visible choices — one radio per method, the first checked.
 
 ```bash
 curl -b cookies.txt -X POST http://127.0.0.1:8000/api/orders/1/settle \

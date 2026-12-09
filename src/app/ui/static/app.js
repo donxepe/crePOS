@@ -45,7 +45,7 @@
  *    `order-settle`, `order-line-remove`) post their scalar fields. `order-add`
  *    posts its scalar fields plus the checked topping ids as the line's
  *    `modifiers` (intake-topping-picker, D3), as does `order-start`'s first
- *    line. The dish select swaps the topping blocks: the chosen dish's block
+ *    line. The dish radios swap the topping blocks: the chosen dish's block
  *    shows, every other block hides and unchecks, so a check never rides a
  *    line for a dish that does not own it (intake-topping-picker, D2).
  *    The line steppers (`button.order-dec` / `button.order-inc`) set the form's
@@ -89,7 +89,7 @@
  *     topping picker's checks; their ids ride the line's `modifiers` (D3)
  *   - `div.order-toppings[data-recipe-id]` inside `form.order-start` /
  *     `form.order-add` (intake-topping-picker): one hidden block per
- *     topping-bearing dish; the dish select swaps which block shows (D2)
+ *     topping-bearing dish; the dish radios swap which block shows (D2)
  *   - `form.catalog[action][data-method]` (change 5.1): the catalog screen's
  *     forms — group create/rename/hide, option create/edit/hide — each posting
  *     to the endpoint that owns its operation; the substitution check rides as
@@ -300,6 +300,12 @@
       if (element.tagName === "BUTTON" || element.tagName === "FIELDSET") {
         continue;
       }
+      // An unchecked radio carries its own value but says nothing
+      // (tap-first-dish-grid, D3): the group's value is the checked radio's.
+      // Without this skip every radio contributes, so `payload[name]` ends up
+      // as the last radio in DOM order and `order-add` posts the wrong dish.
+      // A no-op on the radio-less stock, recipes, and catalog forms.
+      if (element.type === "radio" && !element.checked) continue;
       // The recipe editor's line rows are a plain `<div>`, so their select and
       // quantity input ARE in `form.elements`; they belong to `lines`, never to the
       // top-level payload. The endpoints refuse unknown keys by name, so leaking
@@ -319,6 +325,18 @@
       if (!element.name || element.disabled || !element.required) continue;
       if (element.tagName === "BUTTON" || element.tagName === "FIELDSET") continue;
       if (element.closest(".line")) continue;
+      if (element.type === "radio") {
+        // A radio group is required as a group (tap-first-dish-grid, D3): it is
+        // missing when nothing in it is checked. An unchecked radio's own value
+        // is never empty, so the value check below would let the whole group
+        // slip past. The RadioNodeList reports the checked radio's value — ""
+        // when none is — and every radio of the group would name it, so the
+        // group's first radio speaks for it, once. A no-op on forms without
+        // radios.
+        const group = form.elements[element.name];
+        if (!group.value && group[0] === element) missing.push(element.name);
+        continue;
+      }
       if (!element.value.trim()) missing.push(element.name);
     }
     return missing;
@@ -985,15 +1003,18 @@
     }
   }
 
-  // Topping picker (intake-topping-picker, D2): swap the hidden topping block
-  // when the dish select changes. The chosen dish's block shows; every other
-  // block hides and its checks clear, so a check can never ride a line for a
-  // dish that does not own it — `toppingIds` collects checks from the whole
-  // form, visible or not. The sync also runs on load, after the 401 refill
-  // above has restored the dish, so the dish the select starts on already
-  // shows its block — the same pattern as the production screen's preview.
+  // Topping picker (intake-topping-picker, D2; tap-first-dish-grid D4): swap the
+  // hidden topping block when the dish radio changes. The dish is a radio group
+  // named `recipe_id`, so the form listens for the group's bubbled `change` and
+  // reads `form.elements.recipe_id` — a RadioNodeList whose value is the checked
+  // card's dish id. The chosen dish's block shows; every other block hides and
+  // its checks clear, so a check can never ride a line for a dish that does not
+  // own it — `toppingIds` collects checks from the whole form, visible or not.
+  // The sync also runs on load, after the 401 refill above has restored the
+  // dish, so the dish the radios start on already shows its block — the same
+  // pattern as the production screen's preview.
   for (const form of document.querySelectorAll("form.order-start, form.order-add")) {
-    const dish = form.querySelector('select[name="recipe_id"]');
+    const dish = form.elements.recipe_id;
     const blocks = [...form.querySelectorAll(".order-toppings[data-recipe-id]")];
     const syncToppings = () => {
       const chosen = dish ? dish.value : "";
@@ -1005,7 +1026,12 @@
         }
       }
     };
-    if (dish) dish.addEventListener("change", syncToppings);
+    // The radio change event bubbles; only the dish group's radios re-point the
+    // blocks — the topping checkboxes carry no name, the other groups differ.
+    form.addEventListener("change", (event) => {
+      if (event.target.name !== "recipe_id") return;
+      syncToppings();
+    });
     syncToppings();
   }
 

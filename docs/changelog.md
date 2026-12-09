@@ -2,6 +2,23 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## User guide: managing the topping/substitution catalog (5.2)
+
+- The user guide grows a **The topping catalog** section — new §5, between
+  Recipes and Production — documenting the manager-only `/catalog` screen as a
+  walkthrough that runs as written: what the listing shows (signed deltas,
+  substitution markers, hidden badges, the dishes that reference each group),
+  the manager prerequisite, and every control — create, rename, add options,
+  edit in place, soft-hide — plus the clerk refusal. The guide's screens renumber
+  (§6–§12), with the contents list, the page table, the §4 catalog paragraph and
+  the endpoint-reference intro updated to match.
+- The guide's own standard holds: every quoted output was run against a live
+  server (`crepos serve`) on a freshly seeded database, and the screen was driven
+  in a browser over the same instance — the manager listing and create, rename,
+  add, edit and hide through the screen's own forms (hidden badge and gone Hide
+  control included), and the clerk's manager-only nav and refusal page, all as
+  documented.
+
 ## Manager catalog screen: list, create, edit, and hide groups and options (5.1)
 
 - `GET /catalog` is the manager-only screen that curates the shared

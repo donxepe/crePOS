@@ -10,10 +10,11 @@ Data rules: [`data-model.md`](../specs/001-dark-kitchen-management/data-model.md
 Runbook for the database file: [`backup.md`](backup.md)
 
 Contents: [Run it](#1-run-it) · [Log in](#2-log-in) · [Stock](#3-stock) ·
-[Recipes](#4-recipes) · [Production](#5-production) · [Orders](#6-orders) ·
-[Sales](#7-sales) · [Reports](#8-reports) · [Why the numbers are exact](#9-why-the-numbers-are-exact) ·
-[Refusals](#10-refusals-you-will-see) ·
-[Endpoint reference](#11-endpoint-reference)
+[Recipes](#4-recipes) · [The topping catalog](#5-the-topping-catalog) ·
+[Production](#6-production) · [Orders](#7-orders) · [Sales](#8-sales) ·
+[Reports](#9-reports) · [Why the numbers are exact](#10-why-the-numbers-are-exact) ·
+[Refusals](#11-refusals-you-will-see) ·
+[Endpoint reference](#12-endpoint-reference)
 
 ---
 
@@ -76,6 +77,7 @@ The pages:
 | `/stock` | balances, the low-stock badge, the add ingredient form, the record-a-movement and set-a-minimum cards, and the collapsed movement log; each ingredient's name links to its details page |
 | `/ingredients/{id}` | one ingredient's details page: its full movement ledger (50 per page, with a "Load older movements" link), the balance, and the display-unit change form |
 | `/recipes` | the dish catalog, the new-dish form, one dish's editor and version history |
+| `/catalog` | the manager-only topping catalog: every group and its options, with create, rename, edit and soft-hide forms; hidden entries stay listed, badged |
 | `/production` | log a run, see what previous runs took out of stock |
 | `/orders` | the order intake screen: build and edit the open order, choose the channel, fire, cancel, comp and settle — the whole order lifecycle on one screen |
 | `/sales` | the sales record: what the kitchen has charged, newest first, each sale with its total, its method and its kitchen ticket; the page records nothing |
@@ -353,9 +355,9 @@ Those quantities use the same round-up rule production uses, so the projection i
 exactly what logging the run will deduct.
 
 **A recipe references customization groups.** The groups and their options live
-in a shared catalog — defined once, globally, through the manager endpoints
-(§11) — and a dish references the groups it offers through the recipe-level
-join. A save carries `modifier_groups`, the catalog group ids the dish
+in a shared catalog — defined once, globally, on the catalog screen (§5) and its
+manager endpoints (§12) — and a dish references the groups it offers through the
+recipe-level join. A save carries `modifier_groups`, the catalog group ids the dish
 references, and upserts them into the join in place: an id the dish does not
 reference yet is attached, one it already references is left alone, and a save
 never strips a reference, so editing a recipe's price or lines can never carry
@@ -370,8 +372,8 @@ curl -b cookies.txt -X PUT http://127.0.0.1:8000/api/recipes/1 \
        "modifier_groups": [1]}'
 ```
 
-Attach and detach have their own endpoints too (§11). The option ids an order
-line selects (§6) are the dish's referenced, visible options — the same set the
+Attach and detach have their own endpoints too (§12). The option ids an order
+line selects (§7) are the dish's referenced, visible options — the same set the
 intake picker renders from — and are not listed by any endpoint yet; a script
 reads them from the database:
 
@@ -384,7 +386,200 @@ sqlite3 kitchen.db "select id, name, price_delta_cents, is_substitution from mod
 
 ---
 
-## 5. Production
+## 5. The topping catalog
+
+`/catalog` is where the manager curates the shared topping catalog: the groups
+dishes reference and their options — toppings, customizations and milk
+substitutions alike — defined once, globally (§4), so a dish offers them without
+carrying a copy. The **Catalog** link in the nav is manager-only, and the screen
+is manager territory end to end: a clerk is never offered the link, and opening
+`/catalog` directly gets a page that states the refusal in words and links back,
+printing no figures:
+
+```
+Managing the customization catalog requires a manager — your account is a clerk.
+The topping and substitution groups dishes offer are curated by managers alone;
+ask a manager to create, edit or hide a group or option.
+```
+
+The manager is the `admin` account `init` created. A database upgraded from
+before roles existed carries it backfilled to manager; a freshly created one
+starts every account as a clerk, so promote the account first — the same
+one-line backfill the roles migration applies to upgraded kitchens:
+
+```bash
+sqlite3 kitchen.db "update user set role='MANAGER' where login_name='admin';"
+```
+
+The screen lists every group in name order, **hidden entries included, badged
+`hidden`**: the dishes that reference the group ("Referenced by Crêpe Classique"
+or "No dish references this group yet"), and each option with its name, its
+signed price delta (`+0.00`, `+12.00`), its `substitution` marker and what it
+consumes. Every edit is labelled as applying live to every referencing dish for
+new orders — the catalog is the source of truth, not a copy per dish — and every
+control is a form posting to the manager endpoints (§12), so the screen and a
+script write the same rows.
+
+**Create a group.** The **New group** form at the bottom of the screen, or
+`POST /api/modifier-groups {name}`. Group names are unique among catalog groups;
+a duplicate is refused:
+
+```bash
+curl -b manager-cookies.txt -X POST http://127.0.0.1:8000/api/modifier-groups \
+  -H 'origin: http://127.0.0.1:8000' -H 'content-type: application/json' \
+  -d '{"name":"Toppings"}'
+# → 201, the group row: {"id":1,"name":"Toppings","hidden":false,"options":[]}
+curl -b manager-cookies.txt -X POST http://127.0.0.1:8000/api/modifier-groups \
+  -H 'origin: http://127.0.0.1:8000' -H 'content-type: application/json' \
+  -d '{"name":"Toppings"}'
+# → {"error":{"code":"VALIDATION_ERROR",
+#    "message":"a modifier group named 'Toppings' already exists","details":[]}}
+```
+
+**Add options.** Each group's option form takes the name, the price delta in
+whole cents — the form labels it "Price delta (cents)" — and the Substitution
+check. A delta finer than a cent is the request's mistake, not something to
+round away. Toppings gets its two:
+
+```bash
+curl -b manager-cookies.txt -X POST http://127.0.0.1:8000/api/modifier-groups/1/options \
+  -H 'origin: http://127.0.0.1:8000' -H 'content-type: application/json' \
+  -d '{"name":"Banana","price_delta_cents":1000}'
+# → 201, the option row: {"id":1,"name":"Banana","price_delta":"10.00",
+#    "is_substitution":false,"hidden":false,"ingredients":[]}
+curl -b manager-cookies.txt -X POST http://127.0.0.1:8000/api/modifier-groups/1/options \
+  -H 'origin: http://127.0.0.1:8000' -H 'content-type: application/json' \
+  -d '{"name":"Whipped cream","price_delta_cents":750}'
+# → 201, {"id":2,"name":"Whipped cream","price_delta":"7.50",
+#    "is_substitution":false,"hidden":false,"ingredients":[]}
+```
+
+**Rename a group.** The Milk group was created as `Milk options` and renamed
+once the name settled; every referencing dish sees the new name for new orders:
+
+```bash
+curl -b manager-cookies.txt -X POST http://127.0.0.1:8000/api/modifier-groups \
+  -H 'origin: http://127.0.0.1:8000' -H 'content-type: application/json' \
+  -d '{"name":"Milk options"}'
+# → 201, {"id":2,"name":"Milk options","hidden":false,"options":[]}
+curl -b manager-cookies.txt -X PATCH http://127.0.0.1:8000/api/modifier-groups/2 \
+  -H 'origin: http://127.0.0.1:8000' -H 'content-type: application/json' \
+  -d '{"name":"Milk"}'
+# → 200, the group row with the new name: {"id":2,"name":"Milk",
+#    "hidden":false,"options":[]}
+```
+
+**Add the substitution options.** Milk is the substitution story: **Dairy** at
++0.00 is the explicit default the picker shows, and the paid alternatives carry
+the substitution marker:
+
+```bash
+curl -b manager-cookies.txt -X POST http://127.0.0.1:8000/api/modifier-groups/2/options \
+  -H 'origin: http://127.0.0.1:8000' -H 'content-type: application/json' \
+  -d '{"name":"Dairy","price_delta_cents":0}'
+# → 201, the option row: {"id":3,"name":"Dairy","price_delta":"0.00",
+#    "is_substitution":false,"hidden":false,"ingredients":[]}
+curl -b manager-cookies.txt -X POST http://127.0.0.1:8000/api/modifier-groups/2/options \
+  -H 'origin: http://127.0.0.1:8000' -H 'content-type: application/json' \
+  -d '{"name":"Almond milk for dairy","price_delta_cents":25,"is_substitution":true}'
+# → 201, {"id":4,"name":"Almond milk for dairy","price_delta":"0.25",
+#    "is_substitution":true,"hidden":false,"ingredients":[]}
+```
+
+**A dish offers a group by referencing it** (§4). The screen then names the dish
+under the group — "Referenced by Crêpe Classique" — and every edit below reaches
+it for new orders without any dish edit:
+
+```bash
+curl -b manager-cookies.txt -X POST http://127.0.0.1:8000/api/recipes/1/modifier-groups \
+  -H 'origin: http://127.0.0.1:8000' -H 'content-type: application/json' \
+  -d '{"modifier_group_id":1}'
+# → 201, {"recipe_id":1,"modifier_groups":[{"id":1,"name":"Toppings","hidden":false}]}
+```
+
+**Edit an option in place.** Banana moves to +12.00, and Crêpe Classique offers
+the new delta for new orders with no dish edit. On the screen, **Save option**
+edits the name, delta and Substitution check in place; the check always rides
+the save, so unticking it clears the marker. Over the API an absent field is
+left untouched — send `is_substitution: false` to clear the marker, `true` to
+mark again:
+
+```bash
+curl -b manager-cookies.txt -X PATCH http://127.0.0.1:8000/api/modifier-groups/1/options/1 \
+  -H 'origin: http://127.0.0.1:8000' -H 'content-type: application/json' \
+  -d '{"name":"Banana","price_delta_cents":1200}'
+# → 200, {"id":1,"name":"Banana","price_delta":"12.00","is_substitution":false,
+#    "hidden":false,"ingredients":[]}
+curl -b manager-cookies.txt -X PATCH http://127.0.0.1:8000/api/modifier-groups/2/options/4 \
+  -H 'origin: http://127.0.0.1:8000' -H 'content-type: application/json' \
+  -d '{"is_substitution":false}'
+# → 200, {"id":4,"name":"Almond milk for dairy","price_delta":"0.25",
+#    "is_substitution":false,"hidden":false,"ingredients":[]}
+```
+
+**Hide is soft — nothing is deleted.** Hiding drops the entry from new orders on
+every referencing dish; the row stays, recorded lines keep their snapshots, and
+hiding twice is still hidden. Whipped cream goes:
+
+```bash
+curl -b manager-cookies.txt -X POST http://127.0.0.1:8000/api/modifier-groups/1/options/2/hide \
+  -H 'origin: http://127.0.0.1:8000'
+# → 200, {"id":2,"name":"Whipped cream","price_delta":"7.50",
+#    "is_substitution":false,"hidden":true,"ingredients":[]}
+```
+
+The picker drops it — an intake still carrying the hidden option is refused, so
+the clerk re-loads and re-picks (§7):
+
+```bash
+curl -b cookies.txt -X POST http://127.0.0.1:8000/api/orders \
+  -H 'origin: http://127.0.0.1:8000' -H 'content-type: application/json' \
+  -d '{"channel":"counter","lines":[{"recipe_id":1,"plates":1,"modifiers":[2]}]}'
+# → {"error":{"code":"NOT_FOUND",
+#    "message":"line 1 selects modifier option 2 (Whipped cream), which recipe 1
+#    does not offer — a line can only select the options of the groups its dish
+#    references","details":[]}}
+```
+
+The row stays in the database, and the screen keeps it listed, badged `hidden`,
+with the Hide control gone for it:
+
+```bash
+sqlite3 kitchen.db "select id, name, hidden from modifier_option;"
+# → 1|Banana|0
+#   2|Whipped cream|1
+#   3|Dairy|0
+#   4|Almond milk for dairy|0
+```
+
+A whole group hides the same way — the Milk group, badged hidden, keeps Dairy
+and Almond listed under it:
+
+```bash
+curl -b manager-cookies.txt -X POST http://127.0.0.1:8000/api/modifier-groups/2/hide \
+  -H 'origin: http://127.0.0.1:8000'
+# → 200, the group row "hidden":true — its options listed with it
+```
+
+**A clerk is refused.** Every endpoint above is manager-gated, and the screen's
+own gate states the refusal a script gets:
+
+```bash
+curl -b cookies.txt -X POST http://127.0.0.1:8000/api/modifier-groups \
+  -H 'origin: http://127.0.0.1:8000' -H 'content-type: application/json' \
+  -d '{"name":"Secret menu"}'
+# → {"error":{"code":"VALIDATION_ERROR",
+#    "message":"managing the customization catalog requires a manager — user 2
+#    is a clerk","details":[]}}
+```
+
+One thing the screen does not manage: what an option consumes. The `ingredients`
+rows are API-only (§12) — the listing shows them when set, and the screen's
+option forms edit the name, delta and substitution marker only.
+
+---
+
+## 6. Production
 
 `/production` is the run log a cook uses: pick the dish, type the plates, submit. The
 form posts to `POST /api/production {recipe_id, plates}` — the same endpoint a script
@@ -444,7 +639,7 @@ from=2026-11-22T14:00:00+02:00`. Leaving a bound empty leaves that side open.
 
 ---
 
-## 6. Orders
+## 7. Orders
 
 `/orders` is where an order is born and where it dies. The intake screen shows
 the clerk's order in progress — the newest one they hold that has not settled,
@@ -629,7 +824,7 @@ curl -b cookies.txt -X POST http://127.0.0.1:8000/api/production \
 #    {"name":"Cheese","quantity_used":"0.005","unit_cost":"8.00","line_cost":"0.04"}
 ```
 
-A run not linked to an order line is a plain batch run, unchanged (§5).
+A run not linked to an order line is a plain batch run, unchanged (§6).
 
 ### Cancel, with its role gate
 
@@ -697,7 +892,7 @@ uber_eats settles through the platform: no method is offered, the platform
 collects the money, and the clerk only records that it did — settling with an
 empty body writes the Sale as `PLATFORM`. An order comped to zero settles as a
 `0.00` sale. The settlement records no lines of its own: the order's lines and
-event log are the record of the dishes (§7).
+event log are the record of the dishes (§8).
 
 ### The order survives a reload
 
@@ -710,13 +905,13 @@ an empty order.
 
 ---
 
-## 7. Sales
+## 8. Sales
 
 `/sales` is the sales record: what the kitchen has charged, newest first. Each
 sale shows the amount charged, the payment method, who recorded it and when,
 and a **print kitchen ticket** link — and the count of the older ones links to
 the API's full list. The page records nothing: an order is built, edited, fired
-and settled on the order intake screen (§6), and the settlement is what writes
+and settled on the order intake screen (§7), and the settlement is what writes
 the sale.
 
 The old write path is gone with the client-side cart. `POST /api/sales` no
@@ -733,7 +928,7 @@ curl -b cookies.txt -X POST http://127.0.0.1:8000/api/sales \
 
 Recording happens where the order is built: settle the order on `/orders` and
 the settlement writes the sale — the order's own charged total, less anything
-comped on it, with the channel's method (§6):
+comped on it, with the channel's method (§7):
 
 ```bash
 curl -b cookies.txt -X POST http://127.0.0.1:8000/api/orders/1/settle \
@@ -747,7 +942,7 @@ log are the record of the dishes — the order, its lines and its event log
 already say it, twice over.
 
 **A sale never touches stock.** Plates leave the shelf when they are *made*
-(Production, §5); a sale is a revenue record. Settling an order changes no
+(Production, §6); a sale is a revenue record. Settling an order changes no
 balance and writes no movement — the kitchen works from the printed ticket,
 and logging production against it is the only deduction path.
 
@@ -762,7 +957,7 @@ Every sale in the list has a **print kitchen ticket** link (`/sales/{id}/ticket`
 The ticket is a work order, not a bill: ticket number, time, and each dish with
 its plate count and its selected modifiers — no money anywhere. A sale that
 settles an order prints the order's recorded selections, the same rows the
-order's own ticket prints (§6); a sale that predates orders printed its own
+order's own ticket prints (§7); a sale that predates orders printed its own
 snapshot lines, and prints those. The **Print ticket** button opens the
 browser's print dialog; the printed sheet carries no navigation.
 
@@ -778,7 +973,7 @@ curl -b cookies.txt 'http://127.0.0.1:8000/api/sales/7'   # one sale, for a repr
 
 ---
 
-## 8. Reports
+## 9. Reports
 
 `/reports` replaces the spreadsheet. Three blocks, all read from the ledger:
 
@@ -823,7 +1018,7 @@ Three things this page deliberately does:
 
 ---
 
-## 9. Why the numbers are exact
+## 10. Why the numbers are exact
 
 - **Money is integer cents; quantities are integers in the ingredient's minor unit**
   (kg → milligrams, L → millilitres, pieces → one piece). No float is ever computed.
@@ -840,7 +1035,7 @@ erasing the row that was wrong.
 
 ---
 
-## 10. Refusals you will see
+## 11. Refusals you will see
 
 Every failure has the same shape, so a cook can act on it without reading the code:
 
@@ -861,7 +1056,7 @@ the entry list read exactly the same before and after.
 
 ---
 
-## 11. Endpoint reference
+## 12. Endpoint reference
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -908,5 +1103,6 @@ the entry list read exactly the same before and after.
 | GET | `/api/summaries/period?from&to` | the period report |
 
 The six pages (`/stock`, `/recipes`, `/production`, `/orders`, `/sales`, `/reports`) read the
-same endpoints, so the screen and the JSON never report two different numbers for
+same endpoints, and every control on the catalog screen posts to the same manager
+endpoints, so the screen and the JSON never report two different numbers for
 the same ledger.

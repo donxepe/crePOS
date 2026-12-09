@@ -2,6 +2,27 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## RED radio-card dish lookup for the shared-catalog E2E (1.3)
+
+Task 1.3 of the tap-first-dish-grid change: the end-to-end dish lookup reads
+the radio-card markup before any radio code exists (constitution Principle II):
+
+- `tests/integration/test_shared_catalog_e2e.py` replaces `DISH_OPTION_RE`
+  with `DISH_CARD_RE`: the lookup (`dish_card`, formerly `dish_option`) finds
+  the start form's dish card — the label wrapping the dish's `recipe_id`
+  radio — reading the id from the radio's value and the plate price from the
+  card text (`Crêpe Classique — 3.00 EUR / plate`, design D1/D8), the figure
+  the order is charged from.
+
+RED by design: the regex requires the radio input itself, so the lookup
+cannot pair the current `<select>`'s `name="recipe_id"` with its option
+values — against today's markup it finds no card and the E2E fails at its
+first step, exactly task 2.1's implementation scope. The flow assertions
+stay unchanged: the milk substitution (+0.25), the 3.00 + 0.50 + 0.75 +
+0.25 = 4.50 charge with its 0.50 order-time snapshot, the ticket, and the
+stock deductions — proven by the lookup passing against a throwaway
+radio-card template patch, reverted byte-identical.
+
 ## RED radio-markup tests for the add-line form's dish cards (1.2)
 
 Task 1.2 of the tap-first-dish-grid change: the add-line form gets the same

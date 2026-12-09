@@ -2,6 +2,33 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## RED radio-markup tests for the tap-first intake screen (1.1)
+
+The tap-first-dish-grid change has its failing markup pins before any radio
+code exists (constitution Principle II):
+
+- `tests/integration/test_order_intake_ui.py` rewrites the start form's pins
+  from `<select>` markup to radio markup: the channel is a radio group of
+  `whatsapp`, `uber_eats`, and `counter` with nothing checked until chosen
+  (design D6); one dish radio per dish, the card text carrying name, price,
+  and plate unit — `Crêpe Classique — 3.00 EUR / plate` — with the first dish
+  checked by default; a dish with no saved version is a disabled radio whose
+  card states the "no saved version" reason (D5); the plates input keeps
+  `min="1"`.
+- The settle form's pin becomes `payment_method` radios — `CASH`, `CARD`,
+  `TRANSFER` — exactly one checked and it the first, when two or more methods
+  exist; uber_eats keeps settling as PLATFORM with no control.
+- Radio parsing lives in four helpers (`radios`, `radio_value`, `radio_tag`,
+  `dish_card`): a group's tags in DOM order, one radio's value, one radio's
+  tag, and one dish card's visible text — task 1.2 reuses them for the
+  add-line form.
+
+RED by design: the two rewritten tests fail against the current `<select>`
+markup — the radio groups parse empty — exactly task 2.1's implementation
+scope. The file's other 20 tests are green regression nets, and the pins were
+proven satisfiable against a throwaway radio-markup template patch, reverted
+byte-identical.
+
 ## End-to-end through the screens: the whole topping flow proved on the UI (7.1)
 
 - `tests/integration/test_shared_catalog_e2e.py` drives the whole feature

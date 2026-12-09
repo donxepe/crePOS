@@ -9,9 +9,10 @@ asserted at the HTTP boundary over a throwaway database:
 * the page contract's negotiation — an anonymous HTML navigation is sent to
   sign in, an API-shaped one keeps the `401` envelope — and the nav marking
   the Orders page current;
-* the start form: the channel options, the priced dishes, a dish with no
-  saved version stated as unpriceable and disabled, and the empty entry
-  while no dish exists;
+* the start form: the channel radio group — nothing checked until chosen —
+  one dish radio card per dish carrying name, price, and plate unit, the
+  first dish checked by default, a dish with no saved version a disabled
+  radio card stating its reason, and the empty entry while no dish exists;
 * the topping picker's rendering: a hidden checkbox block per topping-bearing
   dish in both the start-order and add-line forms — one checkbox per option,
   its value the option id, its label the name and the price delta — and no
@@ -27,7 +28,8 @@ asserted at the HTTP boundary over a throwaway database:
   follows the state — the transition's next step along the forward path,
   cancellation before fire for a clerk and after fire for a manager only,
   comping the manager's alone, settlement at `handed_off` with the channel's
-  methods (uber_eats settling as PLATFORM without a choice);
+  methods as radios — the first checked (uber_eats settling as PLATFORM
+  without a choice);
 * the freezes: a fired order's lines, a comped line, an order comped as a
   whole; and the working-order semantics — the newest in-progress order,
   back to the earlier one when the newest settles, back to the start form
@@ -37,6 +39,10 @@ asserted at the HTTP boundary over a throwaway database:
 The orders are driven over the API (the endpoint the screen's own forms
 post to), so every assertion stays on the wire: what the page prints is
 exactly what the endpoints wrote.
+
+RED until `order_intake.html` renders radio markup (tap-first-dish-grid,
+task 2.1): the start form's channel radios, dish radio cards, and the
+settle form's payment-method radios are the interface task 2.1 must provide.
 """
 
 import re
@@ -330,6 +336,46 @@ def page(client: TestClient) -> str:
     return response.text
 
 
+# Radio-card markup (tap-first-dish-grid, D1): the parsers the radio
+# assertions read — a page's radio group, one radio's tag, one card's text.
+
+
+def radios(body: str, name: str) -> list[str]:
+    """Every radio input named `name`, in DOM order, as its full opening tag.
+
+    The intake contract (design D1): a radio renders as
+    `<input type="radio" name="…" …>` — `type` then `name`, with `value`,
+    `checked`, and `disabled` in any order after.
+    """
+    return re.findall(rf'<input type="radio" name="{name}"[^>]*>', body)
+
+
+def radio_value(tag: str) -> str:
+    """The value a radio's opening tag carries."""
+    match = re.search(r'value="([^"]*)"', tag)
+    assert match is not None, f"radio tag carries no value: {tag}"
+    return match.group(1)
+
+
+def radio_tag(body: str, name: str, value: str) -> str:
+    """The one radio named `name` whose value is `value` — its opening tag."""
+    matches = [tag for tag in radios(body, name) if f'value="{value}"' in tag]
+    assert len(matches) == 1, f"expected exactly one {name} radio valued {value!r}, found {len(matches)}"
+    return matches[0]
+
+
+def dish_card(body: str, dish: int) -> str:
+    """The visible text of the dish card holding dish `dish`'s radio: the label
+    wrapping it, tags stripped — the card's text, as the clerk reads it."""
+    match = re.search(
+        rf'<label\b[^>]*>(?:(?!</?label\b)[\s\S])*?name="recipe_id"(?:(?!</?label\b)[\s\S])*?'
+        rf'value="{dish}"(?:(?!</?label\b)[\s\S])*?</label>',
+        body,
+    )
+    assert match is not None, f"no dish card renders a radio for dish {dish}"
+    return re.sub(r"<[^>]+>", " ", match.group(0))
+
+
 # --------------------------------------------------------------- page contract
 
 
@@ -358,18 +404,36 @@ def test_the_nav_marks_the_orders_page_current(session: TestClient):
 # ----------------------------------------------------------------- start form
 
 
-def test_the_start_form_offers_channels_and_priced_dishes(session: TestClient, db_path: Path):
+def test_the_start_form_offers_channel_radios_and_dish_cards(session: TestClient, db_path: Path):
+    """The start form's choices are radios (tap-first-dish-grid, D1/D5/D6): the
+    channel is a radio group with nothing checked until chosen, every dish is a
+    radio card whose text carries name, price, and plate unit, the first dish is
+    checked by default, and a dish with no saved version is a disabled radio card
+    stating its reason. RED until `order_intake.html` renders radio markup (2.1).
+    """
     orphan = add_versionless_recipe(db_path, "Mystery special")
     body = page(session)
     assert 'class="order order-start" action="/api/orders"' in body
-    assert '<option value="">Choose a channel…</option>' in body
-    for channel in ("whatsapp", "uber_eats", "counter"):
-        assert f'<option value="{channel}">{channel}</option>' in body
+
+    # Channel: one radio per channel, nothing checked until chosen (D6).
+    channels = radios(body, "channel")
+    assert {radio_value(tag) for tag in channels} == {"whatsapp", "uber_eats", "counter"}
+    assert not any("checked" in tag for tag in channels)
+
+    # Dishes: one radio card per dish; the first dish (the catalog is in name
+    # order) is checked by default; the card's text carries name, price, and
+    # plate unit.
     crepe = dish_id(session)
-    assert f'<option value="{crepe}">{DISH} — 3.00 EUR / plate</option>' in body
-    # A dish with no saved version has no price to charge: stated, not offered.
-    assert f'<option value="{orphan}" disabled>' in body
-    assert "no saved version yet" in body
+    dish_radios = radios(body, "recipe_id")
+    assert {radio_value(tag) for tag in dish_radios} == {str(crepe), str(orphan)}
+    assert "checked" in radio_tag(body, "recipe_id", str(crepe))
+    assert f"{DISH} — 3.00 EUR / plate" in dish_card(body, crepe)
+
+    # A dish with no saved version has no price to charge: a disabled radio
+    # whose card states the reason (D5).
+    assert "disabled" in radio_tag(body, "recipe_id", str(orphan))
+    assert "no saved version" in dish_card(body, orphan)
+
     assert 'name="plates" type="number" min="1" step="1" value="1" required' in body
 
 
@@ -626,9 +690,13 @@ def test_a_whatsapp_order_settles_with_a_method_choice(session: TestClient):
     order = intake(session, channel="whatsapp")
     advance_to(session, order["id"], "handed_off")
     body = page(session)
-    assert 'name="payment_method"' in body
-    for method in ("CASH", "CARD", "TRANSFER"):
-        assert f'<option value="{method}">{method}</option>' in body
+    # Two or more methods: the settle form offers them as radios (D1), the
+    # first method checked by default (D6). RED until `order_intake.html`
+    # renders radio markup (tap-first-dish-grid, 2.1).
+    methods = radios(body, "payment_method")
+    assert {radio_value(tag) for tag in methods} == {"CASH", "CARD", "TRANSFER"}
+    assert sum("checked" in tag for tag in methods) == 1
+    assert "checked" in methods[0]
     settle(session, order["id"], "CASH")
     # Settled: the screen is back to the start form, the order left it.
     body = page(session)

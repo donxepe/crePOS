@@ -24,7 +24,9 @@ asserted at the HTTP boundary over a throwaway database:
   and the kitchen ticket printing the picks;
 * the working order's card: its lines with the steppers and remove controls
   (the decrements disabled at one plate), the charged total, the add-line
-  form, the kitchen-ticket link, and the lifecycle forms whose visibility
+  form — the same dish radio cards as the start form, the version-less
+  dish's disabled card included — the kitchen-ticket link, and the
+  lifecycle forms whose visibility
   follows the state — the transition's next step along the forward path,
   cancellation before fire for a clerk and after fire for a manager only,
   comping the manager's alone, settlement at `handed_off` with the channel's
@@ -41,8 +43,9 @@ post to), so every assertion stays on the wire: what the page prints is
 exactly what the endpoints wrote.
 
 RED until `order_intake.html` renders radio markup (tap-first-dish-grid,
-task 2.1): the start form's channel radios, dish radio cards, and the
-settle form's payment-method radios are the interface task 2.1 must provide.
+task 2.1): the start form's channel radios, dish radio cards, the add-line
+form's dish radio cards, and the settle form's payment-method radios are the
+interface task 2.1 must provide.
 """
 
 import re
@@ -435,6 +438,31 @@ def test_the_start_form_offers_channel_radios_and_dish_cards(session: TestClient
     assert "no saved version" in dish_card(body, orphan)
 
     assert 'name="plates" type="number" min="1" step="1" value="1" required' in body
+
+
+def test_the_add_line_form_offers_the_same_dish_radio_group(session: TestClient, db_path: Path):
+    """With an order in progress, the add-line form renders the start form's
+    dish radio group (tap-first-dish-grid, D1/D5): one radio card per dish
+    whose text carries name, price, and plate unit, and a dish with no saved
+    version a disabled radio card stating its reason. RED until
+    `order_intake.html` renders radio markup (2.1).
+    """
+    orphan = add_versionless_recipe(db_path, "Mystery special")
+    order = intake(session)
+    body = page(session)
+    assert f'<form class="order order-add" action="/api/orders/{order["id"]}/lines">' in body
+
+    # The same dish radio group as the start form: one radio per dish, and
+    # the card's text carries name, price, and plate unit.
+    crepe = dish_id(session)
+    dish_radios = radios(body, "recipe_id")
+    assert {radio_value(tag) for tag in dish_radios} == {str(crepe), str(orphan)}
+    assert f"{DISH} — 3.00 EUR / plate" in dish_card(body, crepe)
+
+    # A dish with no saved version has no price to charge: a disabled radio
+    # whose card states the reason (D5).
+    assert "disabled" in radio_tag(body, "recipe_id", str(orphan))
+    assert "no saved version" in dish_card(body, orphan)
 
 
 def test_the_entry_is_empty_until_a_dish_exists(client: TestClient, db_path: Path):

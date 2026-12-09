@@ -2,6 +2,26 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## RED radio-markup tests for the add-line form's dish cards (1.2)
+
+Task 1.2 of the tap-first-dish-grid change: the add-line form gets the same
+failing dish-radio pin before any radio code exists (constitution Principle
+II):
+
+- `tests/integration/test_order_intake_ui.py` adds
+  `test_the_add_line_form_offers_the_same_dish_radio_group`: with an order in
+  progress, the add-line form renders the start form's dish radio group — one
+  radio per dish, the card text carrying name, price, and plate unit
+  (`Crêpe Classique — 3.00 EUR / plate`), and a dish with no saved version a
+  disabled radio whose card states the "no saved version" reason (design
+  D1/D5) — reusing task 1.1's four radio-parsing helpers.
+
+RED by design: the new test fails against the current `<select>` markup —
+the radio group parses empty — exactly task 2.1's implementation scope. The
+file's 20 green tests stay green regression nets, and the pin was proven
+satisfiable against a throwaway radio-markup template patch, reverted
+byte-identical.
+
 ## RED radio-markup tests for the tap-first intake screen (1.1)
 
 The tap-first-dish-grid change has its failing markup pins before any radio

@@ -2,6 +2,26 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Dish categories reach the user guide (5.3)
+
+- `docs/user-guide.md` gains **§6 "Dish categories"** between the topping
+  catalog and production: the manager's `/categories` screen (create with the
+  unique-name refusal, rename/reorder by PATCH, the guarded retire), the recipe
+  forms' category picker with the explicit-null move-out the guarded retire
+  needs, the catalog's additive `category` key, and the intake screen's
+  category sections — one section per category that has dishes in the
+  manager's display order, the uncategorized dishes together in the trailing
+  "Uncategorized" section, and the add-line form rendering the same sections.
+  The contents, pages table, refusals table and endpoint reference carry the
+  new screen, the three `/api/categories` endpoints and the catalog's new key.
+- Every output quoted was captured live against a seeded database: the section
+  order the manager curated (Postres reordered behind Bebidas), the retire
+  refusal while a dish references the category, the move-out-then-retire path,
+  the retired category refused as assignable, and the clerk's refusal on every
+  endpoint and on the screen itself.
+- User-visible behavior (constitution Principle V): managers group dishes into
+  curated categories; clerks order from the intake grid's category sections.
+
 ## RED tests for the intake grid's category sections (5.1)
 
 - The file pins the intake grid's category sections before 5.2 lands

@@ -35,6 +35,9 @@ class Recipe(Base):
     name: Mapped[str] = mapped_column(unique=True)
     # Nullable until the first version is saved; repointed on every save.
     current_version_id: Mapped[int | None] = mapped_column(ForeignKey("recipe_version.id"))
+    # The category section this dish appears under (dish-categories D2): null
+    # means uncategorized — the dish groups into the trailing section.
+    category_id: Mapped[int | None] = mapped_column(ForeignKey("category.id"))
 
     # Two foreign keys link these tables (recipe.current_version_id and
     # recipe_version.recipe_id), so each relationship names its own.

@@ -19,6 +19,7 @@ def utc_now() -> datetime:
     return datetime.now(UTC)
 
 
+from app.models.category import Category
 from app.models.ingredient import Ingredient, IngredientPrice, IngredientStock
 from app.models.modifier import ModifierGroup, ModifierOption, ModifierOptionIngredient
 from app.models.movement import MovementType, StockMovement
@@ -36,6 +37,7 @@ from app.models.sale import PaymentMethod, Sale, SaleLine
 from app.models.user import User, UserRole
 
 __all__ = [
+    "Category",
     "Ingredient",
     "IngredientPrice",
     "IngredientStock",
@@ -231,6 +233,30 @@ def _migrate_modifiers(engine: Engine) -> None:
             )
 
 
+def _migrate_categories(engine: Engine) -> None:
+    """Add the `recipe.category_id` link an existing kitchen is missing (dish-categories 1.2).
+
+    The column is the dish's category (design D2): nullable, null means
+    uncategorized, so every dish a shipped kitchen already carries reads back
+    unchanged — grouping is opt-in per dish. The `category` table itself is
+    new, so `create_all` below builds it; no migration is needed for it. The
+    `REFERENCES` clause may name a table that does not exist yet: SQLite
+    resolves the target at DML time, and `create_all` builds `category` before
+    any row can point at it — the same idiom as the order-lifecycle links
+    above. SQLite supports `ADD COLUMN` of a nullable column directly, so no
+    table copy is needed.
+    """
+    inspector = inspect(engine)
+    if "recipe" not in inspector.get_table_names():
+        return
+    if "category_id" in _column_names(inspector, "recipe"):
+        return
+    with engine.begin() as connection:
+        connection.execute(
+            text("ALTER TABLE recipe ADD COLUMN category_id INTEGER REFERENCES category(id)")
+        )
+
+
 def create_schema(engine: Engine) -> None:
     """Create every entity table on `engine`, idempotently (data-model.md).
 
@@ -246,4 +272,5 @@ def create_schema(engine: Engine) -> None:
     _migrate_ingredient_display_unit(engine)
     _migrate_order_lifecycle(engine)
     _migrate_modifiers(engine)
+    _migrate_categories(engine)
     Base.metadata.create_all(engine)

@@ -2,6 +2,23 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## The `Category` model and the dish link land (1.2)
+
+- `src/app/models/category.py` adds the `Category` entity (design D1): a
+  manager-curated section home with `id`, a database-enforced unique `name`,
+  the manager-chosen `sort_order`, and the `hidden` retirement flag. Unlike
+  the modifier catalog's soft-hide, retiring a category is guarded by dish
+  references at the API (design D3) — recorded here so the divergence is not
+  "corrected" back later.
+- `Recipe` gains the nullable `category_id` FK (design D2): null means
+  uncategorized, so no existing dish changes behaviour and the addition is
+  purely additive.
+- `create_schema` registers the idempotent `ALTER TABLE … ADD COLUMN`
+  addition for existing kitchens (design D9), reusing the order-lifecycle
+  idiom: the `REFERENCES` clause may name the new `category` table before
+  `create_all` builds it. The 1.1 schema tests are GREEN, and a second
+  `create_schema` run still changes nothing.
+
 ## Dish category schema contract (`category`, `recipe.category_id`) (1.1)
 
 - `tests/unit/test_category_schema.py` pins the schema contract of the

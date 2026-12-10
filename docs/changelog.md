@@ -2,6 +2,30 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## The category API contract pinned before it lands (2.1)
+
+- `tests/integration/test_category_api.py` pins the dish-categories category
+  API before any implementation lands (constitution Principle II): the
+  manager-gated create answers the row `{id, name, sort_order, hidden}` with
+  the name trimmed and never blank, new categories append at the end
+  (`sort_order` grows), and a duplicate name is refused at create and at
+  rename; one PATCH carries `name` and/or `sort_order` and the new display
+  order is recorded in the database; retire (`POST /api/categories/{id}/hide`)
+  hides an empty category — the row stays, hiding twice is idempotent — while
+  retiring a category a dish references is refused, leaving the category
+  visible and the dish's reference intact (spec R1/R4/R5, design D3 — the
+  deliberate divergence from the modifier catalog's soft-hide the risk
+  register pins).
+- The "a retired category is not assignable" guard (spec R5) is pinned as a
+  service function — `assignable_category(session, category_id) -> Category`,
+  refusing a hidden category with `VALIDATION_ERROR` and a missing one with
+  `NOT_FOUND` — because design D7 gives categories no attach endpoint: the
+  recipe save path (3.2) is the only assignment, and it will call this guard.
+- RED by design: the file fails at collection (`ModuleNotFoundError:
+  app.services.categories`) until task 2.2 lands the endpoints and the guard.
+  The assertions were proven against a throwaway stub of the pinned interface
+  (13/13 passed), then the stub was removed; `ruff check src tests` clean.
+
 ## The `Category` model and the dish link land (1.2)
 
 - `src/app/models/category.py` adds the `Category` entity (design D1): a

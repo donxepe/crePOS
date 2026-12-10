@@ -2,6 +2,31 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Recipe saves carry the category; the catalog reports it (3.1)
+
+- `tests/integration/test_recipe_categories.py` pins the recipe save path and
+  the catalog before 3.2 lands (constitution Principle II): `POST
+  /api/recipes` and `PUT /api/recipes/{id}` accept `category_id` — a new dish
+  can be created in a category, a save moves a dish to a category, and an
+  explicit `category_id: null` moves it out again (design D4's unblock path)
+  — with every assignment observable on `GET /api/recipes` (spec R2/R6,
+  design D7).
+- Each catalog row carries an additive `category` key (design D5): the
+  category's live row `{id, name, sort_order}` — a rename is reflected on
+  every dish's entry — or `null` when uncategorized (spec R6), while the
+  header keeps every contract key, so the subset-asserted catalog contract
+  tests stay valid.
+- The retired-category guard rides on the saves (spec R5, design D7): both
+  saves refuse a retired category in the guard's own terms — the refusal names
+  the retired category, not an unknown field — leaving no dish behind from the
+  POST and the dish's category untouched by the PUT; an unknown category is
+  `NOT_FOUND`, the vocabulary `assignable_category` answers (2.1).
+- RED by design: all 8 tests fail today — the saves refuse `category_id` as
+  an unknown field, the catalog has no `category` key — until 3.2 carries the
+  category through the save path and adds the catalog key. The assertions were
+  proven against a throwaway stub of the pinned interface (8/8 passed), then
+  the stub was removed; `ruff check src tests` clean.
+
 ## The dish categories API lands, with the guarded retire (2.2)
 
 - The manager-gated category endpoints exist: `POST /api/categories` creates a

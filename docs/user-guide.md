@@ -11,10 +11,11 @@ Runbook for the database file: [`backup.md`](backup.md)
 
 Contents: [Run it](#1-run-it) · [Log in](#2-log-in) · [Stock](#3-stock) ·
 [Recipes](#4-recipes) · [The topping catalog](#5-the-topping-catalog) ·
-[Production](#6-production) · [Orders](#7-orders) · [Sales](#8-sales) ·
-[Reports](#9-reports) · [Why the numbers are exact](#10-why-the-numbers-are-exact) ·
-[Refusals](#11-refusals-you-will-see) ·
-[Endpoint reference](#12-endpoint-reference)
+[Dish categories](#6-dish-categories) · [Production](#7-production) ·
+[Orders](#8-orders) · [Sales](#9-sales) · [Reports](#10-reports) ·
+[Why the numbers are exact](#11-why-the-numbers-are-exact) ·
+[Refusals](#12-refusals-you-will-see) ·
+[Endpoint reference](#13-endpoint-reference)
 
 ---
 
@@ -76,10 +77,11 @@ The pages:
 | `/signin` | the sign-in form; every other page sends you here when you are not signed in |
 | `/stock` | balances, the low-stock badge, the add ingredient form, the record-a-movement and set-a-minimum cards, and the collapsed movement log; each ingredient's name links to its details page |
 | `/ingredients/{id}` | one ingredient's details page: its full movement ledger (50 per page, with a "Load older movements" link), the balance, and the display-unit change form |
-| `/recipes` | the dish catalog, the new-dish form, one dish's editor, its topping-groups section and version history |
+| `/recipes` | the dish catalog, the new-dish form, one dish's editor, its topping-groups section, the category picker and version history |
 | `/catalog` | the manager-only topping catalog: every group and its options, with create, rename, edit and soft-hide forms; hidden entries stay listed, badged |
+| `/categories` | the manager-only categories screen: every category in display order — retired ones badged `retired` — with the dishes that reference each, and create, rename, reorder and retire forms |
 | `/production` | log a run, see what previous runs took out of stock |
-| `/orders` | the order intake screen: build and edit the open order, choose the channel, fire, cancel, comp and settle — the whole order lifecycle on one screen |
+| `/orders` | the order intake screen: build and edit the open order in category sections, choose the channel, fire, cancel, comp and settle — the whole order lifecycle on one screen |
 | `/sales` | the sales record: what the kitchen has charged, newest first, each sale with its total, its method and its kitchen ticket; the page records nothing |
 | `/reports` | dish costs and margins, the period summary, the value of the shelf |
 
@@ -356,7 +358,7 @@ exactly what logging the run will deduct.
 
 **A recipe references customization groups.** The groups and their options live
 in a shared catalog — defined once, globally, on the catalog screen (§5) and its
-manager endpoints (§12) — and a dish references the groups it offers through the
+manager endpoints (§13) — and a dish references the groups it offers through the
 recipe-level join. A save carries `modifier_groups`, the catalog group ids the dish
 references, and upserts them into the join in place: an id the dish does not
 reference yet is attached, one it already references is left alone, and a save
@@ -372,8 +374,8 @@ curl -b cookies.txt -X PUT http://127.0.0.1:8000/api/recipes/1 \
        "modifier_groups": [1]}'
 ```
 
-Attach and detach have their own endpoints too (§12). The option ids an order
-line selects (§7) are the dish's referenced, visible options — the same set the
+Attach and detach have their own endpoints too (§13). The option ids an order
+line selects (§8) are the dish's referenced, visible options — the same set the
 intake picker renders from — and are not listed by any endpoint yet; a script
 reads them from the database:
 
@@ -389,9 +391,9 @@ sqlite3 kitchen.db "select id, name, price_delta_cents, is_substitution from mod
 groups** section below the editor: every catalog group in name order — hidden
 entries included, badged `hidden` — with its visible option count and whether
 this dish references it, and one toggle per group. **Add Milk to this dish**
-posts the reference endpoint (§12), the page reloads and re-reads the dish, and
+posts the reference endpoint (§13), the page reloads and re-reads the dish, and
 the control becomes **Remove Milk from this dish**; the intake picker offers
-the group's visible options for new orders from that moment (§7), and removing
+the group's visible options for new orders from that moment (§8), and removing
 the group takes them away. Any signed-in staff may toggle — the gate is the
 recipe save's own — while the groups and their options stay manager territory
 (§5). A hidden group stays listed, badged, and offers nothing to new orders.
@@ -429,7 +431,7 @@ or "No dish references this group yet"), and each option with its name, its
 signed price delta (`+0.00`, `+12.00`), its `substitution` marker and what it
 consumes. Every edit is labelled as applying live to every referencing dish for
 new orders — the catalog is the source of truth, not a copy per dish — and every
-control is a form posting to the manager endpoints (§12), so the screen and a
+control is a form posting to the manager endpoints (§13), so the screen and a
 script write the same rows.
 
 **Create a group.** The **New group** form at the bottom of the screen, or
@@ -541,7 +543,7 @@ curl -b manager-cookies.txt -X POST http://127.0.0.1:8000/api/modifier-groups/1/
 ```
 
 The picker drops it — an intake still carrying the hidden option is refused, so
-the clerk re-loads and re-picks (§7):
+the clerk re-loads and re-picks (§8):
 
 ```bash
 curl -b cookies.txt -X POST http://127.0.0.1:8000/api/orders \
@@ -586,12 +588,179 @@ curl -b cookies.txt -X POST http://127.0.0.1:8000/api/modifier-groups \
 ```
 
 One thing the screen does not manage: what an option consumes. The `ingredients`
-rows are API-only (§12) — the listing shows them when set, and the screen's
+rows are API-only (§13) — the listing shows them when set, and the screen's
 option forms edit the name, delta and substitution marker only.
 
 ---
 
-## 6. Production
+## 6. Dish categories
+
+`/categories` is where the manager curates the dish categories — the sections
+the order intake screen groups dishes into (§8). A category is defined once,
+globally, like a topping group (§5): the name and display order live here, and
+a dish references one category or stays uncategorized. Categories surface on
+the intake grid only — the production picker, the recipe list and the reports
+are unchanged. The screen is manager territory end to end: the **Categories**
+link in the nav is manager-only, and a clerk opening `/categories` directly
+gets a page that states the refusal in words and links back, printing no
+figures:
+
+```
+Managing the dish categories requires a manager — your account is a clerk.
+The sections dishes group into are curated by managers alone; ask a manager
+to create, rename, reorder or retire a category.
+```
+
+The manager is the same `admin` account §5 promotes (a freshly created database
+starts every account as a clerk). The screen lists every category in the
+manager's display order — **retired ones included, badged `retired`** — each
+with the dishes that reference it ("Referenced by Café con Leche" or "No dish
+references this category yet"), so the screen names what a retirement will
+reach before the manager attempts it. Every control is a form posting to the
+manager endpoints (§13), so the screen and a script write the same rows.
+
+**Create a category.** The **New category** form at the bottom of the screen,
+or `POST /api/categories {name}`. Names are unique; a duplicate is refused,
+and a new category appends at the end of the display order — the curated order
+starts as the creation order:
+
+```bash
+curl -b manager-cookies.txt -X POST http://127.0.0.1:8000/api/categories \
+  -H 'origin: http://127.0.0.1:8000' -H 'content-type: application/json' \
+  -d '{"name":"Postres"}'
+# → 201, the category row: {"id":1,"name":"Postres","sort_order":1,"hidden":false}
+curl -b manager-cookies.txt -X POST http://127.0.0.1:8000/api/categories \
+  -H 'origin: http://127.0.0.1:8000' -H 'content-type: application/json' \
+  -d '{"name":"Postres"}'
+# → {"error":{"code":"VALIDATION_ERROR",
+#    "message":"a category named 'Postres' already exists","details":[]}}
+```
+
+**Rename and reorder.** One PATCH carries the new `name`, the new `sort_order`,
+or both — the display order is the stored `sort_order`, so the page re-renders
+in the new order after the write, and the intake grid follows (§8). Renaming
+to the category's own name is not a collision; renaming onto another
+category's name is refused. A PATCH with neither field is refused:
+`editing a category needs a name, a sort_order, or both`.
+
+```bash
+curl -b manager-cookies.txt -X PATCH http://127.0.0.1:8000/api/categories/2 \
+  -H 'origin: http://127.0.0.1:8000' -H 'content-type: application/json' \
+  -d '{"name":"Bebidas"}'
+# → 200, the category row with the new name: {"id":2,"name":"Bebidas",
+#    "sort_order":2,"hidden":false}
+curl -b manager-cookies.txt -X PATCH http://127.0.0.1:8000/api/categories/2 \
+  -H 'origin: http://127.0.0.1:8000' -H 'content-type: application/json' \
+  -d '{"name":"Postres"}'
+# → {"error":{"code":"VALIDATION_ERROR",
+#    "message":"another category is already named 'Postres'","details":[]}}
+curl -b manager-cookies.txt -X PATCH http://127.0.0.1:8000/api/categories/1 \
+  -H 'origin: http://127.0.0.1:8000' -H 'content-type: application/json' \
+  -d '{"sort_order":9}'
+# → 200, {"id":1,"name":"Postres","sort_order":9,"hidden":false} — Postres now
+#    displays after Bebidas; the intake grid re-orders with it
+```
+
+**A dish carries its category on the save.** Both recipe forms — the new-dish
+form and the editor (§4) — carry a **category picker**: "Uncategorized" first,
+then every non-retired category in display order, the dish's current category
+selected. The save carries `category_id`; the empty choice posts as an
+explicit `null`, which moves the dish out of its category — the path the
+guarded retire needs below:
+
+```bash
+curl -b manager-cookies.txt -X PUT http://127.0.0.1:8000/api/recipes/1 \
+  -H 'origin: http://127.0.0.1:8000' -H 'content-type: application/json' \
+  -d '{"plates_per_batch": 20, "selling_price": "3.00", "lines": [...],
+       "category_id": 1}'
+# → 200, the version row: {"recipe_id":1,"version":2,...} — the save appends a
+#    version like any other (§4); the category lives on the dish, not the version
+curl -b manager-cookies.txt -X POST http://127.0.0.1:8000/api/recipes \
+  -H 'origin: http://127.0.0.1:8000' -H 'content-type: application/json' \
+  -d '{"name":"Café con Leche","plates_per_batch":10,"selling_price":"2.50",
+       "lines":[{"ingredient_id":2,"quantity_per_batch":"0.500"}],
+       "category_id":2}'
+# → 201, the dish row with its category: {"id":2,"name":"Café con Leche",
+#    "category":{"id":2,"name":"Bebidas","sort_order":2},"version":1,...}
+```
+
+**The catalog reports each dish's category.** Every `GET /api/recipes` row
+carries the additive `category` key — the live category row
+`{id, name, sort_order}`, or `null` when uncategorized — so a consumer presents
+dishes grouped without a second read. The key reads the category's live row,
+never a snapshot, so a rename reaches the catalog at once:
+
+```bash
+curl -b manager-cookies.txt http://127.0.0.1:8000/api/recipes \
+  | jq '.[] | select(.name == "Crêpe Classique") | {name, category}'
+# → {"name":"Crêpe Classique","category":{"id":1,"name":"Postres","sort_order":1}}
+```
+
+**Clerks see the sections on intake.** The order intake screen (§8) presents
+the dish grid in per-category sections: one section per category that has
+dishes, in the manager's display order, dishes inside a section keeping the
+catalog's name order. The uncategorized dishes land together in one trailing
+section titled **Uncategorized** — a section that exists exactly when
+uncategorized dishes do — and a category with no dishes renders no section at
+all. On the verification run the manager had reordered Postres behind Bebidas
+(`sort_order` 9), so the intake opened with:
+
+```
+Bebidas
+  Café con Leche — 2.50 EUR / plate
+Postres
+  Crêpe Classique — 3.00 EUR / plate
+```
+
+The card mechanics are unchanged (§8): one radio card per dish, the first dish
+with a saved version checked on load, the version-less dish's disabled card
+inside its category's section, and the **Add a line** form renders the same
+sections as the start form. When the manager moved Crêpe Classique out of
+Postres, the same screen moved the dish into the trailing section — Bebidas
+first, then **Uncategorized** holding Crêpe Classique — with nothing else
+changing.
+
+**Retirement is guarded.** `POST /api/categories/{id}/hide` retires a
+category: the row stays, badged `retired`, and the retired category is never
+offered in a dish's picker. But a category a dish still references is refused
+until those dishes are moved — through the recipe forms' picker, to another
+category or to "Uncategorized":
+
+```bash
+curl -b manager-cookies.txt -X POST http://127.0.0.1:8000/api/categories/1/hide \
+  -H 'origin: http://127.0.0.1:8000'
+# → {"error":{"code":"VALIDATION_ERROR",
+#    "message":"category 1 is still referenced by 1 dish(es); move them to
+#    another category or leave them uncategorized before retiring it","details":[]}}
+```
+
+Move the dish out (`category_id: null`) and the same call retires it — hiding
+twice is still hidden:
+
+```bash
+curl -b manager-cookies.txt -X POST http://127.0.0.1:8000/api/categories/1/hide \
+  -H 'origin: http://127.0.0.1:8000'
+# → 200, {"id":1,"name":"Postres","sort_order":9,"hidden":true}
+```
+
+A retired category is not assignable — a save still carrying its id is refused:
+`category 1 is retired and cannot be assigned to a dish`.
+
+**A clerk is refused.** Every endpoint above is manager-gated, and the screen's
+own gate states the refusal a script gets:
+
+```bash
+curl -b cookies.txt -X POST http://127.0.0.1:8000/api/categories \
+  -H 'origin: http://127.0.0.1:8000' -H 'content-type: application/json' \
+  -d '{"name":"Secret menu"}'
+# → {"error":{"code":"VALIDATION_ERROR",
+#    "message":"managing the dish categories requires a manager — user 2
+#    is a clerk","details":[]}}
+```
+
+---
+
+## 7. Production
 
 `/production` is the run log a cook uses: pick the dish, type the plates, submit. The
 form posts to `POST /api/production {recipe_id, plates}` — the same endpoint a script
@@ -651,7 +820,7 @@ from=2026-11-22T14:00:00+02:00`. Leaving a bound empty leaves that side open.
 
 ---
 
-## 7. Orders
+## 8. Orders
 
 `/orders` is where an order is born and where it dies. The intake screen shows
 the clerk's order in progress — the newest one they hold that has not settled,
@@ -818,7 +987,7 @@ The dairy default is a choice like any other: the same intake with
 deliberate pick. The fired ticket prints the substitution like any other
 selection — `1 plate(s) of Crêpe Classique (Banana, Almond milk for dairy)`,
 no money on it — and the line keeps its order-time snapshot: a later catalog
-edit reaches new orders only (§5), never this one (§8).
+edit reaches new orders only (§5), never this one (§9).
 
 ### The forward path
 
@@ -876,7 +1045,7 @@ curl -b cookies.txt -X POST http://127.0.0.1:8000/api/production \
 #    {"name":"Cheese","quantity_used":"0.005","unit_cost":"8.00","line_cost":"0.04"}
 ```
 
-A run not linked to an order line is a plain batch run, unchanged (§6).
+A run not linked to an order line is a plain batch run, unchanged (§7).
 
 ### Cancel, with its role gate
 
@@ -945,7 +1114,7 @@ uber_eats settles through the platform: no method is offered, the platform
 collects the money, and the clerk only records that it did — settling with an
 empty body writes the Sale as `PLATFORM`. An order comped to zero settles as a
 `0.00` sale. The settlement records no lines of its own: the order's lines and
-event log are the record of the dishes (§8).
+event log are the record of the dishes (§9).
 
 ### The order survives a reload
 
@@ -958,13 +1127,13 @@ an empty order.
 
 ---
 
-## 8. Sales
+## 9. Sales
 
 `/sales` is the sales record: what the kitchen has charged, newest first. Each
 sale shows the amount charged, the payment method, who recorded it and when,
 and a **print kitchen ticket** link — and the count of the older ones links to
 the API's full list. The page records nothing: an order is built, edited, fired
-and settled on the order intake screen (§7), and the settlement is what writes
+and settled on the order intake screen (§8), and the settlement is what writes
 the sale.
 
 The old write path is gone with the client-side cart. `POST /api/sales` no
@@ -981,7 +1150,7 @@ curl -b cookies.txt -X POST http://127.0.0.1:8000/api/sales \
 
 Recording happens where the order is built: settle the order on `/orders` and
 the settlement writes the sale — the order's own charged total, less anything
-comped on it, with the channel's method (§7):
+comped on it, with the channel's method (§8):
 
 ```bash
 curl -b cookies.txt -X POST http://127.0.0.1:8000/api/orders/1/settle \
@@ -995,7 +1164,7 @@ log are the record of the dishes — the order, its lines and its event log
 already say it, twice over.
 
 **A sale never touches stock.** Plates leave the shelf when they are *made*
-(Production, §6); a sale is a revenue record. Settling an order changes no
+(Production, §7); a sale is a revenue record. Settling an order changes no
 balance and writes no movement — the kitchen works from the printed ticket,
 and logging production against it is the only deduction path.
 
@@ -1010,7 +1179,7 @@ Every sale in the list has a **print kitchen ticket** link (`/sales/{id}/ticket`
 The ticket is a work order, not a bill: ticket number, time, and each dish with
 its plate count and its selected modifiers — no money anywhere. A sale that
 settles an order prints the order's recorded selections, the same rows the
-order's own ticket prints (§7); a sale that predates orders printed its own
+order's own ticket prints (§8); a sale that predates orders printed its own
 snapshot lines, and prints those. The **Print ticket** button opens the
 browser's print dialog; the printed sheet carries no navigation.
 
@@ -1026,7 +1195,7 @@ curl -b cookies.txt 'http://127.0.0.1:8000/api/sales/7'   # one sale, for a repr
 
 ---
 
-## 9. Reports
+## 10. Reports
 
 `/reports` replaces the spreadsheet. Three blocks, all read from the ledger:
 
@@ -1071,7 +1240,7 @@ Three things this page deliberately does:
 
 ---
 
-## 10. Why the numbers are exact
+## 11. Why the numbers are exact
 
 - **Money is integer cents; quantities are integers in the ingredient's minor unit**
   (kg → milligrams, L → millilitres, pieces → one piece). No float is ever computed.
@@ -1088,7 +1257,7 @@ erasing the row that was wrong.
 
 ---
 
-## 11. Refusals you will see
+## 12. Refusals you will see
 
 Every failure has the same shape, so a cook can act on it without reading the code:
 
@@ -1099,8 +1268,8 @@ Every failure has the same shape, so a cook can act on it without reading the co
 | code | status | when, and what to do |
 |---|---|---|
 | `UNAUTHORIZED` | 401 | no session cookie, or a POST/PUT/PATCH/DELETE without the matching `Origin` |
-| `VALIDATION_ERROR` | 400 | a field is wrong: a quantity finer than 3 dp, money finer than a cent, `plates: 0`, an unknown unit, an empty recipe, a correction that would go negative; or a manager-only catalog endpoint called by a clerk |
-| `NOT_FOUND` | 404 | the ingredient, recipe, run, modifier group, or option id does not exist |
+| `VALIDATION_ERROR` | 400 | a field is wrong: a quantity finer than 3 dp, money finer than a cent, `plates: 0`, an unknown unit, an empty recipe, a correction that would go negative; or a manager-only catalog or categories endpoint called by a clerk |
+| `NOT_FOUND` | 404 | the ingredient, recipe, run, modifier group, option, or category id does not exist |
 | `MISSING_PRICE` | 400 | a recipe line names an ingredient nobody has bought — record a receipt or a price first (FR-014) |
 | `INSUFFICIENT_STOCK` | 409 | the run or waste needs more than the shelf holds; `details` lists every short item with `available` and `required` |
 
@@ -1109,7 +1278,7 @@ the entry list read exactly the same before and after.
 
 ---
 
-## 12. Endpoint reference
+## 13. Endpoint reference
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -1125,7 +1294,7 @@ the entry list read exactly the same before and after.
 | GET | `/api/ingredients/{id}/movements?before&limit` | that item's ledger, newest first |
 | POST | `/api/ingredients/{id}/prices` | record a new price without moving stock |
 | GET | `/api/ingredients/{id}/prices` | price history, newest first |
-| GET | `/api/recipes` | every dish with current cost and margin |
+| GET | `/api/recipes` | every dish with current cost, margin and its category |
 | POST | `/api/recipes` | create a dish at version 1 |
 | PUT | `/api/recipes/{id}` | save — appends version N+1 |
 | GET | `/api/recipes/{id}/versions` | every version, costed at its own date |
@@ -1138,6 +1307,9 @@ the entry list read exactly the same before and after.
 | POST | `/api/modifier-groups/{id}/options` | add an option (`{name, price_delta_cents, ingredients?, is_substitution?}`); manager only |
 | PATCH | `/api/modifier-groups/{id}/options/{option_id}` | edit an option's name, price delta, substitution, or ingredients; manager only |
 | POST | `/api/modifier-groups/{id}/options/{option_id}/hide` | hide an option from the picker — soft, the row stays; manager only |
+| POST | `/api/categories` | create a category (`{name}`) — appends at the end of the display order; manager only |
+| PATCH | `/api/categories/{id}` | rename and/or reorder a category (`{name}`, `{sort_order}`); manager only |
+| POST | `/api/categories/{id}/hide` | retire a category — refused while dishes reference it; manager only |
 | POST | `/api/production` | log a run (`{recipe_id, plates, order_line_id?}`) |
 | GET | `/api/production?from&to` | the log, newest first, in a UTC window |
 | POST | `/api/orders` | record an intake (`{channel, lines: [{recipe_id, plates}]}`) |
@@ -1156,6 +1328,6 @@ the entry list read exactly the same before and after.
 | GET | `/api/summaries/period?from&to` | the period report |
 
 The six pages (`/stock`, `/recipes`, `/production`, `/orders`, `/sales`, `/reports`) read the
-same endpoints, and every control on the catalog screen posts to the same manager
+same endpoints, and every control on the catalog and categories screens posts to the same manager
 endpoints, so the screen and the JSON never report two different numbers for
 the same ledger.

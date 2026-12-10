@@ -1,0 +1,98 @@
+<!doctype html>
+{#
+  The manager-only categories screen (dish-categories 4.2, D6).
+
+  Extends `base.html` — the shell owns `<head>`, nav, the message region and the
+  one stylesheet/one defer script (contracts/pages.md §2), so this page carries no
+  inline `<style>`/`<script>`: form submission, refusal display, in-flight submit
+  disabling (FR-024) and the expired-session refill (§7) all live in
+  `/static/app.js`, which expects exactly the hooks this template renders
+  (`form.category[action][data-method]`, one `[role="status"]` region per form).
+
+  Every control is a form posting JSON to the manager-gated endpoint that owns the
+  operation — `/api/categories…` (2.2) — so the page has no second write path
+  (INV-1); after a write the page reloads and re-reads the categories from the
+  database (FR-012). Retired categories are listed too, badged "retired" (design
+  D3: the guarded retire keeps the row), and the retire form keeps the endpoint's
+  own refusal — a category a dish still references is refused until the dishes
+  are moved out through the recipe editor's picker (design D4). Nothing on this
+  page is computed here: the display order is the stored `sort_order` and the
+  references are the dishes' own `category_id` (FR-012).
+#}
+{% extends "base.html" %}
+
+{% block title %}Categories{% endblock %}
+
+{% block content %}
+  <h1>Categories</h1>
+  <p>
+    {{ categories | length }} category(ies) on file. Categories are the dish
+    sections this kitchen curates: name and order them here, and retire one once
+    no dish references it — retiring keeps the row, badged "retired".
+  </p>
+
+  {% for category in categories %}
+    <article class="category{% if category.hidden %} is-retired{% endif %}" data-category-id="{{ category.id }}">
+      <h2>
+        {{ category.name }}
+        {% if category.hidden %}<span class="badge retired">retired</span>{% endif %}
+      </h2>
+      <p class="meta">
+        {% if category.referenced_by %}
+          Referenced by {{ category.referenced_by | join(", ") }}.
+        {% else %}
+          No dish references this category yet.
+        {% endif %}
+      </p>
+
+      {# Rename: PATCH the category; every dish in it reports the category's live
+         row on its catalog entry (design D5 — a rename is never a snapshot). #}
+      <form class="category category-rename" action="/api/categories/{{ category.id }}" data-method="PATCH">
+        <label>Category name
+          <input name="name" type="text" value="{{ category.name }}" required>
+        </label>
+        <button type="submit" class="ghost">Rename</button>
+        <p class="category-status" role="status" hidden></p>
+      </form>
+
+      {# Reorder: the manager's display order, carried as a whole number (the
+         endpoint refuses a string, 2.1); the page re-renders in the new order
+         after the write. #}
+      <form class="category category-reorder" action="/api/categories/{{ category.id }}" data-method="PATCH">
+        <label>Display order
+          <input name="sort_order" type="number" step="1" value="{{ category.sort_order }}" required>
+        </label>
+        <button type="submit" class="ghost">Save order</button>
+        <p class="category-status" role="status" hidden></p>
+      </form>
+
+      {% if not category.hidden %}
+        {# Retire (design D3, the guarded soft-hide): the row stays, but the
+           endpoint refuses while dishes still reference it — move them out
+           through the recipe editor first (design D4's unblock path). #}
+        <form class="category category-retire" action="/api/categories/{{ category.id }}/hide" data-method="POST">
+          <button type="submit" class="ghost">Retire the category</button>
+          <p class="category-status" role="status" hidden></p>
+        </form>
+      {% endif %}
+    </article>
+  {% else %}
+    <p class="empty">No categories yet — create the first one below.</p>
+  {% endfor %}
+
+  <section class="editor">
+    <h2>New category</h2>
+    <p class="empty">
+      A category is defined once, globally: new categories append at the end of
+      the display order, and the recipe editor's picker offers every non-retired
+      category to a dish.
+    </p>
+    <form class="category category-new" action="/api/categories" data-method="POST">
+      <label>Category name
+        <input name="name" type="text" placeholder="Bebidas" required>
+      </label>
+      <button type="submit">Create category</button>
+      <p class="category-status" role="status" hidden></p>
+    </form>
+  </section>
+{% endblock %}

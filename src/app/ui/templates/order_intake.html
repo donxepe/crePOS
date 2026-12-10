@@ -95,23 +95,32 @@
            a dish with no saved version has no price to charge: stated, not
            offered, exactly as the sales and production screens do. #}
         <form class="order order-add" action="/api/orders/{{ order.id }}/lines">
-          {# Dish cards (tap-first-dish-grid, D1/D5/D6): the start form's
-             grid — one radio card per dish, the label wrapping the radio,
-             the name, the price, and the plate unit. The first dish with a
-             saved version is checked on load, and a dish with no saved
-             version is a disabled card stating its reason. #}
+          {# Dish cards (tap-first-dish-grid, D1/D5/D6; dish-categories D8):
+             the start form's grid, wrapped in per-section containers — one
+             `section.dish-section` per category that has dishes, in the
+             manager's display order, the uncategorized dishes together in
+             the trailing section. The card mechanics are Change 1's inside
+             each section: one radio card per dish, the label wrapping the
+             radio, the name, the price, and the plate unit; the first dish
+             with a saved version in DOM order is checked on load, and a dish
+             with no saved version is a disabled card stating its reason. #}
           <fieldset class="dish-group">
             <legend>Dish</legend>
-            <div class="dish-grid">
-              {% set ns = namespace(first_versioned=none) %}
-              {% for dish in dishes %}
-                {% if dish.version and ns.first_versioned is none %}{% set ns.first_versioned = dish.id %}{% endif %}
-                <label class="dish-card">
-                  <input type="radio" name="recipe_id" value="{{ dish.id }}" required{% if dish.version and dish.id == ns.first_versioned %} checked{% endif %}{% if not dish.version %} disabled{% endif %}>
-                  {{ dish.name }} — {% if dish.version %}{{ dish.selling_price }} {{ currency }} / plate{% else %}no saved version yet; save a version on the recipe page before adding it{% endif %}
-                </label>
-              {% endfor %}
-            </div>
+            {% set ns = namespace(first_versioned=none) %}
+            {% for section in dish_sections %}
+              <section class="dish-section"{% if section.category_id is not none %} data-category-id="{{ section.category_id }}"{% endif %}>
+                <h3 class="dish-section-title">{{ section.name }}</h3>
+                <div class="dish-grid">
+                  {% for dish in section.dishes %}
+                    {% if dish.version and ns.first_versioned is none %}{% set ns.first_versioned = dish.id %}{% endif %}
+                    <label class="dish-card">
+                      <input type="radio" name="recipe_id" value="{{ dish.id }}" required{% if dish.version and dish.id == ns.first_versioned %} checked{% endif %}{% if not dish.version %} disabled{% endif %}>
+                      {{ dish.name }} — {% if dish.version %}{{ dish.selling_price }} {{ currency }} / plate{% else %}no saved version yet; save a version on the recipe page before adding it{% endif %}
+                    </label>
+                  {% endfor %}
+                </div>
+              </section>
+            {% endfor %}
           </fieldset>
           {# Toppings (intake-topping-picker, D2/D4): one hidden block per
              topping-bearing dish — value the option id, label the name and
@@ -215,24 +224,33 @@
               </label>
             {% endfor %}
           </fieldset>
-          {# Dish cards (tap-first-dish-grid, D1/D5/D6): one radio card per
-             dish — the label wrapping the radio, the name, the price, and
-             the plate unit. The select had no placeholder and defaulted to
-             the first dish; a disabled option is never the default, so the
-             first dish with a saved version takes the checked spot. A dish
-             with no saved version is a disabled card stating its reason. #}
+          {# Dish cards (tap-first-dish-grid, D1/D5/D6; dish-categories D8):
+             one radio card per dish — the label wrapping the radio, the
+             name, the price, and the plate unit — wrapped in per-section
+             containers: one `section.dish-section` per category that has
+             dishes, in the manager's display order, the uncategorized dishes
+             together in the trailing section. The select had no placeholder
+             and defaulted to the first dish; a disabled option is never the
+             default, so the first dish with a saved version in DOM order
+             takes the checked spot. A dish with no saved version is a
+             disabled card stating its reason. #}
           <fieldset class="dish-group">
             <legend>Dish</legend>
-            <div class="dish-grid">
-              {% set ns = namespace(first_versioned=none) %}
-              {% for dish in dishes %}
-                {% if dish.version and ns.first_versioned is none %}{% set ns.first_versioned = dish.id %}{% endif %}
-                <label class="dish-card">
-                  <input type="radio" name="recipe_id" value="{{ dish.id }}" required{% if dish.version and dish.id == ns.first_versioned %} checked{% endif %}{% if not dish.version %} disabled{% endif %}>
-                  {{ dish.name }} — {% if dish.version %}{{ dish.selling_price }} {{ currency }} / plate{% else %}no saved version yet; save a version on the recipe page before selling it{% endif %}
-                </label>
-              {% endfor %}
-            </div>
+            {% set ns = namespace(first_versioned=none) %}
+            {% for section in dish_sections %}
+              <section class="dish-section"{% if section.category_id is not none %} data-category-id="{{ section.category_id }}"{% endif %}>
+                <h3 class="dish-section-title">{{ section.name }}</h3>
+                <div class="dish-grid">
+                  {% for dish in section.dishes %}
+                    {% if dish.version and ns.first_versioned is none %}{% set ns.first_versioned = dish.id %}{% endif %}
+                    <label class="dish-card">
+                      <input type="radio" name="recipe_id" value="{{ dish.id }}" required{% if dish.version and dish.id == ns.first_versioned %} checked{% endif %}{% if not dish.version %} disabled{% endif %}>
+                      {{ dish.name }} — {% if dish.version %}{{ dish.selling_price }} {{ currency }} / plate{% else %}no saved version yet; save a version on the recipe page before selling it{% endif %}
+                    </label>
+                  {% endfor %}
+                </div>
+              </section>
+            {% endfor %}
           </fieldset>
           {# Toppings (intake-topping-picker, D2/D4): one hidden block per
              topping-bearing dish — value the option id, label the name and

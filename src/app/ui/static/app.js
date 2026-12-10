@@ -70,6 +70,13 @@
  *    its URL and posts no fields. After a write the page reloads and re-reads
  *    the dish from the database (FR-012), so the toggle and the picker cannot
  *    disagree.
+ * 10. Categories screen (dish-categories 4.2). Every `form.category` posts JSON
+ *    to the manager-gated `/api/categories…` endpoint that owns the operation —
+ *    category create, rename, reorder and the guarded retire — so the page has
+ *    no second write path (INV-1). The payload is the endpoint's keys: scalar
+ *    fields by name, with the display order as a whole number (`NUMERIC_FIELDS`)
+ *    — the endpoint refuses a string there. After a write the page reloads and
+ *    re-reads the categories from the database (FR-012).
  *
  * Markup hooks this script looks for (all of them existing contract hooks, §4;
  * `#stock-filter` and `#page-status` are the names `base.html` and `stock.html` use):
@@ -78,8 +85,11 @@
  *     drive the endpoint `action` and the field labels; the movement card's
  *     `.movement-fields[data-type]` groups are enabled one at a time so the payload
  *     carries exactly that kind's keys
- *   - `form.recipe[action][data-method]`,
- *     `form.production[action][data-method][data-ingredient-id?]`,
+ *   - `form.recipe[action][data-method]` — with the category picker
+ *     (`select[name=category_id]`, dish-categories 4.3): a chosen category
+ *     rides the save as its id, the empty "Uncategorized" choice as an
+ *     explicit `null` — the unblock path the guarded retire needs (D4)
+ *   - `form.production[action][data-method][data-ingredient-id?]`,
  *   - `form.order[action][data-method][data-to-status?|data-line-id?][data-kind]`
  *     (change 6.1): the order screen's forms — `order-start` / `order-line-edit` /
  *     `order-transition` / `order-comp-line` / `order-add` / `order-cancel` /
@@ -94,6 +104,9 @@
  *     forms — group create/rename/hide, option create/edit/hide — each posting
  *     to the endpoint that owns its operation; the substitution check rides as
  *     a boolean (`catalogPayload`)
+ *   - `form.category[action][data-method]` (dish-categories 4.2): the
+ *     categories screen's forms — create, rename, reorder, retire — each
+ *     posting to the manager-gated endpoint that owns its operation
  *   - `form.recipe-groups[action][data-method][data-group-id?]` (change 6.1):
  *     the recipe page's topping-group toggles — attach posts the group id its
  *     `data-group-id` carries; detach carries it in its URL
@@ -116,9 +129,10 @@
   const PENDING_PREFIX = "crepos-pending:";
   const NOTHING_RECORDED = "Nothing was recorded.";
   // Fields posted as JSON numbers: the production payload's ids and plate counts,
-  // and the catalog option's whole-cent price delta (change 5.1).
-  const NUMERIC_FIELDS = new Set(["recipe_id", "plates", "price_delta_cents"]);
-  // Fields the sign-in page owns; they are posted as-is and never stored pending.
+  // the catalog option's whole-cent price delta (change 5.1) and the categories
+  // screen's display order (dish-categories 4.2) — the endpoints refuse a string
+  // there.
+  const NUMERIC_FIELDS = new Set(["recipe_id", "plates", "price_delta_cents", "sort_order"]);
   const AUTH_FORMS = { login: "/auth/login", logout: "/auth/logout" };
 
   /* -------------------------------------------------------------- status region */
@@ -312,7 +326,15 @@
       // `ingredient`/`quantity` here would refuse every save.
       if (element.closest(".line")) continue;
       const value = element.value.trim();
-      if (!value) continue;
+      if (!value) {
+        // An empty `category_id` select is the recipe picker's "Uncategorized"
+        // choice (dish-categories D4): post it as an explicit null so the save
+        // moves the dish out of its category — an omitted key would leave the
+        // category alone (3.2), and the retirement guard would refuse forever.
+        // Every other empty field says nothing and is skipped.
+        if (element.name === "category_id") payload[element.name] = null;
+        continue;
+      }
       payload[element.name] = NUMERIC_FIELDS.has(element.name) ? Number(value) : value;
     }
     return payload;
@@ -747,6 +769,14 @@
       // the group article the page reloads to re-read is marked. A brand-new group
       // has no article yet; the flash simply finds nothing.
       return `article.catalog-group[data-group-id="${catalogMatch[1]}"]`;
+    }
+    const categoryMatch = path.match(/^\/api\/categories\/(\d+)/);
+    if (categoryMatch) {
+      // Any category write (rename, reorder, retire): the category article the
+      // page reloads to re-read is marked. A brand-new category (POST
+      // /api/categories) carries no id in its path yet; the flash simply finds
+      // nothing.
+      return `article.category[data-category-id="${categoryMatch[1]}"]`;
     }
     const groupRefMatch = path.match(/^\/api\/recipes\/(\d+)\/modifier-groups(?:\/(\d+))?$/);
     if (groupRefMatch && form.classList.contains("recipe-groups")) {

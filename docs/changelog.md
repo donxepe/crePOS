@@ -2,6 +2,257 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Dish categories reach the user guide (5.3)
+
+- `docs/user-guide.md` gains **§6 "Dish categories"** between the topping
+  catalog and production: the manager's `/categories` screen (create with the
+  unique-name refusal, rename/reorder by PATCH, the guarded retire), the recipe
+  forms' category picker with the explicit-null move-out the guarded retire
+  needs, the catalog's additive `category` key, and the intake screen's
+  category sections — one section per category that has dishes in the
+  manager's display order, the uncategorized dishes together in the trailing
+  "Uncategorized" section, and the add-line form rendering the same sections.
+  The contents, pages table, refusals table and endpoint reference carry the
+  new screen, the three `/api/categories` endpoints and the catalog's new key.
+- Every output quoted was captured live against a seeded database: the section
+  order the manager curated (Postres reordered behind Bebidas), the retire
+  refusal while a dish references the category, the move-out-then-retire path,
+  the retired category refused as assignable, and the clerk's refusal on every
+  endpoint and on the screen itself.
+- User-visible behavior (constitution Principle V): managers group dishes into
+  curated categories; clerks order from the intake grid's category sections.
+
+## RED tests for the intake grid's category sections (5.1)
+
+- The file pins the intake grid's category sections before 5.2 lands
+  (constitution Principle II; spec R3, design D8): the order intake screen
+  presents dishes grouped by their category, in the manager's display order,
+  with dishes with no category grouped together after all categorized dishes.
+- One `<section class="dish-section">` per category that has dishes, in
+  `sort_order` display order — the fixture creates Bebidas at sort_order 1 and
+  re-displays it at sort_order 9, Postres at sort_order 2, so the page must
+  show Postres first: display order, not creation order. Each dish's radio
+  card sits inside its own category's section; a category without dishes
+  renders no section.
+- Uncategorized dishes (the seeded Crêpe Classique at 3.00 EUR / plate and the
+  new Café con Leche at 4.00 EUR / plate) land together in one trailing
+  section titled "Uncategorized" — a section that exists exactly when
+  uncategorized dishes do, including when the D9 no-backfill migration lands.
+- Change 1's card mechanics stay pinned inside the sections: one
+  `name="recipe_id"` radio group across all sections, every dish exactly once,
+  exactly one checked radio (the first versioned dish in DOM order), and the
+  version-less dish's disabled card inside its category's section.
+- Add-line parity (1.2): the order's add-line form renders the same category
+  sections as the start form.
+- RED by design: the 4 tests fail against today's flat grid until 5.2 wraps
+  the cards in per-section containers. The assertions were proven against a
+  throwaway stub of the pinned markup (all 4 passed against it, plus the 23
+  existing intake tests; the stub was then removed).
+- `ruff check src tests` clean.
+
+## The recipe forms' category picker lands (4.3)
+
+- Both recipe forms now carry the **category picker** (design D4, D7):
+  "Uncategorized" first, then every non-retired category in the manager's
+  display order — the same ordering the categories screen lists them in —
+  with the dish's current category selected in the editor. A retired
+  category is never offered (spec R5), and the picker is there from the
+  first dish.
+- The picker is the unblock path the guarded retire needs (D4): choosing
+  "Uncategorized" and saving moves the dish out of its category, so the
+  category can then be retired. The shared `/static/app.js` posts the empty
+  choice as an explicit `category_id: null` — an omitted key would leave the
+  category alone (3.2) — and a chosen category rides the save as its id,
+  through the same `POST /api/recipes` / `PUT /api/recipes/{id}` endpoints an
+  API client uses (INV-1): no page-only write path.
+- Verification: group 4.1's 6 picker tests pass (GREEN) — display order with
+  no retired category offered, the current category selected, "Uncategorized"
+  from the first dish, a chosen category moving the dish on save, the
+  move-out-then-retire path end to end through the screens' own forms, and
+  the new-dish form creating in the chosen category or uncategorized. The
+  file's 10 screen tests stay GREEN; the full suite runs 956 passed — the
+  4.2 baseline of 950 plus those 6 — with no failures left;
+  `ruff check src tests` clean; `node --check app.js` clean.
+
+## The manager's categories screen lands (4.2)
+
+- `GET /categories` is the manager-only categories screen (design D6,
+  parallel to the toppings catalog): every category in the manager's display
+  order — retired ones included, badged "retired", because the guarded retire
+  keeps the row (design D3) — each naming the dishes that reference it, so a
+  manager sees what a retirement will reach before attempting it. The gate
+  and the manager-only nav link mirror the catalog screen's: a clerk's
+  navigation gets the refusal page in words with a link back, every other
+  caller the endpoints' own `manager_refusal` envelope.
+- Every control is a form posting JSON to the manager-gated endpoint that
+  owns the operation (`/api/categories…`, 2.2), via the shared
+  `/static/app.js` — no second write path (INV-1): create, rename (live on
+  every dish's catalog row, design D5), reorder (`sort_order` carried as a
+  whole number, beside `NUMERIC_FIELDS` — the endpoint refuses a string), and
+  the guarded retire, which keeps the endpoint's own refusal — a category a
+  dish still references is refused in the endpoint's terms until the dishes
+  are moved out through the recipe editor (design D4).
+- Verification: group 4.1's 10 screen tests pass (GREEN) — gate, listing and
+  CRUD through the screen's own forms. The file's 6 picker tests stay RED by
+  design — the pinned "the recipe form carries the category picker (D7)"
+  assertion — until 4.3 lands the picker. The full suite runs at 950 passed
+  with those 6 the only failures (the 3.2 baseline of 940 plus the 10 screen
+  tests), and `ruff check src tests` is clean.
+
+## Categories screen and recipe-page category picker tests (4.1)
+
+- `tests/integration/test_categories_ui.py` pins the manager-only categories
+  screen before 4.2 lands (constitution Principle II): the gate (anonymous
+  navigation → sign-in, clerk → the refusal page in words and the endpoints'
+  `manager_refusal` envelope, manager-only nav link), the listing
+  (`category_listing` answers every category in display order, retired
+  entries included with `hidden`, each row exactly
+  `{id, name, sort_order, hidden, referenced_by}` with the referencing dish
+  names), and CRUD through the screen's own forms — create, rename (live on
+  the dish's catalog row, design D5), reorder (`sort_order` carried as a
+  whole number, the page re-rendering in the new order), and the guarded
+  retire: an empty category hides with the row staying, a referenced category
+  is refused in the endpoint's own terms, leaving the dish's reference
+  intact (spec R1/R4, design D3/D6).
+- The picker on both recipe forms is pinned before 4.3 lands (design D4/D7):
+  "Uncategorized" first, then the non-retired categories in display order,
+  the dish's current category `selected`, no retired category offered — and
+  the saves built from it: the editor's "Uncategorized" sends an explicit
+  `category_id: null` (an omitted key would leave the category alone), the
+  move-out path that unblocks retiring a referenced category, end to end
+  through the screen's own forms.
+- RED by design: the file fails at collection (`ModuleNotFoundError:
+  app.ui.categories`) until 4.2 lands the screen and 4.3 the picker. The
+  assertions were proven against a throwaway stub of the pinned interface
+  (16/16 passed), then the stub was removed; `ruff check src tests` clean.
+
+## Recipe saves carry the category; the catalog reports it — GREEN (3.2)
+
+- Both saves now carry the category (design D7): `POST /api/recipes` creates
+  a dish in a category when `category_id` names one, and `PUT
+  /api/recipes/{id}` moves a dish to a category — an explicit `category_id:
+  null` moves it out again, the unblock path that lets a retired category be
+  emptied (design D4). A `PUT` that omits the field leaves the dish's
+  category alone, so a price-only save never strips it.
+- Every assignment rides the one guard `services/categories.py::assignable_category`
+  (spec R5): a retired category is refused in the guard's own terms — the
+  refusal names the retired category — before anything is written, leaving no
+  dish behind from the POST and the dish's category untouched by the PUT; an
+  unknown category is `NOT_FOUND`.
+- Each catalog row reports the dish's category as the additive `category`
+  key (design D5): the category's live row `{id, name, sort_order}` — a
+  rename is reflected on every dish's entry, never a snapshot — or `null`
+  when uncategorized (spec R6). The header keeps every contract key, so the
+  subset-asserted catalog contract tests stay valid.
+- Verification: group 3.1's 8 tests now pass (GREEN) — the saves carry the
+  category and the catalog reports it — the full suite (940 tests) passes,
+  and `ruff check src tests` is clean.
+
+## Recipe saves carry the category; the catalog reports it (3.1)
+
+- `tests/integration/test_recipe_categories.py` pins the recipe save path and
+  the catalog before 3.2 lands (constitution Principle II): `POST
+  /api/recipes` and `PUT /api/recipes/{id}` accept `category_id` — a new dish
+  can be created in a category, a save moves a dish to a category, and an
+  explicit `category_id: null` moves it out again (design D4's unblock path)
+  — with every assignment observable on `GET /api/recipes` (spec R2/R6,
+  design D7).
+- Each catalog row carries an additive `category` key (design D5): the
+  category's live row `{id, name, sort_order}` — a rename is reflected on
+  every dish's entry — or `null` when uncategorized (spec R6), while the
+  header keeps every contract key, so the subset-asserted catalog contract
+  tests stay valid.
+- The retired-category guard rides on the saves (spec R5, design D7): both
+  saves refuse a retired category in the guard's own terms — the refusal names
+  the retired category, not an unknown field — leaving no dish behind from the
+  POST and the dish's category untouched by the PUT; an unknown category is
+  `NOT_FOUND`, the vocabulary `assignable_category` answers (2.1).
+- RED by design: all 8 tests fail today — the saves refuse `category_id` as
+  an unknown field, the catalog has no `category` key — until 3.2 carries the
+  category through the save path and adds the catalog key. The assertions were
+  proven against a throwaway stub of the pinned interface (8/8 passed), then
+  the stub was removed; `ruff check src tests` clean.
+
+## The dish categories API lands, with the guarded retire (2.2)
+
+- The manager-gated category endpoints exist: `POST /api/categories` creates a
+  category (unique, trimmed name; new categories append at the end of the
+  display order), `PATCH /api/categories/{id}` renames and/or reorders, and
+  `POST /api/categories/{id}/hide` retires. Every answer is the row
+  `{id, name, sort_order, hidden}`, every refusal is the contract's error
+  envelope, and a clerk is refused at every endpoint before any write (spec
+  R1/R4/R5).
+- The retire is guarded (design D3 — the deliberate divergence from the
+  modifier catalog's soft-hide): hiding a category a dish still references is
+  refused, leaving the category visible and the dish's reference intact, so no
+  dish is ever silently orphaned out of its section. A retired category is not
+  assignable: `services/categories.py::assignable_category` answers the row for
+  a visible category and refuses a retired one (`VALIDATION_ERROR`) or a
+  missing one (`NOT_FOUND`); the recipe save path (3.2) assigns through this
+  guard.
+
+## The category API contract pinned before it lands (2.1)
+
+- `tests/integration/test_category_api.py` pins the dish-categories category
+  API before any implementation lands (constitution Principle II): the
+  manager-gated create answers the row `{id, name, sort_order, hidden}` with
+  the name trimmed and never blank, new categories append at the end
+  (`sort_order` grows), and a duplicate name is refused at create and at
+  rename; one PATCH carries `name` and/or `sort_order` and the new display
+  order is recorded in the database; retire (`POST /api/categories/{id}/hide`)
+  hides an empty category — the row stays, hiding twice is idempotent — while
+  retiring a category a dish references is refused, leaving the category
+  visible and the dish's reference intact (spec R1/R4/R5, design D3 — the
+  deliberate divergence from the modifier catalog's soft-hide the risk
+  register pins).
+- The "a retired category is not assignable" guard (spec R5) is pinned as a
+  service function — `assignable_category(session, category_id) -> Category`,
+  refusing a hidden category with `VALIDATION_ERROR` and a missing one with
+  `NOT_FOUND` — because design D7 gives categories no attach endpoint: the
+  recipe save path (3.2) is the only assignment, and it will call this guard.
+- RED by design: the file fails at collection (`ModuleNotFoundError:
+  app.services.categories`) until task 2.2 lands the endpoints and the guard.
+  The assertions were proven against a throwaway stub of the pinned interface
+  (13/13 passed), then the stub was removed; `ruff check src tests` clean.
+
+## The `Category` model and the dish link land (1.2)
+
+- `src/app/models/category.py` adds the `Category` entity (design D1): a
+  manager-curated section home with `id`, a database-enforced unique `name`,
+  the manager-chosen `sort_order`, and the `hidden` retirement flag. Unlike
+  the modifier catalog's soft-hide, retiring a category is guarded by dish
+  references at the API (design D3) — recorded here so the divergence is not
+  "corrected" back later.
+- `Recipe` gains the nullable `category_id` FK (design D2): null means
+  uncategorized, so no existing dish changes behaviour and the addition is
+  purely additive.
+- `create_schema` registers the idempotent `ALTER TABLE … ADD COLUMN`
+  addition for existing kitchens (design D9), reusing the order-lifecycle
+  idiom: the `REFERENCES` clause may name the new `category` table before
+  `create_all` builds it. The 1.1 schema tests are GREEN, and a second
+  `create_schema` run still changes nothing.
+
+## Dish category schema contract (`category`, `recipe.category_id`) (1.1)
+
+- `tests/unit/test_category_schema.py` pins the schema contract of the
+  dish-categories change before any implementation lands (constitution
+  Principle II): a fresh database gets the `category` table with the columns
+  design D1 names (`id`, unique `name`, `sort_order`, `hidden`) and `recipe`
+  gains `category_id`; a category round-trips with its name and display
+  order and a duplicate name is refused by the database; a dish references
+  one category (`recipe.category_id`, design D2) and an uncategorized dish
+  has none; `create_schema` is idempotent — a second run changes nothing —
+  and an existing kitchen gains both additions without losing its rows
+  (design D9).
+- The upgrade-path test rebuilds the `recipe` table to simulate a pre-change
+  kitchen: SQLite refuses `DROP COLUMN` on a column named in a table-level
+  `FOREIGN KEY` clause — the same constraint the repo's own migrations work
+  around with a table rebuild.
+- RED by design: the file fails at collection (`ModuleNotFoundError:
+  app.models.category`) until task 1.2 lands the `Category` model and the
+  idempotent additions. The assertions were proven against a throwaway stub
+  of the pinned interface (6/6 passed), then the stub was removed.
+
 ## Correction: the browser's native validation gates the channel choice (3.3)
 
 Task 3.3 of the tap-first-dish-grid change (browser verification, constitution

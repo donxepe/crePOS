@@ -22,6 +22,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
 from app.models import utc_now
+from app.models.category import Category
 from app.models.ingredient import Ingredient
 from app.models.modifier import ModifierGroup
 
@@ -35,6 +36,9 @@ class Recipe(Base):
     name: Mapped[str] = mapped_column(unique=True)
     # Nullable until the first version is saved; repointed on every save.
     current_version_id: Mapped[int | None] = mapped_column(ForeignKey("recipe_version.id"))
+    # The category section this dish appears under (dish-categories D2): null
+    # means uncategorized — the dish groups into the trailing section.
+    category_id: Mapped[int | None] = mapped_column(ForeignKey("category.id"))
 
     # Two foreign keys link these tables (recipe.current_version_id and
     # recipe_version.recipe_id), so each relationship names its own.
@@ -44,6 +48,9 @@ class Recipe(Base):
     current_version: Mapped["RecipeVersion | None"] = relationship(
         uselist=False, foreign_keys="Recipe.current_version_id"
     )
+    # The dish's category section (dish-categories D2): the relationship reads
+    # the live row, so the catalog can report the category's current name (D5).
+    category: Mapped[Category | None] = relationship()
 
 
 class RecipeVersion(Base):

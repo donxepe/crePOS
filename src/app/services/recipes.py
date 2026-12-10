@@ -44,6 +44,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.db import begin_immediate
 from app.errors import MISSING_PRICE, NOT_FOUND, VALIDATION_ERROR, DomainError
 from app.models import utc_now
+from app.models.category import Category
 from app.models.ingredient import Ingredient, IngredientPrice
 from app.models.modifier import ModifierGroup, ModifierOption
 from app.models.recipe import Recipe, RecipeLine, RecipeModifierGroup, RecipeVersion
@@ -120,8 +121,19 @@ def version_summary(session: Session, recipe_version: RecipeVersion, at: datetim
     }
 
 
+def _category_row(category: Category | None) -> dict[str, object] | None:
+    """The dish's category in the catalog's shape (dish-categories D5): the live
+    row `{id, name, sort_order}`, or null when the dish is uncategorized. The
+    row is read live, never snapshotted, so renaming a category is reflected on
+    every dish's catalog entry."""
+    if category is None:
+        return None
+    return {"id": category.id, "name": category.name, "sort_order": category.sort_order}
+
+
 def recipe_header(session: Session, recipe: Recipe) -> dict[str, object]:
-    """A dish's identity plus the version in force, costed at today's prices."""
+    """A dish's identity, its category (dish-categories D5), plus the version in
+    force, costed at today's prices."""
     version = recipe.current_version
     if version is None:
         # Not reachable through this API or the CLI — a recipe is created with version 1
@@ -130,6 +142,7 @@ def recipe_header(session: Session, recipe: Recipe) -> dict[str, object]:
         return {
             "id": recipe.id,
             "name": recipe.name,
+            "category": _category_row(recipe.category),
             "version": None,
             "plates_per_batch": None,
             "selling_price": "0.00",
@@ -138,7 +151,12 @@ def recipe_header(session: Session, recipe: Recipe) -> dict[str, object]:
             "margin": "0.00",
             "lines": [],
         }
-    return {"id": recipe.id, "name": recipe.name, **version_summary(session, version, utc_now())}
+    return {
+        "id": recipe.id,
+        "name": recipe.name,
+        "category": _category_row(recipe.category),
+        **version_summary(session, version, utc_now()),
+    }
 
 
 def recipe_catalog(session: Session) -> list[dict[str, object]]:
@@ -147,11 +165,14 @@ def recipe_catalog(session: Session) -> list[dict[str, object]]:
     One query, shared by `GET /api/recipes`, the production picker (T037) and the
     reports table (T046): no screen builds its own dish list or its own cost, so a
     plate cost cannot "quietly differ" between two pages (SC-002).
+    Each header carries the dish's category as the additive `category` key
+    (dish-categories D5), so a consumer that groups by it needs no second read.
     """
     recipes = session.execute(
         select(Recipe)
         .options(
-            selectinload(Recipe.current_version).selectinload(RecipeVersion.lines).joinedload(RecipeLine.ingredient)
+            selectinload(Recipe.current_version).selectinload(RecipeVersion.lines).joinedload(RecipeLine.ingredient),
+            selectinload(Recipe.category),
         )
         .order_by(Recipe.name)
     ).scalars()

@@ -11,6 +11,10 @@ until the order settles, so the whole intake → fire → settle walk happens on
 one screen. A clerk holding no order in progress sees the intake form:
 channel, first dish, plate count — the start of the order (3.1).
 
+The dish grid presents the dishes in category sections (dish-categories D8):
+one section per category that has dishes, in the manager's display order, and
+the uncategorized dishes together in one trailing section.
+
 The screen also feeds the picker its topping data (shared-topping-catalog D3):
 `recipe_toppings` reads the groups the dish references and their visible
 options — option id, name, price delta — in a dedicated read rather than the
@@ -82,6 +86,40 @@ def _names(statuses: tuple) -> frozenset[str]:
     return frozenset(status.value for status in statuses)
 
 
+def _dish_sections(dishes: list[dict[str, object]]) -> list[dict[str, object]]:
+    """The intake grid's category sections (dish-categories D8, spec R3): the
+    catalog's dishes grouped into one section per category that has dishes, in
+    the manager's display order — `sort_order`, ties in creation order (`id`),
+    the categories screen's convention (4.2) — with the uncategorized dishes
+    together in one trailing section. A category with no dishes renders no
+    section, and the trailing section exists exactly when uncategorized dishes
+    do. Dishes keep the catalog's name order inside their section; the card
+    markup itself stays Change 1's (D8)."""
+    sections: dict[int, dict[str, object]] = {}
+    uncategorized: list[dict[str, object]] = []
+    for dish in dishes:
+        category = dish["category"]
+        if category is None:
+            uncategorized.append(dish)
+            continue
+        section = sections.get(category["id"])
+        if section is None:
+            section = {
+                "category_id": category["id"],
+                "name": category["name"],
+                "sort_order": category["sort_order"],
+                "dishes": [],
+            }
+            sections[category["id"]] = section
+        section["dishes"].append(dish)
+    ordered = sorted(
+        sections.values(), key=lambda section: (section["sort_order"], section["category_id"])
+    )
+    if uncategorized:
+        ordered.append({"category_id": None, "name": "Uncategorized", "dishes": uncategorized})
+    return ordered
+
+
 def create_orders_ui_router() -> APIRouter:
     """`GET /orders` (the intake screen) and `GET /orders/{order_id}/ticket` (the kitchen ticket)."""
     router = APIRouter()
@@ -99,6 +137,7 @@ def create_orders_ui_router() -> APIRouter:
         is_manager = user.role is UserRole.MANAGER
         context: dict[str, object] = {
             "dishes": dishes,
+            "dish_sections": _dish_sections(dishes),
             "toppings": toppings,
             "channels": CHANNEL_NAMES,
             "order": order,

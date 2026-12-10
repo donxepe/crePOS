@@ -64,11 +64,6 @@ MONEY_RE = re.compile(r"\d+\.\d{2}(?!\d)")
 
 
 @pytest.fixture()
-def db_path(tmp_path: Path) -> Path:
-    return tmp_path / "kitchen.db"
-
-
-@pytest.fixture()
 def clerk(db_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
     """The seeded clerk on its own client: the account that attaches the group,
     takes the order, reads the ticket, and logs production (the default role)."""

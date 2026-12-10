@@ -24,49 +24,18 @@ every assertion stays on the wire.
 """
 
 import re
-from collections.abc import Iterator
 from pathlib import Path
 
-import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from app.cli import seed_demo
 from app.db import build_engine, session_factory
-from app.main import create_app
 from app.models.modifier import ModifierGroup, ModifierOption
 from app.models.recipe import Recipe, RecipeModifierGroup, RecipeVersion
 
 BASE_URL = "http://testserver"
 ORIGIN = {"Origin": BASE_URL}
 DISH = "Kitchen Ticket Crêpe"
-
-
-@pytest.fixture()
-def db_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    path = tmp_path / "kitchen.db"
-    monkeypatch.setenv("CREPOS_DB", str(path))
-    monkeypatch.setenv("CREPOS_BASE_URL", BASE_URL)
-    monkeypatch.setenv("CREPOS_CURRENCY", "EUR")
-    monkeypatch.setenv("CREPOS_SECRET_KEY", "ticket-test-secret-key")
-    return path
-
-
-@pytest.fixture()
-def client(db_path: Path) -> Iterator[TestClient]:
-    with TestClient(create_app()) as client:
-        yield client
-
-
-@pytest.fixture()
-def session(client: TestClient, db_path: Path) -> TestClient:
-    """A logged-in client: seed, sign in, and hand back the session."""
-    seed_demo(db_path, login_name="chef", password="kitchen-demo-password")
-    response = client.post(
-        "/auth/login", json={"login_name": "chef", "password": "kitchen-demo-password"}, headers=ORIGIN
-    )
-    assert response.status_code == 200, response.text
-    return client
 
 
 def _seeded_ingredient_id(client: TestClient) -> int:

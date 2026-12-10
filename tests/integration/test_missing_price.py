@@ -27,19 +27,10 @@ Boundary decisions pinned here:
 The behaviour already exists (T025/T029); this file is the guard against losing it.
 """
 
-from collections.abc import Iterator
-from pathlib import Path
-
-import pytest
 from fastapi.testclient import TestClient
-
-from app.cli import seed_demo
-from app.main import create_app
 
 BASE_URL = "http://testserver"  # TestClient's own host: the Origin the guard accepts
 ORIGIN = {"Origin": BASE_URL}
-DEMO_LOGIN = "chef"
-DEMO_PASSWORD = "kitchen-demo-password"
 
 UNPRICED = "Vanilla pod"  # created by these tests, never seeded: no price row exists
 ALSO_UNPRICED = "Cardamom"
@@ -54,33 +45,6 @@ CREPE_SELLING = "3.00"
 BATCH_WITH_VANILLA = "1.60"
 PLATE_WITH_VANILLA = "0.08"
 MARGIN_WITH_VANILLA = "2.92"
-
-
-@pytest.fixture()
-def db_path(tmp_path) -> Path:
-    return tmp_path / "kitchen.db"
-
-
-@pytest.fixture()
-def client(db_path, monkeypatch) -> Iterator[TestClient]:
-    """An app over a throwaway database; no state is shared between tests."""
-    monkeypatch.setenv("CREPOS_DB", str(db_path))
-    monkeypatch.setenv("CREPOS_BASE_URL", BASE_URL)
-    monkeypatch.setenv("CREPOS_CURRENCY", "EUR")
-    monkeypatch.setenv("CREPOS_SECRET_KEY", "missing-price-only-secret")
-    with TestClient(create_app()) as test_client:
-        yield test_client
-
-
-@pytest.fixture()
-def session(db_path, client) -> TestClient:
-    """A logged-in client over the quickstart fixture."""
-    seed_demo(db_path, login_name=DEMO_LOGIN, password=DEMO_PASSWORD)
-    login = client.post(
-        "/auth/login", json={"login_name": DEMO_LOGIN, "password": DEMO_PASSWORD}, headers=ORIGIN
-    )
-    assert login.status_code == 200, f"seed-demo account login failed: {login.status_code} {login.text}"
-    return client
 
 
 def _balances(session: TestClient) -> dict[str, str]:

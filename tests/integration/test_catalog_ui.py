@@ -14,7 +14,6 @@ whole number, and `is_substitution` as a boolean whether ticked or not.
 """
 
 import re
-from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -23,7 +22,6 @@ from fastapi.testclient import TestClient
 
 from app.cli import seed_demo
 from app.db import build_engine, session_factory
-from app.main import create_app
 from app.models.modifier import ModifierGroup, ModifierOption
 from app.models.user import User, UserRole, hash_password
 
@@ -48,22 +46,6 @@ CHECKBOX_RE = re.compile(r'<input type="checkbox" name="is_substitution"([^>]*)>
 TOPPING_OPTION_RE = re.compile(
     r'<input type="checkbox" class="order-topping" value="(\d+)">\s*(.+?)\s*\(([^)]*)\)\s*</label>', re.DOTALL
 )
-
-
-@pytest.fixture()
-def db_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    path = tmp_path / "catalog-ui.db"
-    monkeypatch.setenv("CREPOS_DB", str(path))
-    monkeypatch.setenv("CREPOS_BASE_URL", BASE_URL)
-    monkeypatch.setenv("CREPOS_CURRENCY", "EUR")
-    monkeypatch.setenv("CREPOS_SECRET_KEY", "catalog-ui-test-secret")
-    return path
-
-
-@pytest.fixture()
-def client(db_path: Path) -> Iterator[TestClient]:
-    with TestClient(create_app()) as test_client:
-        yield test_client
 
 
 @contextmanager

@@ -24,10 +24,6 @@ Isolation (Principle III): every test builds its own database in `tmp_path`, so
 no test depends on another's state and none touches the network.
 """
 
-from collections.abc import Iterator
-from pathlib import Path
-
-import pytest
 from fastapi.testclient import TestClient
 
 from app.cli import seed_demo
@@ -40,29 +36,6 @@ COOKIE_NAME = "crepos_session"  # the cookie the app actually sets, asserted fro
 SESSION_MAX_AGE = 43200  # 12 h, research R7
 DEMO_LOGIN = "chef"
 DEMO_PASSWORD = "kitchen-demo-password"
-
-
-@pytest.fixture()
-def db_path(tmp_path) -> Path:
-    return tmp_path / "kitchen.db"
-
-
-@pytest.fixture()
-def client(db_path, monkeypatch) -> Iterator[TestClient]:
-    """An app over a throwaway database, configured for `BASE_URL`."""
-    monkeypatch.setenv("CREPOS_DB", str(db_path))
-    monkeypatch.setenv("CREPOS_BASE_URL", BASE_URL)
-    monkeypatch.setenv("CREPOS_CURRENCY", "EUR")
-    monkeypatch.setenv("CREPOS_SECRET_KEY", "integration-only-secret")
-    with TestClient(create_app()) as test_client:
-        yield test_client
-
-
-@pytest.fixture()
-def seeded_client(client, db_path) -> TestClient:
-    """The same client over the quickstart fixture, so a staff account exists."""
-    seed_demo(db_path, login_name=DEMO_LOGIN, password=DEMO_PASSWORD)
-    return client
 
 
 def _error(response) -> dict:

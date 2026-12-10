@@ -49,7 +49,6 @@ interface task 2.1 must provide.
 """
 
 import re
-from collections.abc import Iterator
 from decimal import Decimal
 from pathlib import Path
 
@@ -57,7 +56,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.cli import seed_demo
-from app.main import create_app
 
 BASE_URL = "http://testserver"
 ORIGIN = {"Origin": BASE_URL}
@@ -78,33 +76,6 @@ FIVE_TOPPINGS = (("Banana", 1000), ("Strawberry", 1000), ("Whipped cream", 1000)
 # The forward path (design D2), in order: the screen's transition button is
 # always the next step along it, and settlement is the move to `paid`.
 FORWARD = ["received", "accepted", "fired", "ready", "handed_off", "paid", "closed"]
-
-
-@pytest.fixture()
-def db_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    path = tmp_path / "intake.db"
-    monkeypatch.setenv("CREPOS_DB", str(path))
-    monkeypatch.setenv("CREPOS_BASE_URL", BASE_URL)
-    monkeypatch.setenv("CREPOS_CURRENCY", "EUR")
-    monkeypatch.setenv("CREPOS_SECRET_KEY", "intake-test-secret-key")
-    return path
-
-
-@pytest.fixture()
-def client(db_path: Path) -> Iterator[TestClient]:
-    with TestClient(create_app()) as client:
-        yield client
-
-
-@pytest.fixture()
-def session(client: TestClient, db_path: Path) -> TestClient:
-    """A logged-in clerk: seed, sign in, and hand back the session."""
-    seed_demo(db_path, login_name="chef", password="kitchen-demo-password")
-    response = client.post(
-        "/auth/login", json={"login_name": "chef", "password": "kitchen-demo-password"}, headers=ORIGIN
-    )
-    assert response.status_code == 200, response.text
-    return client
 
 
 @pytest.fixture()

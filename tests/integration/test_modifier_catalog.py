@@ -21,7 +21,6 @@ D2) as fixture setup — the reference endpoint over the wire is task 2.2's own 
 the catalog endpoints themselves are exercised over the wire.
 """
 
-from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -31,7 +30,6 @@ from sqlalchemy import select
 
 from app.cli import seed_demo
 from app.db import build_engine, session_factory
-from app.main import create_app
 from app.models.ingredient import Ingredient
 from app.models.modifier import ModifierGroup, ModifierOption, ModifierOptionIngredient
 from app.models.recipe import Recipe, RecipeModifierGroup
@@ -45,22 +43,6 @@ DEMO_PASSWORD = "kitchen-demo-password"
 MANAGER_LOGIN = "manager"
 MANAGER_PASSWORD = "manager-demo-password"
 DISH = "Crêpe Classique"
-
-
-@pytest.fixture()
-def db_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    path = tmp_path / "catalog.db"
-    monkeypatch.setenv("CREPOS_DB", str(path))
-    monkeypatch.setenv("CREPOS_BASE_URL", BASE_URL)
-    monkeypatch.setenv("CREPOS_CURRENCY", "EUR")
-    monkeypatch.setenv("CREPOS_SECRET_KEY", "modifier-catalog-test-secret")
-    return path
-
-
-@pytest.fixture()
-def client(db_path: Path) -> Iterator[TestClient]:
-    with TestClient(create_app()) as client:
-        yield client
 
 
 @contextmanager
@@ -87,18 +69,6 @@ def add_manager(db_path: Path, login_name: str, password: str) -> None:
             )
         )
         session.commit()
-
-
-@pytest.fixture()
-def session(client: TestClient, db_path: Path) -> TestClient:
-    """A logged-in clerk: the seeded account's default role (D3) — every catalog
-    endpoint is manager territory, so this is the refusing side."""
-    seed_demo(db_path, login_name=DEMO_LOGIN, password=DEMO_PASSWORD)
-    response = client.post(
-        "/auth/login", json={"login_name": DEMO_LOGIN, "password": DEMO_PASSWORD}, headers=ORIGIN
-    )
-    assert response.status_code == 200, response.text
-    return client
 
 
 @pytest.fixture()

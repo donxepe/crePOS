@@ -23,17 +23,16 @@ The catalog groups and options are created over the wire through the manager
 endpoints (2.1); the dish↔group join is what these tests exercise.
 """
 
-from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from helpers import login
 from sqlalchemy import func, select
 
 from app.cli import seed_demo
 from app.db import build_engine, session_factory
-from app.main import create_app
 from app.models.ingredient import Ingredient
 from app.models.recipe import Recipe, RecipeModifierGroup, RecipeVersion
 from app.models.user import User, UserRole, hash_password
@@ -46,22 +45,6 @@ DEMO_PASSWORD = "kitchen-demo-password"
 MANAGER_LOGIN = "manager"
 MANAGER_PASSWORD = "manager-demo-password"
 DISH = "Crêpe Classique"
-
-
-@pytest.fixture()
-def db_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    path = tmp_path / "references.db"
-    monkeypatch.setenv("CREPOS_DB", str(path))
-    monkeypatch.setenv("CREPOS_BASE_URL", BASE_URL)
-    monkeypatch.setenv("CREPOS_CURRENCY", "EUR")
-    monkeypatch.setenv("CREPOS_SECRET_KEY", "dish-reference-test-secret")
-    return path
-
-
-@pytest.fixture()
-def client(db_path: Path) -> Iterator[TestClient]:
-    with TestClient(create_app()) as client:
-        yield client
 
 
 @contextmanager
@@ -96,14 +79,6 @@ def manager_session(client: TestClient, db_path: Path) -> TestClient:
     )
     assert response.status_code == 200, response.text
     return client
-
-
-def login(client: TestClient, login_name: str, password: str) -> None:
-    """Swap the client's session — the login overwrites the cookie of the same client."""
-    response = client.post(
-        "/auth/login", json={"login_name": login_name, "password": password}, headers=ORIGIN
-    )
-    assert response.status_code == 200, response.text
 
 
 def envelope(response, code: str) -> dict:

@@ -28,51 +28,16 @@ Isolation (Principle III): every test gets its own database in `tmp_path`.
 """
 
 import re
-from collections.abc import Iterator
-from pathlib import Path
 
-import pytest
 from fastapi.testclient import TestClient
-
-from app.cli import seed_demo
-from app.main import create_app
 
 BASE_URL = "http://testserver"
 ORIGIN = {"Origin": BASE_URL}
 HTML_ACCEPT = {"Accept": "text/html"}
-DEMO_LOGIN = "chef"
-DEMO_PASSWORD = "kitchen-demo-password"
 CREPE_NAME = "Crêpe Classique"
 
 # The forward path (design D2), in order; settlement is the move to `paid`.
 FORWARD = ["received", "accepted", "fired", "ready", "handed_off", "paid", "closed"]
-
-
-@pytest.fixture()
-def db_path(tmp_path) -> Path:
-    return tmp_path / "kitchen.db"
-
-
-@pytest.fixture()
-def client(db_path, monkeypatch) -> Iterator[TestClient]:
-    """An app over a throwaway database; no state is shared between tests."""
-    monkeypatch.setenv("CREPOS_DB", str(db_path))
-    monkeypatch.setenv("CREPOS_BASE_URL", BASE_URL)
-    monkeypatch.setenv("CREPOS_CURRENCY", "EUR")
-    monkeypatch.setenv("CREPOS_SECRET_KEY", "sales-flow-only-secret")
-    with TestClient(create_app()) as test_client:
-        yield test_client
-
-
-@pytest.fixture()
-def session(db_path, client) -> TestClient:
-    """A logged-in client over the quickstart fixture."""
-    seed_demo(db_path, login_name=DEMO_LOGIN, password=DEMO_PASSWORD)
-    login = client.post(
-        "/auth/login", json={"login_name": DEMO_LOGIN, "password": DEMO_PASSWORD}, headers=ORIGIN
-    )
-    assert login.status_code == 200, f"seed-demo account login failed: {login.status_code} {login.text}"
-    return client
 
 
 def recipe_id(client: TestClient, name: str) -> int:

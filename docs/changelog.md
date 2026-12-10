@@ -2,6 +2,27 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Dish category schema contract (`category`, `recipe.category_id`) (1.1)
+
+- `tests/unit/test_category_schema.py` pins the schema contract of the
+  dish-categories change before any implementation lands (constitution
+  Principle II): a fresh database gets the `category` table with the columns
+  design D1 names (`id`, unique `name`, `sort_order`, `hidden`) and `recipe`
+  gains `category_id`; a category round-trips with its name and display
+  order and a duplicate name is refused by the database; a dish references
+  one category (`recipe.category_id`, design D2) and an uncategorized dish
+  has none; `create_schema` is idempotent — a second run changes nothing —
+  and an existing kitchen gains both additions without losing its rows
+  (design D9).
+- The upgrade-path test rebuilds the `recipe` table to simulate a pre-change
+  kitchen: SQLite refuses `DROP COLUMN` on a column named in a table-level
+  `FOREIGN KEY` clause — the same constraint the repo's own migrations work
+  around with a table rebuild.
+- RED by design: the file fails at collection (`ModuleNotFoundError:
+  app.models.category`) until task 1.2 lands the `Category` model and the
+  idempotent additions. The assertions were proven against a throwaway stub
+  of the pinned interface (6/6 passed), then the stub was removed.
+
 ## Correction: the browser's native validation gates the channel choice (3.3)
 
 Task 3.3 of the tap-first-dish-grid change (browser verification, constitution

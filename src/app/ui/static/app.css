@@ -367,6 +367,7 @@ select {
 article.run,
 article.version,
 article.catalog-group,
+article.category,
 article.topping-group,
 .totals .figure {
   border: 1px solid var(--border);
@@ -423,10 +424,12 @@ article.run p.meta strong {
 }
 
 .badge.hidden,
-.badge.substitution {
-  /* The catalog screen's markers (change 5.1): a hidden entry and a substitution
-     are informational states, not warnings — a quiet badge, with the badge text
-     itself as the cue (FR-019's non-colour rule). */
+.badge.substitution,
+.badge.retired {
+  /* The catalog screen's markers (change 5.1) and the categories screen's
+     retired marker (dish-categories 4.2): informational states, not warnings —
+     a quiet badge, with the badge text itself as the cue (FR-019's non-colour
+     rule). */
   background: var(--surface-alt);
   color: var(--muted);
 }
@@ -439,6 +442,7 @@ form.recipe,
 form.window,
 form.new-ingredient,
 form.catalog,
+form.category,
 form.recipe-groups {
   display: flex;
   flex-wrap: wrap;
@@ -516,7 +520,8 @@ form.edit-picker label:has(select) {
 .edit-status,
 .production-status,
 .recipe-status,
-.catalog-status {
+.catalog-status,
+.category-status {
   margin: 0.4rem 0 0;
   font-size: 0.9rem;
   min-height: 1.3em; /* refusal text has a home at 360 px (contracts §6) */
@@ -527,7 +532,8 @@ form.edit-picker label:has(select) {
 .edit-status.error,
 .production-status.error,
 .recipe-status.error,
-.catalog-status.error {
+.catalog-status.error,
+.category-status.error {
   color: var(--danger);
 }
 
@@ -536,7 +542,8 @@ form.edit-picker label:has(select) {
 .edit-status.ok,
 .production-status.ok,
 .recipe-status.ok,
-.catalog-status.ok {
+.catalog-status.ok,
+.category-status.ok {
   color: var(--success);
 }
 
@@ -896,13 +903,15 @@ ul.catalog-options li {
 }
 
 article.catalog-group p.meta,
+article.category p.meta,
 article.topping-group p.meta {
   margin: 0.2rem 0;
   font-size: 0.85rem;
   color: var(--muted);
 }
 
-form.catalog .catalog-status {
+form.catalog .catalog-status,
+form.category .category-status {
   /* The form's message region gets a row of its own, as the production
      form's does (contracts §6). */
   flex-basis: 100%;

@@ -2,6 +2,31 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## The manager's categories screen lands (4.2)
+
+- `GET /categories` is the manager-only categories screen (design D6,
+  parallel to the toppings catalog): every category in the manager's display
+  order — retired ones included, badged "retired", because the guarded retire
+  keeps the row (design D3) — each naming the dishes that reference it, so a
+  manager sees what a retirement will reach before attempting it. The gate
+  and the manager-only nav link mirror the catalog screen's: a clerk's
+  navigation gets the refusal page in words with a link back, every other
+  caller the endpoints' own `manager_refusal` envelope.
+- Every control is a form posting JSON to the manager-gated endpoint that
+  owns the operation (`/api/categories…`, 2.2), via the shared
+  `/static/app.js` — no second write path (INV-1): create, rename (live on
+  every dish's catalog row, design D5), reorder (`sort_order` carried as a
+  whole number, beside `NUMERIC_FIELDS` — the endpoint refuses a string), and
+  the guarded retire, which keeps the endpoint's own refusal — a category a
+  dish still references is refused in the endpoint's terms until the dishes
+  are moved out through the recipe editor (design D4).
+- Verification: group 4.1's 10 screen tests pass (GREEN) — gate, listing and
+  CRUD through the screen's own forms. The file's 6 picker tests stay RED by
+  design — the pinned "the recipe form carries the category picker (D7)"
+  assertion — until 4.3 lands the picker. The full suite runs at 950 passed
+  with those 6 the only failures (the 3.2 baseline of 940 plus the 10 screen
+  tests), and `ruff check src tests` is clean.
+
 ## Categories screen and recipe-page category picker tests (4.1)
 
 - `tests/integration/test_categories_ui.py` pins the manager-only categories

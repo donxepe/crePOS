@@ -70,6 +70,13 @@
  *    its URL and posts no fields. After a write the page reloads and re-reads
  *    the dish from the database (FR-012), so the toggle and the picker cannot
  *    disagree.
+ * 10. Categories screen (dish-categories 4.2). Every `form.category` posts JSON
+ *    to the manager-gated `/api/categories…` endpoint that owns the operation —
+ *    category create, rename, reorder and the guarded retire — so the page has
+ *    no second write path (INV-1). The payload is the endpoint's keys: scalar
+ *    fields by name, with the display order as a whole number (`NUMERIC_FIELDS`)
+ *    — the endpoint refuses a string there. After a write the page reloads and
+ *    re-reads the categories from the database (FR-012).
  *
  * Markup hooks this script looks for (all of them existing contract hooks, §4;
  * `#stock-filter` and `#page-status` are the names `base.html` and `stock.html` use):
@@ -94,6 +101,9 @@
  *     forms — group create/rename/hide, option create/edit/hide — each posting
  *     to the endpoint that owns its operation; the substitution check rides as
  *     a boolean (`catalogPayload`)
+ *   - `form.category[action][data-method]` (dish-categories 4.2): the
+ *     categories screen's forms — create, rename, reorder, retire — each
+ *     posting to the manager-gated endpoint that owns its operation
  *   - `form.recipe-groups[action][data-method][data-group-id?]` (change 6.1):
  *     the recipe page's topping-group toggles — attach posts the group id its
  *     `data-group-id` carries; detach carries it in its URL
@@ -116,9 +126,10 @@
   const PENDING_PREFIX = "crepos-pending:";
   const NOTHING_RECORDED = "Nothing was recorded.";
   // Fields posted as JSON numbers: the production payload's ids and plate counts,
-  // and the catalog option's whole-cent price delta (change 5.1).
-  const NUMERIC_FIELDS = new Set(["recipe_id", "plates", "price_delta_cents"]);
-  // Fields the sign-in page owns; they are posted as-is and never stored pending.
+  // the catalog option's whole-cent price delta (change 5.1) and the categories
+  // screen's display order (dish-categories 4.2) — the endpoints refuse a string
+  // there.
+  const NUMERIC_FIELDS = new Set(["recipe_id", "plates", "price_delta_cents", "sort_order"]);
   const AUTH_FORMS = { login: "/auth/login", logout: "/auth/logout" };
 
   /* -------------------------------------------------------------- status region */
@@ -747,6 +758,14 @@
       // the group article the page reloads to re-read is marked. A brand-new group
       // has no article yet; the flash simply finds nothing.
       return `article.catalog-group[data-group-id="${catalogMatch[1]}"]`;
+    }
+    const categoryMatch = path.match(/^\/api\/categories\/(\d+)/);
+    if (categoryMatch) {
+      // Any category write (rename, reorder, retire): the category article the
+      // page reloads to re-read is marked. A brand-new category (POST
+      // /api/categories) carries no id in its path yet; the flash simply finds
+      // nothing.
+      return `article.category[data-category-id="${categoryMatch[1]}"]`;
     }
     const groupRefMatch = path.match(/^\/api\/recipes\/(\d+)\/modifier-groups(?:\/(\d+))?$/);
     if (groupRefMatch && form.classList.contains("recipe-groups")) {

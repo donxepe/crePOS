@@ -1,0 +1,25 @@
+<!doctype html>
+{#
+  The categories refusal page (dish-categories 4.2, D6): the screen is manager
+  territory end to end. Rendered only when `Accept` contains `text/html` and the
+  signed-in member is not a manager — the unknown-dish pattern: the page states
+  the refusal in words and links back; every other caller keeps the endpoints'
+  own `VALIDATION_ERROR` envelope, built by the same `manager_refusal` the
+  category endpoints raise. The page prints no figures, so there is nothing here
+  that could disagree with the API (FR-012).
+#}
+{% extends "base.html" %}
+
+{% block title %}Categories{% endblock %}
+
+{% block content %}
+  <h1>Categories</h1>
+  <p>
+    Managing the dish categories requires a manager — your account is a {{ role }}.
+    The sections dishes group into are curated by managers alone; ask a manager
+    to create, rename, reorder or retire a category.
+  </p>
+  <p>
+    <a href="/">Back to the dashboard</a>
+  </p>
+{% endblock %}

@@ -35,12 +35,12 @@ the implementation task must provide is `Category` on `app.models.category`
 """
 
 import pytest
-from app.models.category import Category
 from sqlalchemy import inspect, select, text
 from sqlalchemy.exc import IntegrityError
 
 from app.db import build_engine, session_factory
 from app.models import create_schema
+from app.models.category import Category
 from app.models.recipe import Recipe
 
 

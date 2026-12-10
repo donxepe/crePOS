@@ -70,12 +70,12 @@ import re
 from contextlib import contextmanager
 from pathlib import Path
 
-from app.ui.categories import category_listing
 from fastapi.testclient import TestClient
 from helpers import ORIGIN
 
 from app.db import build_engine, session_factory
 from app.models.category import Category
+from app.ui.categories import category_listing
 
 HTML_ACCEPT = {"Accept": "text/html"}
 DISH = "Crêpe Classique"  # the dish the quickstart demo seeds

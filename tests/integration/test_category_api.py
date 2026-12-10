@@ -58,7 +58,6 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
-from app.services.categories import assignable_category
 from fastapi.testclient import TestClient
 from helpers import ORIGIN
 from sqlalchemy import select
@@ -67,6 +66,7 @@ from app.db import build_engine, session_factory
 from app.errors import NOT_FOUND, VALIDATION_ERROR, DomainError
 from app.models.category import Category
 from app.models.recipe import Recipe
+from app.services.categories import assignable_category
 
 DISH = "Crêpe Classique"  # the dish the quickstart demo seeds
 

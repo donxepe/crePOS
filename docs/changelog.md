@@ -2,6 +2,33 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Categories screen and recipe-page category picker tests (4.1)
+
+- `tests/integration/test_categories_ui.py` pins the manager-only categories
+  screen before 4.2 lands (constitution Principle II): the gate (anonymous
+  navigation → sign-in, clerk → the refusal page in words and the endpoints'
+  `manager_refusal` envelope, manager-only nav link), the listing
+  (`category_listing` answers every category in display order, retired
+  entries included with `hidden`, each row exactly
+  `{id, name, sort_order, hidden, referenced_by}` with the referencing dish
+  names), and CRUD through the screen's own forms — create, rename (live on
+  the dish's catalog row, design D5), reorder (`sort_order` carried as a
+  whole number, the page re-rendering in the new order), and the guarded
+  retire: an empty category hides with the row staying, a referenced category
+  is refused in the endpoint's own terms, leaving the dish's reference
+  intact (spec R1/R4, design D3/D6).
+- The picker on both recipe forms is pinned before 4.3 lands (design D4/D7):
+  "Uncategorized" first, then the non-retired categories in display order,
+  the dish's current category `selected`, no retired category offered — and
+  the saves built from it: the editor's "Uncategorized" sends an explicit
+  `category_id: null` (an omitted key would leave the category alone), the
+  move-out path that unblocks retiring a referenced category, end to end
+  through the screen's own forms.
+- RED by design: the file fails at collection (`ModuleNotFoundError:
+  app.ui.categories`) until 4.2 lands the screen and 4.3 the picker. The
+  assertions were proven against a throwaway stub of the pinned interface
+  (16/16 passed), then the stub was removed; `ruff check src tests` clean.
+
 ## Recipe saves carry the category; the catalog reports it — GREEN (3.2)
 
 - Both saves now carry the category (design D7): `POST /api/recipes` creates

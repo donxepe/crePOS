@@ -2,6 +2,34 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## RED tests for the intake grid's category sections (5.1)
+
+- The file pins the intake grid's category sections before 5.2 lands
+  (constitution Principle II; spec R3, design D8): the order intake screen
+  presents dishes grouped by their category, in the manager's display order,
+  with dishes with no category grouped together after all categorized dishes.
+- One `<section class="dish-section">` per category that has dishes, in
+  `sort_order` display order — the fixture creates Bebidas at sort_order 1 and
+  re-displays it at sort_order 9, Postres at sort_order 2, so the page must
+  show Postres first: display order, not creation order. Each dish's radio
+  card sits inside its own category's section; a category without dishes
+  renders no section.
+- Uncategorized dishes (the seeded Crêpe Classique at 3.00 EUR / plate and the
+  new Café con Leche at 4.00 EUR / plate) land together in one trailing
+  section titled "Uncategorized" — a section that exists exactly when
+  uncategorized dishes do, including when the D9 no-backfill migration lands.
+- Change 1's card mechanics stay pinned inside the sections: one
+  `name="recipe_id"` radio group across all sections, every dish exactly once,
+  exactly one checked radio (the first versioned dish in DOM order), and the
+  version-less dish's disabled card inside its category's section.
+- Add-line parity (1.2): the order's add-line form renders the same category
+  sections as the start form.
+- RED by design: the 4 tests fail against today's flat grid until 5.2 wraps
+  the cards in per-section containers. The assertions were proven against a
+  throwaway stub of the pinned markup (all 4 passed against it, plus the 23
+  existing intake tests; the stub was then removed).
+- `ruff check src tests` clean.
+
 ## The recipe forms' category picker lands (4.3)
 
 - Both recipe forms now carry the **category picker** (design D4, D7):

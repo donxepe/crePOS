@@ -19,25 +19,13 @@ Interface these tests pin:
     recipe_toppings(session) -> dict[int, list[dict[str, object]]]
 """
 
-import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db import build_engine, session_factory
-from app.models import create_schema
 from app.models.ingredient import Ingredient, IngredientPrice, IngredientStock
 from app.models.modifier import ModifierGroup, ModifierOption
 from app.models.recipe import Recipe, RecipeModifierGroup
 from app.services.recipes import recipe_toppings, save_version
-
-
-@pytest.fixture()
-def session(tmp_path) -> Session:
-    """A session over a throwaway kitchen database with the full schema."""
-    engine = build_engine(tmp_path / "kitchen.db")
-    create_schema(engine)
-    with session_factory(engine)() as session:
-        yield session
 
 
 def _dish(session: Session, name: str) -> Recipe:

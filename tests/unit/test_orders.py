@@ -82,14 +82,12 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.db import build_engine, session_factory
 from app.errors import NOT_FOUND, VALIDATION_ERROR, DomainError
-from app.models import create_schema
 from app.models.ingredient import Ingredient, IngredientPrice, IngredientStock
 from app.models.order import Order, OrderChannel, OrderEvent, OrderLine, OrderStatus
 from app.models.recipe import Recipe
 from app.models.sale import PaymentMethod, Sale
-from app.models.user import User, UserRole, hash_password
+from app.models.user import User
 from app.services.orders import (
     add_order_line,
     adjust_order_line,
@@ -102,39 +100,6 @@ from app.services.orders import (
     transition_order,
 )
 from app.services.recipes import save_version
-
-
-@pytest.fixture()
-def session(tmp_path) -> Session:
-    """A session over a throwaway kitchen database with the full schema."""
-    engine = build_engine(tmp_path / "kitchen.db")
-    create_schema(engine)
-    with session_factory(engine)() as session:
-        yield session
-
-
-@pytest.fixture()
-def clerk(session) -> User:
-    """The staff account every intake is attributed to (FR-003)."""
-    user = User(login_name="clerk", display_name="Clerk", password_hash=hash_password("kitchen-demo-password"))
-    session.add(user)
-    session.commit()
-    return user
-
-
-@pytest.fixture()
-def manager(session) -> User:
-    """A staff account with the manager role (D3): the gate for cancelling
-    at or after `fired`, and for comping (3.4, 3.5)."""
-    user = User(
-        login_name="manager",
-        display_name="Manager",
-        password_hash=hash_password("kitchen-demo-password"),
-        role=UserRole.MANAGER,
-    )
-    session.add(user)
-    session.commit()
-    return user
 
 
 def _dish(session: Session, name: str, selling_price_cents: int) -> Recipe:

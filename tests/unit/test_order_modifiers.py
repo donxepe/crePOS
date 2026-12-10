@@ -74,7 +74,6 @@ from app.models.order import (
     OrderStatus,
 )
 from app.models.recipe import Recipe, RecipeModifierGroup, RecipeVersion
-from app.models.user import User, UserRole, hash_password
 from app.services.orders import (
     add_order_line,
     adjust_order_line,
@@ -87,38 +86,6 @@ from app.services.orders import (
     transition_order,
 )
 from app.services.recipes import save_version
-
-
-@pytest.fixture()
-def session(tmp_path) -> Session:
-    """A session over a throwaway kitchen database with the full schema."""
-    engine = build_engine(tmp_path / "kitchen.db")
-    create_schema(engine)
-    with session_factory(engine)() as session:
-        yield session
-
-
-@pytest.fixture()
-def clerk(session) -> User:
-    """The staff account every intake is attributed to (FR-003)."""
-    user = User(login_name="clerk", display_name="Clerk", password_hash=hash_password("kitchen-demo-password"))
-    session.add(user)
-    session.commit()
-    return user
-
-
-@pytest.fixture()
-def manager(session) -> User:
-    """A staff account with the manager role (D3): the gate for comping (3.5)."""
-    user = User(
-        login_name="manager",
-        display_name="Manager",
-        password_hash=hash_password("kitchen-demo-password"),
-        role=UserRole.MANAGER,
-    )
-    session.add(user)
-    session.commit()
-    return user
 
 
 def _anchor_groups(session: Session, version: RecipeVersion, groups) -> None:

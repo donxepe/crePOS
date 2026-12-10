@@ -26,7 +26,6 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db import build_engine, session_factory
 from app.errors import (
     INSUFFICIENT_STOCK,
     MISSING_PRICE,
@@ -34,7 +33,6 @@ from app.errors import (
     VALIDATION_ERROR,
     DomainError,
 )
-from app.models import create_schema
 from app.models.ingredient import Ingredient, IngredientPrice, IngredientStock
 from app.models.recipe import Recipe, RecipeLine, RecipeVersion
 from app.models.user import User
@@ -62,15 +60,6 @@ _MORRA_BATCH_LEAVES: tuple[tuple[str, str, str, int], ...] = (
     ("Strawberries", "kg", "0.500", 100),
     ("Nutella", "kg", "0.200", 300),
 )
-
-
-@pytest.fixture()
-def session(tmp_path) -> Session:
-    """A session over a throwaway kitchen database with the full schema."""
-    engine = build_engine(tmp_path / "kitchen.db")
-    create_schema(engine)
-    with session_factory(engine)() as session:
-        yield session
 
 
 def _ingredient(session: Session, name: str, unit: str = "kg", unit_cost_cents: int | None = None) -> Ingredient:

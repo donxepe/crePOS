@@ -28,9 +28,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db import build_engine, session_factory
 from app.errors import NOT_FOUND, DomainError
-from app.models import create_schema
 from app.models.ingredient import Ingredient, IngredientPrice, IngredientStock
 from app.models.recipe import Recipe
 from app.models.sale import PaymentMethod, Sale, SaleLine
@@ -39,15 +37,6 @@ from app.services.recipes import save_version
 from app.services.sales import get_sale_row, list_sales, sale_row
 from app.times import format_timestamp
 from app.units import format_cents
-
-
-@pytest.fixture()
-def session(tmp_path) -> Session:
-    """A session over a throwaway kitchen database with the full schema."""
-    engine = build_engine(tmp_path / "kitchen.db")
-    create_schema(engine)
-    with session_factory(engine)() as session:
-        yield session
 
 
 @pytest.fixture()

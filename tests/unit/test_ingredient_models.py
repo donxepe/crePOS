@@ -22,20 +22,10 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.db import Base, build_engine, session_factory
 from app.models import utc_now
 from app.models.ingredient import Ingredient, IngredientPrice, IngredientStock
 
 MINOR = 1_000_000  # one kg, in minor units (research R3)
-
-
-@pytest.fixture()
-def session(tmp_path) -> Session:
-    """A session over a throwaway database with the ingredient tables created."""
-    engine = build_engine(tmp_path / "kitchen.db")
-    Base.metadata.create_all(engine)
-    with session_factory(engine)() as session:
-        yield session
 
 
 def _flour(session: Session, **overrides) -> Ingredient:

@@ -198,7 +198,8 @@ def _loaded_recipes(session: Session) -> list[Recipe]:
         session.execute(
             select(Recipe)
             .options(
-                selectinload(Recipe.current_version).selectinload(RecipeVersion.lines).joinedload(RecipeLine.ingredient)
+                selectinload(Recipe.current_version).selectinload(RecipeVersion.lines).joinedload(RecipeLine.ingredient),
+                selectinload(Recipe.category),
             )
             .order_by(Recipe.name)
         ).scalars()

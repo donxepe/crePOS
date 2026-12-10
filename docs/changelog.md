@@ -2,6 +2,28 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Recipe saves carry the category; the catalog reports it — GREEN (3.2)
+
+- Both saves now carry the category (design D7): `POST /api/recipes` creates
+  a dish in a category when `category_id` names one, and `PUT
+  /api/recipes/{id}` moves a dish to a category — an explicit `category_id:
+  null` moves it out again, the unblock path that lets a retired category be
+  emptied (design D4). A `PUT` that omits the field leaves the dish's
+  category alone, so a price-only save never strips it.
+- Every assignment rides the one guard `services/categories.py::assignable_category`
+  (spec R5): a retired category is refused in the guard's own terms — the
+  refusal names the retired category — before anything is written, leaving no
+  dish behind from the POST and the dish's category untouched by the PUT; an
+  unknown category is `NOT_FOUND`.
+- Each catalog row reports the dish's category as the additive `category`
+  key (design D5): the category's live row `{id, name, sort_order}` — a
+  rename is reflected on every dish's entry, never a snapshot — or `null`
+  when uncategorized (spec R6). The header keeps every contract key, so the
+  subset-asserted catalog contract tests stay valid.
+- Verification: group 3.1's 8 tests now pass (GREEN) — the saves carry the
+  category and the catalog reports it — the full suite (940 tests) passes,
+  and `ruff check src tests` is clean.
+
 ## Recipe saves carry the category; the catalog reports it (3.1)
 
 - `tests/integration/test_recipe_categories.py` pins the recipe save path and

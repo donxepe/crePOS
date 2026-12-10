@@ -40,6 +40,13 @@ edited behind the manager endpoints (2.1); a version never carries modifier defi
 and `DELETE /api/recipes/{id}/modifier-groups/{group_id}` detaches it. The join is
 recipe-level and mutable, so a version save and a reference change never touch
 each other.
+
+The dish's category rides the saves too (dish-categories D7): `category_id`
+(optional) assigns the dish a visible category — an explicit null is
+"uncategorized" — and both saves resolve it through
+`services/categories.py::assignable_category`, the one gate that keeps spec R5
+true no matter which save carries the category. `recipe_catalog` reports each
+dish's category as an additive `category` key (D5).
 """
 
 from collections.abc import Mapping, Sequence
@@ -63,6 +70,7 @@ from app.models import (
     RecipeModifierGroup,
     RecipeVersion,
 )
+from app.services.categories import assignable_category
 from app.services.recipes import (
     recipe_catalog,
     recipe_header,
@@ -71,7 +79,7 @@ from app.services.recipes import (
     version_summary,
 )
 
-RECIPE_FIELDS = ("name", "plates_per_batch", "selling_price", "lines", "modifier_groups")
+RECIPE_FIELDS = ("name", "plates_per_batch", "selling_price", "lines", "modifier_groups", "category_id")
 LINE_FIELDS = ("ingredient_id", "recipe_id", "quantity_per_batch")
 MODIFIER_INGREDIENT_FIELDS = ("ingredient_id", "quantity_per_batch")
 REFERENCE_FIELDS = ("modifier_group_id",)
@@ -87,6 +95,9 @@ class RecipeSave(BaseModel):
     D5): the save upserts them into the recipe-level join in place — an id the dish
     does not reference yet is attached, one it already references is left alone, and
     a save never strips — so a save's price and lines cannot carry its toppings away.
+    `category_id` (optional, dish-categories D7) assigns the dish a category: a
+    whole number id, or null for uncategorized. A `PUT` that omits it leaves the
+    dish's category alone; one that carries it — even as null — assigns it.
     """
 
     model_config = ConfigDict(extra="allow")
@@ -96,6 +107,10 @@ class RecipeSave(BaseModel):
     selling_price: StrictStr
     lines: list[object]
     modifier_groups: list[object] | None = None
+    # The dish's category (dish-categories D7): a whole number id or null. Typed
+    # `object` so a non-number is refused in the contract's own vocabulary below,
+    # never as Pydantic's 422.
+    category_id: object = None
 
 
 class RequirementPayload(BaseModel):
@@ -346,12 +361,21 @@ def create_recipes_router() -> APIRouter:
         selling_price = parse_money(payload.selling_price, "selling_price")
         lines = _convert_lines(session, payload.lines)
         group_ids = _parse_group_references(payload.modifier_groups)
+        # The category rides the save (dish-categories D7): resolved through the
+        # one gate `assignable_category` — a retired category is refused in the
+        # guard's own terms, an unknown one `NOT_FOUND` (spec R5) — before
+        # anything is written.
+        category_id = (
+            None if payload.category_id is None else parse_count(payload.category_id, "category_id", minimum=1)
+        )
+        if category_id is not None:
+            assignable_category(session, category_id)
 
         try:
             with begin_immediate(session):
                 if session.scalar(select(Recipe.id).where(Recipe.name == name)) is not None:
                     raise DomainError(VALIDATION_ERROR, f"a recipe named {name!r} already exists")
-                recipe = Recipe(name=name)
+                recipe = Recipe(name=name, category_id=category_id)
                 session.add(recipe)
                 session.flush()
                 # The version and the recipe row commit together: if `save_version`
@@ -385,6 +409,18 @@ def create_recipes_router() -> APIRouter:
         lines = _convert_lines(session, payload.lines)
         group_ids = _parse_group_references(payload.modifier_groups)
         name = _clean_name(payload.name) if payload.name is not None else None
+        # `category_id` present means assign (dish-categories D7): an id assigns a
+        # visible category, an explicit null moves the dish out (D4's unblock
+        # path); an absent field leaves the category alone, so a price-only save
+        # never strips it — the carry-forward trap's lesson (shared-topping-catalog D2).
+        category_given = "category_id" in payload.model_fields_set
+        category_id: int | None = None
+        if category_given:
+            category_id = (
+                None if payload.category_id is None else parse_count(payload.category_id, "category_id", minimum=1)
+            )
+            if category_id is not None:
+                assignable_category(session, category_id)
 
         try:
             with begin_immediate(session):
@@ -405,6 +441,8 @@ def create_recipes_router() -> APIRouter:
                 )
                 if name is not None:
                     recipe.name = name
+                if category_given:
+                    recipe.category_id = category_id
                 _upsert_group_references(session, recipe, group_ids)
                 return {"recipe_id": recipe_id, **version_summary(session, version, version.created_at)}
         except IntegrityError:

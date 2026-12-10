@@ -22,6 +22,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
 from app.models import utc_now
+from app.models.category import Category
 from app.models.ingredient import Ingredient
 from app.models.modifier import ModifierGroup
 
@@ -47,6 +48,9 @@ class Recipe(Base):
     current_version: Mapped["RecipeVersion | None"] = relationship(
         uselist=False, foreign_keys="Recipe.current_version_id"
     )
+    # The dish's category section (dish-categories D2): the relationship reads
+    # the live row, so the catalog can report the category's current name (D5).
+    category: Mapped[Category | None] = relationship()
 
 
 class RecipeVersion(Base):

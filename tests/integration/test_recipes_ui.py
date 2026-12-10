@@ -38,20 +38,12 @@ rendered as the `404` envelope exactly as today.
 """
 
 import re
-from collections.abc import Iterator
-from pathlib import Path
 from typing import TypedDict
 
-import pytest
 from fastapi.testclient import TestClient
-
-from app.cli import seed_demo
-from app.main import create_app
 
 BASE_URL = "http://testserver"  # TestClient's own host: the Origin the guard accepts
 ORIGIN = {"Origin": BASE_URL}
-DEMO_LOGIN = "chef"
-DEMO_PASSWORD = "kitchen-demo-password"
 
 # The rendered shapes, addressable by class so the test reads values rather than
 # free text: a catalog row, a version card, a form, an ingredient line.
@@ -136,32 +128,6 @@ def _editor_lines(page: str) -> list[dict[str, str]]:
         {"ingredient_id": SELECTED_RE.search(body).group(1), "quantity": QUANTITY_RE.search(body).group(1)}
         for body in LINE_RE.findall(_editor_form(page)[2])
     ]
-
-
-@pytest.fixture()
-def db_path(tmp_path) -> Path:
-    return tmp_path / "kitchen.db"
-
-
-@pytest.fixture()
-def client(db_path, monkeypatch) -> Iterator[TestClient]:
-    monkeypatch.setenv("CREPOS_DB", str(db_path))
-    monkeypatch.setenv("CREPOS_BASE_URL", BASE_URL)
-    monkeypatch.setenv("CREPOS_CURRENCY", "EUR")
-    monkeypatch.setenv("CREPOS_SECRET_KEY", "recipes-ui-only-secret")
-    with TestClient(create_app()) as test_client:
-        yield test_client
-
-
-@pytest.fixture()
-def session(db_path, client) -> TestClient:
-    """A logged-in client over the quickstart fixture (Crêpe Classique at version 1)."""
-    seed_demo(db_path, login_name=DEMO_LOGIN, password=DEMO_PASSWORD)
-    login = client.post(
-        "/auth/login", json={"login_name": DEMO_LOGIN, "password": DEMO_PASSWORD}, headers=ORIGIN
-    )
-    assert login.status_code == 200, f"seed-demo account login failed: {login.status_code} {login.text}"
-    return client
 
 
 def _recipe_id(session: TestClient, name: str = "Crêpe Classique") -> int:

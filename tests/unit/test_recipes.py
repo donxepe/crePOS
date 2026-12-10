@@ -34,21 +34,10 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db import build_engine, session_factory
 from app.errors import MISSING_PRICE, VALIDATION_ERROR, DomainError
-from app.models import create_schema
 from app.models.ingredient import Ingredient, IngredientPrice, IngredientStock
 from app.models.recipe import Recipe, RecipeLine, RecipeVersion
 from app.services.recipes import save_version
-
-
-@pytest.fixture()
-def session(tmp_path) -> Session:
-    """A session over a throwaway kitchen database with the full schema."""
-    engine = build_engine(tmp_path / "kitchen.db")
-    create_schema(engine)
-    with session_factory(engine)() as session:
-        yield session
 
 
 def _ingredient(session: Session, name: str, unit: str = "kg") -> Ingredient:

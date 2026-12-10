@@ -54,15 +54,10 @@ Isolation (Principle III): every test builds its own database in `tmp_path`.
 """
 
 import re
-from collections.abc import Iterator
-from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import pytest
 from fastapi.testclient import TestClient
-
-from app.cli import seed_demo
-from app.main import create_app
 
 BASE_URL = "http://testserver"  # TestClient's own host: the Origin the guard accepts
 ORIGIN = {"Origin": BASE_URL}
@@ -80,29 +75,6 @@ SUBMIT_RE = re.compile(r'<button\b[^>]*type="submit"|<input\b[^>]*type="submit"'
 FORM_RE = re.compile(r'<form\b[^>]*action="([^"]*)"')
 
 PAGE_PATHS = ["/stock", "/recipes", "/production", "/reports"]
-
-
-@pytest.fixture()
-def db_path(tmp_path) -> Path:
-    return tmp_path / "kitchen.db"
-
-
-@pytest.fixture()
-def client(db_path, monkeypatch) -> Iterator[TestClient]:
-    """An app over a throwaway database, configured for `BASE_URL`."""
-    monkeypatch.setenv("CREPOS_DB", str(db_path))
-    monkeypatch.setenv("CREPOS_BASE_URL", BASE_URL)
-    monkeypatch.setenv("CREPOS_CURRENCY", "EUR")
-    monkeypatch.setenv("CREPOS_SECRET_KEY", "signin-ui-only-secret")
-    with TestClient(create_app()) as test_client:
-        yield test_client
-
-
-@pytest.fixture()
-def seeded_client(client, db_path) -> TestClient:
-    """The same client over the quickstart fixture, so a staff account exists."""
-    seed_demo(db_path, login_name=DEMO_LOGIN, password=DEMO_PASSWORD)
-    return client
 
 
 def _envelope(response) -> dict:

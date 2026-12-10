@@ -24,22 +24,14 @@ Isolation (Principle III): every test gets its own database in `tmp_path`.
 """
 
 import re
-from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from pathlib import Path
 from typing import TypedDict
 
-import pytest
 from fastapi.testclient import TestClient
-
-from app.cli import seed_demo
-from app.main import create_app
 
 BASE_URL = "http://testserver"  # TestClient's own host: the Origin the guard accepts
 ORIGIN = {"Origin": BASE_URL}
-DEMO_LOGIN = "chef"
-DEMO_PASSWORD = "kitchen-demo-password"
 CREPE_NAME = "Crêpe Classique"
 SALT_NAME = "Sea salt"
 LOSING_DISH = "Dish that loses money"
@@ -104,32 +96,6 @@ def _row(body: str) -> Row:
         "money": [cell for cell in cells if MONEY_CELL_RE.fullmatch(cell)],
         "badges": UNPRICED_BADGE_RE.findall(body),
     }
-
-
-@pytest.fixture()
-def db_path(tmp_path) -> Path:
-    return tmp_path / "kitchen.db"
-
-
-@pytest.fixture()
-def client(db_path, monkeypatch) -> Iterator[TestClient]:
-    monkeypatch.setenv("CREPOS_DB", str(db_path))
-    monkeypatch.setenv("CREPOS_BASE_URL", BASE_URL)
-    monkeypatch.setenv("CREPOS_CURRENCY", "EUR")
-    monkeypatch.setenv("CREPOS_SECRET_KEY", "reports-ui-only-secret")
-    with TestClient(create_app()) as test_client:
-        yield test_client
-
-
-@pytest.fixture()
-def session(db_path, client) -> TestClient:
-    """A logged-in client over the quickstart fixture (Crêpe Classique at version 1)."""
-    seed_demo(db_path, login_name=DEMO_LOGIN, password=DEMO_PASSWORD)
-    login = client.post(
-        "/auth/login", json={"login_name": DEMO_LOGIN, "password": DEMO_PASSWORD}, headers=ORIGIN
-    )
-    assert login.status_code == 200, f"seed-demo account login failed: {login.status_code} {login.text}"
-    return client
 
 
 def _report(session: TestClient, *, from_date: str | None = None, to_date: str | None = None) -> str:

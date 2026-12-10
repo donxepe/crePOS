@@ -51,20 +51,13 @@ and the route contract of contracts/pages.md §1/§2/§4:
 
 import itertools
 import re
-from collections.abc import Iterator
-from pathlib import Path
 
-import pytest
 from fastapi.testclient import TestClient
 
-from app.cli import seed_demo
-from app.main import create_app
 from app.units import DISPLAY_UNITS
 
 BASE_URL = "http://testserver"  # TestClient's own host: the Origin the guard accepts
 ORIGIN = {"Origin": BASE_URL}
-DEMO_LOGIN = "chef"
-DEMO_PASSWORD = "kitchen-demo-password"
 HTML_ACCEPT = {"Accept": "text/html"}
 JSON_ACCEPT = {"Accept": "application/json"}
 
@@ -78,33 +71,6 @@ TR_RE = re.compile(r"<tr\b([^>]*)>(.*?)</tr>", re.DOTALL)
 LOAD_OLDER_TAG_RE = re.compile(r'<a\b[^>]*class="[^"]*\bload-older\b[^"]*"[^>]*>')
 EMPTY_P_RE = re.compile(r'(<p\b[^>]*class="[^"]*\bempty\b[^"]*"[^>]*>).*?</p>', re.DOTALL)
 NUMBER_RE = re.compile(r"\d+(?:\.\d+)?")
-
-
-@pytest.fixture()
-def db_path(tmp_path) -> Path:
-    return tmp_path / "kitchen.db"
-
-
-@pytest.fixture()
-def client(db_path, monkeypatch) -> Iterator[TestClient]:
-    """An app over a throwaway database, configured for `BASE_URL`."""
-    monkeypatch.setenv("CREPOS_DB", str(db_path))
-    monkeypatch.setenv("CREPOS_BASE_URL", BASE_URL)
-    monkeypatch.setenv("CREPOS_CURRENCY", "EUR")
-    monkeypatch.setenv("CREPOS_SECRET_KEY", "ingredient-details-ui-only-secret")
-    with TestClient(create_app()) as test_client:
-        yield test_client
-
-
-@pytest.fixture()
-def session(db_path, client) -> TestClient:
-    """A logged-in client over the quickstart fixture (Flour/Milk/Butter/Sugar)."""
-    seed_demo(db_path, login_name=DEMO_LOGIN, password=DEMO_PASSWORD)
-    login = client.post(
-        "/auth/login", json={"login_name": DEMO_LOGIN, "password": DEMO_PASSWORD}, headers=ORIGIN
-    )
-    assert login.status_code == 200, f"seed demo account login failed: {login.text}"
-    return client
 
 
 # --- shared helpers ----------------------------------------------------------

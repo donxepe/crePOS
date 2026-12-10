@@ -36,14 +36,13 @@ Every assertion is made over HTTP only (Principle III).
 """
 
 import re
-from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from helpers import add_manager
 
 from app.cli import seed_demo
-from app.main import create_app
 
 BASE_URL = "http://testserver"  # TestClient's own host: the Origin the guard accepts
 ORIGIN = {"Origin": BASE_URL}
@@ -56,66 +55,6 @@ MONEY_RE = re.compile(r"^\d+\.\d{2}$")
 TIMESTAMP_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$")
 CHANNELS = {"whatsapp", "uber_eats", "counter"}
 STATUSES = {"received", "accepted", "fired", "ready", "handed_off", "paid", "closed", "cancelled"}
-
-
-@pytest.fixture()
-def db_path(tmp_path) -> Path:
-    return tmp_path / "kitchen.db"
-
-
-@pytest.fixture()
-def client(db_path, monkeypatch) -> Iterator[TestClient]:
-    """An app over a throwaway database; no state is shared between tests."""
-    monkeypatch.setenv("CREPOS_DB", str(db_path))
-    monkeypatch.setenv("CREPOS_BASE_URL", BASE_URL)
-    monkeypatch.setenv("CREPOS_CURRENCY", "EUR")
-    monkeypatch.setenv("CREPOS_SECRET_KEY", "orders-contract-only-secret")
-    with TestClient(create_app()) as test_client:
-        yield test_client
-
-
-@pytest.fixture()
-def session(db_path, client) -> TestClient:
-    """A logged-in client over the quickstart fixture (Crêpe Classique at 3.00/plate).
-
-    The seeded account carries the model's default role — a clerk (D3) — so
-    these tests exercise the clerk side of every permission gate.
-    """
-    seed_demo(db_path, login_name=DEMO_LOGIN, password=DEMO_PASSWORD)
-    login = client.post(
-        "/auth/login", json={"login_name": DEMO_LOGIN, "password": DEMO_PASSWORD}, headers=ORIGIN
-    )
-    assert login.status_code == 200, f"seed-demo account login failed: {login.status_code} {login.text}"
-    return client
-
-
-def add_manager(db_path: Path, login_name: str, password: str) -> None:
-    """A staff account with the manager role (D3), written straight to the database.
-
-    No API path creates accounts — there is no user-management endpoint — and
-    the manager gates (comping, cancelling at or after `fired`) must be
-    testable, so the test writes the row the 1.3 migration backfills existing
-    accounts with.
-    """
-    from app.db import build_engine, session_factory
-    from app.models import create_schema
-    from app.models.user import User, UserRole, hash_password
-
-    engine = build_engine(db_path)
-    create_schema(engine)
-    try:
-        with session_factory(engine)() as session:
-            session.add(
-                User(
-                    login_name=login_name,
-                    display_name="Manager",
-                    password_hash=hash_password(password),
-                    role=UserRole.MANAGER,
-                )
-            )
-            session.commit()
-    finally:
-        engine.dispose()
 
 
 @pytest.fixture()

@@ -31,49 +31,21 @@ set with `add_manager` for the state no API path reaches; every
 assertion stays on the wire.
 """
 
-from collections.abc import Iterator
 from datetime import timedelta
 from pathlib import Path
 
-import pytest
 from fastapi.testclient import TestClient
+from helpers import TEST_SECRET_KEY
 
 from app.auth import COOKIE_NAME, AuthConfig, issue_session_token
-from app.cli import seed_demo
 from app.main import create_app
 
 BASE_URL = "http://testserver"  # TestClient's own host: the Origin the guard accepts
 ORIGIN = {"Origin": BASE_URL}
-SECRET = "orders-persistence-only-secret"
 DEMO_LOGIN = "chef"
 DEMO_PASSWORD = "kitchen-demo-password"
 SECOND_LOGIN = "second-clerk"
 SECOND_PASSWORD = "second-clerk-password"
-
-
-@pytest.fixture()
-def db_path(tmp_path) -> Path:
-    return tmp_path / "kitchen.db"
-
-
-@pytest.fixture()
-def client(db_path, monkeypatch) -> Iterator[TestClient]:
-    """An app over a throwaway database, configured for `BASE_URL`."""
-    monkeypatch.setenv("CREPOS_DB", str(db_path))
-    monkeypatch.setenv("CREPOS_BASE_URL", BASE_URL)
-    monkeypatch.setenv("CREPOS_CURRENCY", "EUR")
-    monkeypatch.setenv("CREPOS_SECRET_KEY", SECRET)
-    with TestClient(create_app()) as test_client:
-        yield test_client
-
-
-@pytest.fixture()
-def session(db_path, client) -> TestClient:
-    """A logged-in clerk over the quickstart fixture (Crêpe Classique at 3.00/plate)."""
-    seed_demo(db_path, login_name=DEMO_LOGIN, password=DEMO_PASSWORD)
-    login = client.post("/auth/login", json={"login_name": DEMO_LOGIN, "password": DEMO_PASSWORD}, headers=ORIGIN)
-    assert login.status_code == 200, f"seed-demo account login failed: {login.status_code} {login.text}"
-    return client
 
 
 def _error(response) -> dict:
@@ -180,7 +152,7 @@ def expire_the_session(client: TestClient) -> None:
     user_id = client.get("/auth/me").json()["user"]["id"]
     expired = issue_session_token(
         user_id,
-        AuthConfig(base_url=BASE_URL, secret_key=SECRET, session_ttl=timedelta(microseconds=1)),
+        AuthConfig(base_url=BASE_URL, secret_key=TEST_SECRET_KEY, session_ttl=timedelta(microseconds=1)),
     )
     domain = next((cookie.domain for cookie in client.cookies.jar if cookie.name == COOKIE_NAME), "")
     client.cookies.set(COOKIE_NAME, expired, domain=domain)

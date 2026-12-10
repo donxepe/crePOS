@@ -29,18 +29,11 @@ Fixture contract those tasks must satisfy:
 """
 
 import re
-from collections.abc import Iterator
-from pathlib import Path
 
-import pytest
 from fastapi.testclient import TestClient
-
-from app.main import create_app
 
 BASE_URL = "http://testserver"  # matches CREPOS_BASE_URL in the fixture
 ORIGIN = {"Origin": BASE_URL}
-DEMO_LOGIN = "chef"
-DEMO_PASSWORD = "kitchen-demo-password"
 
 CONTRACT_STATUS = {
     "VALIDATION_ERROR": 400,
@@ -70,38 +63,6 @@ def assert_error_envelope(response, code: str) -> dict:
     assert isinstance(error["message"], str) and error["message"], "message must be a non-empty string"
     assert isinstance(error["details"], list), f"details must be a list, got {error['details']!r}"
     return error
-
-
-@pytest.fixture()
-def db_path(tmp_path) -> Path:
-    return tmp_path / "kitchen.db"
-
-
-@pytest.fixture()
-def client(db_path, monkeypatch) -> Iterator[TestClient]:
-    """An app over a throwaway database; no state is shared between tests."""
-    monkeypatch.setenv("CREPOS_DB", str(db_path))
-    monkeypatch.setenv("CREPOS_BASE_URL", BASE_URL)
-    monkeypatch.setenv("CREPOS_CURRENCY", "EUR")
-    monkeypatch.setenv("CREPOS_SECRET_KEY", "conformance-only-secret")
-    with TestClient(create_app()) as test_client:
-        yield test_client
-
-
-@pytest.fixture()
-def session(db_path, client) -> TestClient:
-    """A logged-in client over the quickstart fixture.
-
-    `app.cli.seed_demo` is imported here, not at module level: it lands in T014,
-    and a module-level import would break collection for the whole suite before
-    it exists (Principle III — every test must be runnable in the full suite).
-    """
-    from app.cli import seed_demo
-
-    seed_demo(db_path, login_name=DEMO_LOGIN, password=DEMO_PASSWORD)
-    login = client.post("/auth/login", json={"login_name": DEMO_LOGIN, "password": DEMO_PASSWORD}, headers=ORIGIN)
-    assert login.status_code == 200, f"seed-demo account login failed: {login.status_code} {login.text}"
-    return client
 
 
 def _ingredient(session: TestClient, name: str) -> dict:

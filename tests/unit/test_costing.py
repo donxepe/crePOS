@@ -33,9 +33,7 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.db import build_engine, session_factory
 from app.errors import MISSING_PRICE, DomainError
-from app.models import create_schema
 from app.models.ingredient import Ingredient, IngredientPrice, IngredientStock
 from app.models.movement import StockMovement
 from app.models.recipe import Recipe, RecipeLine, RecipeVersion
@@ -48,15 +46,6 @@ MAR_1 = datetime(2026, 3, 1, 0, 0, 0)
 AFTER = datetime(2026, 4, 1, 0, 0, 0)
 
 _recipe_names = count(1)
-
-
-@pytest.fixture()
-def session(tmp_path) -> Session:
-    """A session over a throwaway kitchen database with the full schema."""
-    engine = build_engine(tmp_path / "kitchen.db")
-    create_schema(engine)
-    with session_factory(engine)() as session:
-        yield session
 
 
 def _ingredient(session: Session, name: str, unit: str = "kg") -> Ingredient:

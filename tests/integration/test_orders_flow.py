@@ -32,27 +32,20 @@ clerk's intake — the cookie is replaced in place, and nothing after the
 handover needs the clerk session.
 """
 
-from collections.abc import Iterator
 from pathlib import Path
 
-import pytest
 from fastapi.testclient import TestClient
+from helpers import add_manager, login
 from sqlalchemy import select
 
-from app.cli import seed_demo
 from app.db import build_engine, session_factory
-from app.main import create_app
-from app.models import create_schema
 from app.models.modifier import ModifierGroup, ModifierOption
 from app.models.recipe import Recipe, RecipeModifierGroup, RecipeVersion
 from app.models.sale import Sale
-from app.models.user import User, UserRole, hash_password
 
 BASE_URL = "http://testserver"  # TestClient's own host: the Origin the guard accepts
 ORIGIN = {"Origin": BASE_URL}
-SECRET = "orders-flow-only-secret"
 DEMO_LOGIN = "chef"
-DEMO_PASSWORD = "kitchen-demo-password"
 MANAGER_LOGIN = "manager"
 MANAGER_PASSWORD = "manager-demo-password"
 DISH = "Order Flow Crêpe"
@@ -62,59 +55,7 @@ DISH = "Order Flow Crêpe"
 FORWARD = ["received", "accepted", "fired", "ready", "handed_off"]
 
 
-@pytest.fixture()
-def db_path(tmp_path: Path) -> Path:
-    return tmp_path / "kitchen.db"
-
-
-@pytest.fixture()
-def client(db_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
-    """An app over the throwaway database, configured for `BASE_URL`."""
-    monkeypatch.setenv("CREPOS_DB", str(db_path))
-    monkeypatch.setenv("CREPOS_BASE_URL", BASE_URL)
-    monkeypatch.setenv("CREPOS_CURRENCY", "EUR")
-    monkeypatch.setenv("CREPOS_SECRET_KEY", SECRET)
-    with TestClient(create_app()) as test_client:
-        yield test_client
-
-
-@pytest.fixture()
-def session(client: TestClient, db_path: Path) -> TestClient:
-    """The logged-in clerk: the seeded account carries the model's default
-    role (D3), over the quickstart fixture (Crêpe Classique at 3.00/plate)."""
-    seed_demo(db_path, login_name=DEMO_LOGIN, password=DEMO_PASSWORD)
-    login(client, DEMO_LOGIN, DEMO_PASSWORD)
-    return client
-
-
 # --------------------------------------------------------------- helpers
-
-
-def login(client: TestClient, login_name: str, password: str) -> None:
-    response = client.post(
-        "/auth/login", json={"login_name": login_name, "password": password}, headers=ORIGIN
-    )
-    assert response.status_code == 200, f"login as {login_name!r} failed: {response.status_code} {response.text}"
-
-
-def add_manager(db_path: Path) -> None:
-    """A staff account with the manager role (D3), written straight to the
-    database — the contract tests' precedent: no API path creates accounts."""
-    engine = build_engine(db_path)
-    create_schema(engine)
-    try:
-        with session_factory(engine)() as db:
-            db.add(
-                User(
-                    login_name=MANAGER_LOGIN,
-                    display_name="Manager",
-                    password_hash=hash_password(MANAGER_PASSWORD),
-                    role=UserRole.MANAGER,
-                )
-            )
-            db.commit()
-    finally:
-        engine.dispose()
 
 
 def manager_login(client: TestClient, db_path: Path) -> None:
@@ -125,7 +66,7 @@ def manager_login(client: TestClient, db_path: Path) -> None:
     session — the contract tests' warning about mixing the two logins in
     one test does not apply to a deliberate, sequential handover.
     """
-    add_manager(db_path)
+    add_manager(db_path, MANAGER_LOGIN, MANAGER_PASSWORD)
     login(client, MANAGER_LOGIN, MANAGER_PASSWORD)
 
 

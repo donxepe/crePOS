@@ -49,15 +49,14 @@ interface task 2.1 must provide.
 """
 
 import re
-from collections.abc import Iterator
 from decimal import Decimal
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from helpers import add_manager
 
 from app.cli import seed_demo
-from app.main import create_app
 
 BASE_URL = "http://testserver"
 ORIGIN = {"Origin": BASE_URL}
@@ -81,33 +80,6 @@ FORWARD = ["received", "accepted", "fired", "ready", "handed_off", "paid", "clos
 
 
 @pytest.fixture()
-def db_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    path = tmp_path / "intake.db"
-    monkeypatch.setenv("CREPOS_DB", str(path))
-    monkeypatch.setenv("CREPOS_BASE_URL", BASE_URL)
-    monkeypatch.setenv("CREPOS_CURRENCY", "EUR")
-    monkeypatch.setenv("CREPOS_SECRET_KEY", "intake-test-secret-key")
-    return path
-
-
-@pytest.fixture()
-def client(db_path: Path) -> Iterator[TestClient]:
-    with TestClient(create_app()) as client:
-        yield client
-
-
-@pytest.fixture()
-def session(client: TestClient, db_path: Path) -> TestClient:
-    """A logged-in clerk: seed, sign in, and hand back the session."""
-    seed_demo(db_path, login_name="chef", password="kitchen-demo-password")
-    response = client.post(
-        "/auth/login", json={"login_name": "chef", "password": "kitchen-demo-password"}, headers=ORIGIN
-    )
-    assert response.status_code == 200, response.text
-    return client
-
-
-@pytest.fixture()
 def manager_session(client: TestClient, db_path: Path) -> TestClient:
     """A logged-in manager: the gate for comping and post-fire cancellation.
     Never mixed with `session` in one test — the login overwrites the cookie
@@ -119,29 +91,6 @@ def manager_session(client: TestClient, db_path: Path) -> TestClient:
     )
     assert response.status_code == 200, response.text
     return client
-
-
-def add_manager(db_path: Path, login_name: str, password: str) -> None:
-    """A staff account with the manager role (D3), written straight to the database."""
-    from app.db import build_engine, session_factory
-    from app.models import create_schema
-    from app.models.user import User, UserRole, hash_password
-
-    engine = build_engine(db_path)
-    create_schema(engine)
-    try:
-        with session_factory(engine)() as session:
-            session.add(
-                User(
-                    login_name=login_name,
-                    display_name="Manager",
-                    password_hash=hash_password(password),
-                    role=UserRole.MANAGER,
-                )
-            )
-            session.commit()
-    finally:
-        engine.dispose()
 
 
 def add_staff(db_path: Path, login_name: str, password: str) -> None:

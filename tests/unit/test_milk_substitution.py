@@ -32,36 +32,15 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db import build_engine, session_factory
-from app.models import create_schema
 from app.models.ingredient import Ingredient, IngredientPrice, IngredientStock
 from app.models.modifier import ModifierGroup, ModifierOption
 from app.models.order import Order, OrderLine, OrderLineModifier
 from app.models.recipe import Recipe, RecipeModifierGroup
-from app.models.user import User, hash_password
 from app.services.orders import charged_total_cents, intake_order, order_row
 from app.services.recipes import recipe_toppings, save_version
 
 # The dish's plate price the tests price against (whole cents, a whole number).
 PLATE_PRICE = 350
-
-
-@pytest.fixture()
-def session(tmp_path) -> Session:
-    """A session over a throwaway kitchen database with the full schema."""
-    engine = build_engine(tmp_path / "kitchen.db")
-    create_schema(engine)
-    with session_factory(engine)() as session:
-        yield session
-
-
-@pytest.fixture()
-def clerk(session) -> User:
-    """The staff account every intake is attributed to (FR-003)."""
-    user = User(login_name="clerk", display_name="Clerk", password_hash=hash_password("kitchen-demo-password"))
-    session.add(user)
-    session.commit()
-    return user
 
 
 @pytest.fixture()

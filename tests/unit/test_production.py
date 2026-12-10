@@ -33,7 +33,6 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db import build_engine, session_factory
 from app.errors import (
     INSUFFICIENT_STOCK,
     MISSING_PRICE,
@@ -41,7 +40,6 @@ from app.errors import (
     VALIDATION_ERROR,
     DomainError,
 )
-from app.models import create_schema
 from app.models.ingredient import Ingredient, IngredientPrice, IngredientStock
 from app.models.modifier import ModifierGroup, ModifierOption, ModifierOptionIngredient
 from app.models.movement import MovementType, StockMovement
@@ -56,15 +54,6 @@ from app.units import UNIT_SCALE, ceil_quantity, format_quantity, round_half_up
 
 KG = 1_000_000  # one kg in minor units (milligrams), research R3
 L = 1_000  # one litre in minor units (millilitres)
-
-
-@pytest.fixture()
-def session(tmp_path) -> Session:
-    """A session over a throwaway kitchen database with the full schema."""
-    engine = build_engine(tmp_path / "kitchen.db")
-    create_schema(engine)
-    with session_factory(engine)() as session:
-        yield session
 
 
 @pytest.fixture()

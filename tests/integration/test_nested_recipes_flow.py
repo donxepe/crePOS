@@ -20,13 +20,10 @@ HTTP boundary that means:
 Isolation (Principle III): every test gets its own database in `tmp_path`.
 """
 
-from pathlib import Path
-
 import pytest
 from fastapi.testclient import TestClient
 
 from app.cli import seed_demo
-from app.main import create_app
 
 BASE_URL = "http://testserver"  # TestClient's own host: the Origin the guard accepts
 ORIGIN = {"Origin": BASE_URL}
@@ -36,21 +33,6 @@ DEMO_PASSWORD = "kitchen-demo-password"
 CREPA_BATCH = 10
 MORRA_BATCH = 4
 CREPA_PLATES_PER_MORRA_BATCH = 8
-
-
-@pytest.fixture()
-def db_path(tmp_path) -> Path:
-    return tmp_path / "kitchen.db"
-
-
-@pytest.fixture()
-def client(db_path, monkeypatch) -> TestClient:
-    monkeypatch.setenv("CREPOS_DB", str(db_path))
-    monkeypatch.setenv("CREPOS_BASE_URL", BASE_URL)
-    monkeypatch.setenv("CREPOS_CURRENCY", "EUR")
-    monkeypatch.setenv("CREPOS_SECRET_KEY", "nested-recipes-only-secret")
-    with TestClient(create_app()) as test_client:
-        yield test_client
 
 
 @pytest.fixture()

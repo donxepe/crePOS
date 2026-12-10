@@ -17,27 +17,14 @@ elsewhere (contracts/pages.md §4, research R11).
 """
 
 import re
-from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app.cli import build_parser
-from app.main import create_app
 
-BASE_URL = "http://testserver"
 REPO_ROOT = Path(__file__).resolve().parents[2]
-
-
-@pytest.fixture()
-def client(tmp_path, monkeypatch) -> Iterator[TestClient]:
-    monkeypatch.setenv("CREPOS_DB", str(tmp_path / "kitchen.db"))
-    monkeypatch.setenv("CREPOS_BASE_URL", BASE_URL)
-    monkeypatch.setenv("CREPOS_CURRENCY", "EUR")
-    monkeypatch.setenv("CREPOS_SECRET_KEY", "feedback-only-secret")
-    with TestClient(create_app()) as test_client:
-        yield test_client
 
 
 # --- task 5: the flash is gated behind reduced motion -------------------------

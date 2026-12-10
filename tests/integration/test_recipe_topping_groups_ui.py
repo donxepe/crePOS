@@ -19,15 +19,13 @@ import re
 from contextlib import contextmanager
 from pathlib import Path
 
-import pytest
 from fastapi.testclient import TestClient
-from helpers import login
+from helpers import add_manager, login
 from sqlalchemy import select
 
 from app.cli import seed_demo
 from app.db import build_engine, session_factory
 from app.models.recipe import RecipeModifierGroup
-from app.models.user import User, UserRole, hash_password
 from app.services.recipes import recipe_toppings
 
 BASE_URL = "http://testserver"  # TestClient's own host: the Origin the guard accepts
@@ -64,32 +62,6 @@ def db(db_path: Path):
             yield session
     finally:
         engine.dispose()
-
-
-def add_manager(db_path: Path, login_name: str, password: str) -> None:
-    """A staff account with the manager role (D3), written straight to the database —
-    no API path creates accounts."""
-    with db(db_path) as session:
-        session.add(
-            User(
-                login_name=login_name,
-                display_name="Manager",
-                password_hash=hash_password(password),
-                role=UserRole.MANAGER,
-            )
-        )
-        session.commit()
-
-
-@pytest.fixture()
-def manager(client: TestClient, db_path: Path) -> TestClient:
-    """A logged-in manager — the account that curates the catalog (2.1) this
-    section toggles against. Never mixed with a clerk login on the same client:
-    the login overwrites the cookie."""
-    seed_demo(db_path, login_name=DEMO_LOGIN, password=DEMO_PASSWORD)
-    add_manager(db_path, MANAGER_LOGIN, MANAGER_PASSWORD)
-    login(client, MANAGER_LOGIN, MANAGER_PASSWORD)
-    return client
 
 
 def dish_id(client: TestClient, name: str = DISH) -> int:

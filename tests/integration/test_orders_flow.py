@@ -35,19 +35,17 @@ handover needs the clerk session.
 from pathlib import Path
 
 from fastapi.testclient import TestClient
+from helpers import add_manager, login
 from sqlalchemy import select
 
 from app.db import build_engine, session_factory
-from app.models import create_schema
 from app.models.modifier import ModifierGroup, ModifierOption
 from app.models.recipe import Recipe, RecipeModifierGroup, RecipeVersion
 from app.models.sale import Sale
-from app.models.user import User, UserRole, hash_password
 
 BASE_URL = "http://testserver"  # TestClient's own host: the Origin the guard accepts
 ORIGIN = {"Origin": BASE_URL}
 DEMO_LOGIN = "chef"
-DEMO_PASSWORD = "kitchen-demo-password"
 MANAGER_LOGIN = "manager"
 MANAGER_PASSWORD = "manager-demo-password"
 DISH = "Order Flow Crêpe"
@@ -60,33 +58,6 @@ FORWARD = ["received", "accepted", "fired", "ready", "handed_off"]
 # --------------------------------------------------------------- helpers
 
 
-def login(client: TestClient, login_name: str, password: str) -> None:
-    response = client.post(
-        "/auth/login", json={"login_name": login_name, "password": password}, headers=ORIGIN
-    )
-    assert response.status_code == 200, f"login as {login_name!r} failed: {response.status_code} {response.text}"
-
-
-def add_manager(db_path: Path) -> None:
-    """A staff account with the manager role (D3), written straight to the
-    database — the contract tests' precedent: no API path creates accounts."""
-    engine = build_engine(db_path)
-    create_schema(engine)
-    try:
-        with session_factory(engine)() as db:
-            db.add(
-                User(
-                    login_name=MANAGER_LOGIN,
-                    display_name="Manager",
-                    password_hash=hash_password(MANAGER_PASSWORD),
-                    role=UserRole.MANAGER,
-                )
-            )
-            db.commit()
-    finally:
-        engine.dispose()
-
-
 def manager_login(client: TestClient, db_path: Path) -> None:
     """Add the manager account and sign it in over the same client.
 
@@ -95,7 +66,7 @@ def manager_login(client: TestClient, db_path: Path) -> None:
     session — the contract tests' warning about mixing the two logins in
     one test does not apply to a deliberate, sequential handover.
     """
-    add_manager(db_path)
+    add_manager(db_path, MANAGER_LOGIN, MANAGER_PASSWORD)
     login(client, MANAGER_LOGIN, MANAGER_PASSWORD)
 
 

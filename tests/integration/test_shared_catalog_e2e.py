@@ -44,18 +44,11 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
-
-from app.cli import seed_demo
-from app.db import build_engine, session_factory
-from app.main import create_app
-from app.models.user import User, UserRole, hash_password
+from helpers import add_manager, login, make_client, seed_and_login
 
 BASE_URL = "http://testserver"  # TestClient's own host: the Origin the guard accepts
 ORIGIN = {"Origin": BASE_URL}
 HTML_ACCEPT = {"Accept": "text/html"}
-SECRET = "shared-catalog-e2e-secret"
-DEMO_LOGIN = "chef"
-DEMO_PASSWORD = "kitchen-demo-password"
 MANAGER_LOGIN = "manager"
 MANAGER_PASSWORD = "manager-demo-password"
 DISH = "Crêpe Classique"
@@ -106,64 +99,27 @@ MONEY_RE = re.compile(r"\d+\.\d{2}(?!\d)")
 
 
 @pytest.fixture()
-def db_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    path = tmp_path / "shared-catalog-e2e.db"
-    monkeypatch.setenv("CREPOS_DB", str(path))
-    monkeypatch.setenv("CREPOS_BASE_URL", BASE_URL)
-    monkeypatch.setenv("CREPOS_CURRENCY", "EUR")
-    monkeypatch.setenv("CREPOS_SECRET_KEY", SECRET)
-    return path
-
-
-@pytest.fixture()
-def clerk(db_path: Path) -> Iterator[TestClient]:
+def clerk(db_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
     """The seeded clerk on its own client: the account that takes the order,
     reads the ticket, and logs production (the default role)."""
-    seed_demo(db_path, login_name=DEMO_LOGIN, password=DEMO_PASSWORD)
-    with TestClient(create_app()) as client:
-        login(client, DEMO_LOGIN, DEMO_PASSWORD)
+    with make_client(db_path, monkeypatch) as client:
+        seed_and_login(db_path, client)
         yield client
 
 
 @pytest.fixture()
-def manager(db_path: Path, clerk: TestClient) -> Iterator[TestClient]:
+def manager(db_path: Path, clerk: TestClient, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
     """The manager on a second client over the same database — catalog territory
     (2.1) while the clerk's flow runs. `clerk` is a dependency only for its
     seeding; the two sessions never share one client, because a login overwrites
     that client's cookie."""
-    add_manager(db_path)
-    with TestClient(create_app()) as client:
+    add_manager(db_path, MANAGER_LOGIN, MANAGER_PASSWORD)
+    with make_client(db_path, monkeypatch) as client:
         login(client, MANAGER_LOGIN, MANAGER_PASSWORD)
         yield client
 
 
 # --------------------------------------------------------------- helpers
-
-
-def login(client: TestClient, login_name: str, password: str) -> None:
-    response = client.post(
-        "/auth/login", json={"login_name": login_name, "password": password}, headers=ORIGIN
-    )
-    assert response.status_code == 200, f"login as {login_name!r} failed: {response.status_code} {response.text}"
-
-
-def add_manager(db_path: Path) -> None:
-    """A staff account with the manager role, written straight to the database —
-    the flow tests' precedent: no API path creates accounts."""
-    engine = build_engine(db_path)
-    try:
-        with session_factory(engine)() as db:
-            db.add(
-                User(
-                    login_name=MANAGER_LOGIN,
-                    display_name="Manager",
-                    password_hash=hash_password(MANAGER_PASSWORD),
-                    role=UserRole.MANAGER,
-                )
-            )
-            db.commit()
-    finally:
-        engine.dispose()
 
 
 def page_of(client: TestClient, path: str) -> str:

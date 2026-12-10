@@ -54,6 +54,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from helpers import add_manager
 
 from app.cli import seed_demo
 
@@ -90,29 +91,6 @@ def manager_session(client: TestClient, db_path: Path) -> TestClient:
     )
     assert response.status_code == 200, response.text
     return client
-
-
-def add_manager(db_path: Path, login_name: str, password: str) -> None:
-    """A staff account with the manager role (D3), written straight to the database."""
-    from app.db import build_engine, session_factory
-    from app.models import create_schema
-    from app.models.user import User, UserRole, hash_password
-
-    engine = build_engine(db_path)
-    create_schema(engine)
-    try:
-        with session_factory(engine)() as session:
-            session.add(
-                User(
-                    login_name=login_name,
-                    display_name="Manager",
-                    password_hash=hash_password(password),
-                    role=UserRole.MANAGER,
-                )
-            )
-            session.commit()
-    finally:
-        engine.dispose()
 
 
 def add_staff(db_path: Path, login_name: str, password: str) -> None:

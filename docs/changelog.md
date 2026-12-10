@@ -2,6 +2,30 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## The recipe forms' category picker lands (4.3)
+
+- Both recipe forms now carry the **category picker** (design D4, D7):
+  "Uncategorized" first, then every non-retired category in the manager's
+  display order — the same ordering the categories screen lists them in —
+  with the dish's current category selected in the editor. A retired
+  category is never offered (spec R5), and the picker is there from the
+  first dish.
+- The picker is the unblock path the guarded retire needs (D4): choosing
+  "Uncategorized" and saving moves the dish out of its category, so the
+  category can then be retired. The shared `/static/app.js` posts the empty
+  choice as an explicit `category_id: null` — an omitted key would leave the
+  category alone (3.2) — and a chosen category rides the save as its id,
+  through the same `POST /api/recipes` / `PUT /api/recipes/{id}` endpoints an
+  API client uses (INV-1): no page-only write path.
+- Verification: group 4.1's 6 picker tests pass (GREEN) — display order with
+  no retired category offered, the current category selected, "Uncategorized"
+  from the first dish, a chosen category moving the dish on save, the
+  move-out-then-retire path end to end through the screens' own forms, and
+  the new-dish form creating in the chosen category or uncategorized. The
+  file's 10 screen tests stay GREEN; the full suite runs 956 passed — the
+  4.2 baseline of 950 plus those 6 — with no failures left;
+  `ruff check src tests` clean; `node --check app.js` clean.
+
 ## The manager's categories screen lands (4.2)
 
 - `GET /categories` is the manager-only categories screen (design D6,

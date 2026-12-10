@@ -22,6 +22,12 @@ has no recorded price, naming it (FR-014). After a save the page re-reads the di
 from the database, so the "current" badge comes from `Recipe.current_version_id`
 rather than from what the browser just sent.
 
+Both forms also carry a **category picker** (dish-categories 4.3, design D4,
+D7): "Uncategorized" first, then every non-retired category in the manager's
+display order, the dish's current category selected — so a manager can move a
+dish out of its category before retiring it, the unblock path the guarded
+retire (D3) needs.
+
 Every figure printed — cost per batch, cost per plate, margin, each line's quantity —
 comes from `services/recipes.py::version_summary`, the renderer the recipe API uses,
 and the ingredient picker from `services/stock.py::list_stock` (SC-002). Only the
@@ -48,6 +54,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.auth import get_session
 from app.errors import NOT_FOUND, DomainError
 from app.models import (
+    Category,
     ModifierGroup,
     Recipe,
     RecipeLine,
@@ -105,6 +112,19 @@ def recipe_options(session: Session) -> list[dict[str, object]]:
         for recipe in _loaded_recipes(session)
         if recipe.current_version is not None
     ]
+
+
+def category_options(session: Session) -> list[dict[str, object]]:
+    """Every category the recipe forms' picker can offer (dish-categories D4,
+    D7): the non-retired ones in the manager's display order — the same
+    ordering `ui/categories.py::category_listing` uses, ties in creation order
+    — each row `{id, name}`. A retired category is never offered (spec R5),
+    and the picker's own empty "Uncategorized" option is what lets a dish be
+    moved out of a category before it is retired (D4)."""
+    categories = session.execute(
+        select(Category).where(Category.hidden.is_(False)).order_by(Category.sort_order, Category.id)
+    ).scalars()
+    return [{"id": category.id, "name": category.name} for category in categories]
 
 
 def editor_header(session: Session, recipe: Recipe) -> dict[str, object]:
@@ -225,6 +245,7 @@ def create_recipes_ui_router() -> APIRouter:
                 "recipes": [recipe_header(session, recipe) for recipe in _loaded_recipes(session)],
                 "ingredients": ingredient_options(session),
                 "nested_dishes": recipe_options(session),
+                "categories": category_options(session),
             },
         )
 
@@ -256,6 +277,7 @@ def create_recipes_ui_router() -> APIRouter:
                 "ingredients": ingredient_options(session),
                 "nested_dishes": recipe_options(session),
                 "topping_groups": topping_group_options(session, recipe),
+                "categories": category_options(session),
             },
         )
 

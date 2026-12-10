@@ -19,6 +19,12 @@
   (2.2) stay the only write path (INV-1), and the page reloads after every write
   to re-read the dish (FR-012).
 
+  The category picker (dish-categories 4.3) rides inside both `form.recipe`s as
+  `select[name=category_id]` — "Uncategorized" first, then every non-retired
+  category in display order, the editor's dish's current category selected —
+  and `/static/app.js` posts the empty choice as an explicit `null`, the
+  unblock path the guarded retire needs (design D4).
+
   Every markup hook the integration tests parse is kept identical in meaning
   (contracts/pages.md §4): `tr.dish[data-recipe-id]` with `td.count`/`td.money`,
   `article.version.is-current[data-version]` with its figures line and
@@ -135,6 +141,19 @@
         </label>
         <label>Selling price per plate ({{ currency }})
           <input name="selling_price" type="text" inputmode="decimal" value="{{ recipe.selling_price }}" required>
+        </label>
+        {# dish-categories D4/D7: the picker offers "Uncategorized" as a real
+           choice first, so a manager can move the dish out of its category
+           before the category is retired; then every non-retired category in
+           display order, the dish's current category selected. Each option
+           renders on one line — the integration tests read value, selected
+           and label verbatim. #}
+        <label>Category
+          <select name="category_id">
+            <option value="">Uncategorized</option>
+            {% for category in categories %}<option value="{{ category.id }}"{% if recipe.category and recipe.category.id == category.id %} selected{% endif %}>{{ category.name }}</option>
+            {% endfor %}
+          </select>
         </label>
         <div class="lines">
           {% for line in recipe.lines %}
@@ -289,6 +308,15 @@
         </label>
         <label>Selling price per plate ({{ currency }})
           <input name="selling_price" type="text" inputmode="decimal" placeholder="3.00" required>
+        </label>
+        {# The editor's picker (D4, D7) without a current category to select:
+           a new dish starts uncategorized unless a category is chosen. #}
+        <label>Category
+          <select name="category_id">
+            <option value="">Uncategorized</option>
+            {% for category in categories %}<option value="{{ category.id }}">{{ category.name }}</option>
+            {% endfor %}
+          </select>
         </label>
         <div class="lines">
           {{ line_row(none) }}

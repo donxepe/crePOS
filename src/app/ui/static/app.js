@@ -85,8 +85,11 @@
  *     drive the endpoint `action` and the field labels; the movement card's
  *     `.movement-fields[data-type]` groups are enabled one at a time so the payload
  *     carries exactly that kind's keys
- *   - `form.recipe[action][data-method]`,
- *     `form.production[action][data-method][data-ingredient-id?]`,
+ *   - `form.recipe[action][data-method]` — with the category picker
+ *     (`select[name=category_id]`, dish-categories 4.3): a chosen category
+ *     rides the save as its id, the empty "Uncategorized" choice as an
+ *     explicit `null` — the unblock path the guarded retire needs (D4)
+ *   - `form.production[action][data-method][data-ingredient-id?]`,
  *   - `form.order[action][data-method][data-to-status?|data-line-id?][data-kind]`
  *     (change 6.1): the order screen's forms — `order-start` / `order-line-edit` /
  *     `order-transition` / `order-comp-line` / `order-add` / `order-cancel` /
@@ -323,7 +326,15 @@
       // `ingredient`/`quantity` here would refuse every save.
       if (element.closest(".line")) continue;
       const value = element.value.trim();
-      if (!value) continue;
+      if (!value) {
+        // An empty `category_id` select is the recipe picker's "Uncategorized"
+        // choice (dish-categories D4): post it as an explicit null so the save
+        // moves the dish out of its category — an omitted key would leave the
+        // category alone (3.2), and the retirement guard would refuse forever.
+        // Every other empty field says nothing and is skipped.
+        if (element.name === "category_id") payload[element.name] = null;
+        continue;
+      }
       payload[element.name] = NUMERIC_FIELDS.has(element.name) ? Number(value) : value;
     }
     return payload;

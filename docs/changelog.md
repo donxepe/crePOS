@@ -2,6 +2,24 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## The dish categories API lands, with the guarded retire (2.2)
+
+- The manager-gated category endpoints exist: `POST /api/categories` creates a
+  category (unique, trimmed name; new categories append at the end of the
+  display order), `PATCH /api/categories/{id}` renames and/or reorders, and
+  `POST /api/categories/{id}/hide` retires. Every answer is the row
+  `{id, name, sort_order, hidden}`, every refusal is the contract's error
+  envelope, and a clerk is refused at every endpoint before any write (spec
+  R1/R4/R5).
+- The retire is guarded (design D3 — the deliberate divergence from the
+  modifier catalog's soft-hide): hiding a category a dish still references is
+  refused, leaving the category visible and the dish's reference intact, so no
+  dish is ever silently orphaned out of its section. A retired category is not
+  assignable: `services/categories.py::assignable_category` answers the row for
+  a visible category and refuses a retired one (`VALIDATION_ERROR`) or a
+  missing one (`NOT_FOUND`); the recipe save path (3.2) assigns through this
+  guard.
+
 ## The category API contract pinned before it lands (2.1)
 
 - `tests/integration/test_category_api.py` pins the dish-categories category

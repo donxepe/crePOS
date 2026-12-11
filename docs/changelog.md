@@ -2,6 +2,30 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## RED tests for the price form on the ingredient details page (2.1)
+
+- `tests/integration/test_ingredient_details_ui.py` pins the price-form
+  surface before 2.2 lands (constitution Principle II; ingredient-price-entry
+  spec R1): the details page carries a price form with a fixed action on
+  `POST /api/ingredients/{id}/prices` — the existing endpoint, INV-1: no
+  page-only write route — carrying only `input[name=unit_cost]` (required)
+  and its status line, with no `effective_from` control (backdating and
+  scheduling remain API-only).
+- The recorded-price scenario posts the payload the shared submit core sends
+  (`{"unit_cost": "4.25"}`) to the action parsed from the page's own markup:
+  the price takes effect immediately — the newest-first history's first row
+  is the recorded 4.25 — the page then shows it as the current price, and
+  the "no price recorded" statement is gone.
+- The refused scenario posts `{"unit_cost": "not-a-price"}` through the same
+  action: the endpoint's 400 VALIDATION_ERROR names `unit_cost` — the message
+  the status line shows verbatim — the price history gains no row, and the
+  page still states "no price recorded".
+- RED by design: all three tests fail against the current page — it carries
+  no price form — until 2.2 implements it following the display-form pattern.
+  Assertions proven against a throwaway stub of the pinned markup (17/17
+  passed), stub then removed; the file's other 14 tests still pass and
+  `ruff check src tests` is clean.
+
 ## The current price on the ingredient details page — GREEN (1.2)
 
 - `GET /ingredients/{id}` now carries the price in force in its context —

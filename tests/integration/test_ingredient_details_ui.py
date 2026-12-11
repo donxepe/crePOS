@@ -47,6 +47,22 @@ and the route contract of contracts/pages.md §1/§2/§4:
         older rows and malformed values return the newest page; unknown id with HTML
         in Accept renders templates/ingredient_unknown.html at 404, any other Accept
         raises DomainError(NOT_FOUND) — RED until T005–T008 land.
+
+The change ingredient-price-entry puts the price in force on this page (pinned
+rule — openspec/changes/ingredient-price-entry/specs/ingredient-prices/spec.md
+R2, "The price in force is visible on the ingredient's page"):
+
+> The ingredient's page SHALL show the price currently in force for that
+> ingredient, per its registered unit of measure, or SHALL state that no price
+> is recorded. The page SHALL print the price as the price service outputs it
+> and SHALL NOT compute it.
+
+RED until task 1.2 lands — the implementation must provide:
+    the details route (src/app/ui/stock.py) carrying the price in force in its
+    context — ``costing.price_at(session, ingredient_id, now)`` (int cents, or
+    ``None`` when no price row is in force) rendered with ``units.format_cents``
+    — and templates/ingredient.html printing it read-only per the registered
+    unit of measure, or the stated "no price recorded" when ``None``.
 """
 
 import itertools
@@ -364,4 +380,61 @@ def test_an_ingredient_with_no_movements_shows_the_empty_state_and_no_figures(se
     assert not extra, (
         f"figures the stock page never prints anywhere: {sorted(extra)} "
         "(FR-012: every number on the page is service output)"
+    )
+
+
+# --- the current price on the page (ingredient-price-entry 1.1; spec R2) --------
+
+
+def test_the_details_page_shows_the_price_in_force_per_registered_unit(session: TestClient):
+    """R2 "Priced ingredient shows its price": the price in force prints byte-identical
+    as the price service outputs it — per the registered unit, never recomputed for
+    the display unit. The price is recorded through the endpoint with no receipt, so
+    the empty ledger proves the figure comes from the price line, not a movement row."""
+    olive_oil = _create_ingredient(session, "Olive Oil", unit="kg")
+    ingredient_id = int(olive_oil["id"])
+
+    # The manager watches this ingredient in grams; a price is always per the
+    # registered unit — the display preference changes quantities, never prices.
+    switched = session.patch(f"/api/ingredients/{ingredient_id}", json={"display_unit": "g"}, headers=ORIGIN)
+    assert switched.status_code == 200, switched.text
+
+    priced = session.post(f"/api/ingredients/{ingredient_id}/prices", json={"unit_cost": "3.50"}, headers=ORIGIN)
+    assert priced.status_code == 201, f"recording a price: {priced.status_code} {priced.text}"
+
+    # The price in force as the price service outputs it: the newest-first history's
+    # first row is exactly what costing.price_at applies right now (contracts §Prices).
+    price_in_force = session.get(f"/api/ingredients/{ingredient_id}/prices").json()[0]["unit_cost"]
+    assert price_in_force == "3.50", f"the endpoint echoed a different figure: {price_in_force!r}"
+
+    page = session.get(f"/ingredients/{ingredient_id}", headers=HTML_ACCEPT)
+    assert page.status_code == 200, page.text
+    assert price_in_force in page.text, (
+        "the page must print the price in force exactly as the price service outputs it (R2)"
+    )
+    assert "0.0035" not in page.text, (
+        "3.50 per kg is 0.0035 per gram — the page shows the registered unit's price, "
+        "never a recomputation for the display unit (R2: SHALL NOT compute it)"
+    )
+
+
+def test_the_details_page_states_no_price_recorded_for_an_ingredient_with_no_price(session: TestClient):
+    """R2 "Unpriced ingredient says so": with no price row in force the page states
+    "no price recorded" — rather than showing a zero or blank price."""
+    paprika = _create_ingredient(session, "Smoked Paprika", unit="kg")
+    ingredient_id = int(paprika["id"])
+
+    # The precondition, read from the API: no price row exists for this ingredient.
+    assert session.get(f"/api/ingredients/{ingredient_id}/prices").json() == [], (
+        "the ingredient must start with no price in force"
+    )
+
+    page = session.get(f"/ingredients/{ingredient_id}", headers=HTML_ACCEPT)
+    assert page.status_code == 200, page.text
+    assert "no price recorded" in page.text, (
+        "the page must state that no price is recorded, not leave the figure out (R2)"
+    )
+    assert not re.search(r"\b0\.00\b", page.text), (
+        'the statement replaces a zero price — no standalone "0.00" figure anywhere '
+        "(R2: rather than showing a zero or blank price)"
     )

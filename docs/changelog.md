@@ -2,6 +2,31 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## RED tests for the current price on the ingredient details page (1.1)
+
+- `tests/integration/test_ingredient_details_ui.py` pins the current-price
+  surface before 1.2 lands (constitution Principle II; spec R2): the details
+  page shows the price in force per registered unit of measure for an
+  ingredient that has one, and states "no price recorded" for an ingredient
+  that has none.
+- The priced scenario records the price through `POST
+  /api/ingredients/{id}/prices` with no receipt — the ingredient nobody has
+  bought — so the empty ledger proves the printed figure comes from the price
+  line, not a movement row: the page must print the price history's
+  newest-first first row byte-identically (the `format_cents` output, 3.50 EUR
+  per kg) and must not print 0.0035, the per-gram recomputation of the same
+  price that showing it per the display unit would look like.
+- The unpriced scenario reads its precondition from the API (an empty price
+  history), then requires the page to state "no price recorded" and to carry
+  no standalone "0.00" figure — a zero price is exactly what the spec refuses
+  ("rather than showing a zero or blank price").
+- RED by design: both tests fail against the current page — it prints no
+  current price at all — until 1.2 carries `costing.price_at` +
+  `format_cents` in the details route's context and `ingredient.html` prints
+  it read-only. Assertions proven against a throwaway stub of the pinned
+  interface (14/14 passed), stub then removed; the file's other 12 tests
+  still pass and `ruff check src tests` is clean.
+
 ## Dish categories reach the user guide (5.3)
 
 - `docs/user-guide.md` gains **§6 "Dish categories"** between the topping

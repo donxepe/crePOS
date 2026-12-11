@@ -2,6 +2,27 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## The price form on the ingredient details page — GREEN (2.2)
+
+- `ingredient.html` now carries the price form the 2.1 tests pinned: a fixed
+  action on `POST /api/ingredients/{id}/prices` — the existing endpoint
+  (INV-1: no page-only write route) — carrying only the required
+  `input[name=unit_cost]` and its status line (spec R1). The price is
+  effective immediately, so the form carries no `effective_from` control:
+  backdating and scheduling remain API-only. The field carries no numeric
+  placeholder — every figure on the page stays service output (FR-012).
+- The form follows the display-form pattern on the page: the shared submit
+  core posts the field as JSON to the form's own action — the `/api/` action
+  is the hook, so `app.js` is unchanged — shows the endpoint's refusal
+  message verbatim in the form's status line, and reloads to re-read the
+  figures after a recorded price. `app.css` gives the form the shared
+  form-card styling and its status line its own row, with the error/ok
+  colours every other entry form's status has.
+- Verification: the three 2.1 tests pass (GREEN) — 17/17 in
+  `test_ingredient_details_ui.py` — the price API tests stay GREEN
+  (`test_costing_flow.py`, `test_missing_price.py`), the full suite runs
+  965 passed, and `ruff check src tests` is clean.
+
 ## RED tests for the price form on the ingredient details page (2.1)
 
 - `tests/integration/test_ingredient_details_ui.py` pins the price-form

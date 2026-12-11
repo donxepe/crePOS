@@ -443,6 +443,7 @@ form.window,
 form.new-ingredient,
 form.catalog,
 form.category,
+form.price,
 form.recipe-groups {
   display: flex;
   flex-wrap: wrap;
@@ -533,6 +534,7 @@ form.edit-picker label:has(select) {
 .production-status.error,
 .recipe-status.error,
 .catalog-status.error,
+.price-status.error,
 .category-status.error {
   color: var(--danger);
 }
@@ -543,6 +545,7 @@ form.edit-picker label:has(select) {
 .production-status.ok,
 .recipe-status.ok,
 .catalog-status.ok,
+.price-status.ok,
 .category-status.ok {
   color: var(--success);
 }
@@ -911,6 +914,7 @@ article.topping-group p.meta {
 }
 
 form.catalog .catalog-status,
+form.price .price-status,
 form.category .category-status {
   /* The form's message region gets a row of its own, as the production
      form's does (contracts §6). */

@@ -47,6 +47,28 @@ The interface the implementation must provide (RED until T019 rewrites
 The assertions were proven satisfiable against a throwaway stub of exactly
 this interface (route + rewritten template), which was then deleted, leaving
 the file red.
+
+The change ingredient-price-entry makes the dashboard's unpriced guidance
+truthful (pinned rule — openspec/changes/ingredient-price-entry/specs/
+ingredient-prices/spec.md R3, "Unpriced guidance points at a real price
+surface"):
+
+> The dashboard's note about ingredients with no price recorded SHALL direct
+> the manager to where a price is actually recorded, and SHALL NOT point at a
+> price form that does not exist.
+>
+> #### Scenario: Unpriced items are listed with truthful guidance
+> - **GIVEN** at least one ingredient has no price in force
+> - **WHEN** the dashboard is opened
+> - **THEN** the unpriced note says prices are recorded on the ingredient's
+>   page and links to a surface that reaches those pages
+
+RED until task 3.2 lands — the implementation must provide:
+    dashboard.html's unpriced note (`<p class="note">`) keeping its count —
+    "N item(s) have no price recorded" — but stating that prices are recorded
+    on the ingredient's page, and linking to /stock: the surface that reaches
+    those pages, since every stock row's name links to /ingredients/{id}. The
+    note no longer presents /stock as the place a price is recorded.
 """
 
 import re
@@ -322,6 +344,45 @@ def test_the_dashboard_prints_the_server_computed_shelf_figures(monkeypatch, tmp
     )
     assert "item(s) have no price recorded" in landing.text, (
         "the landing page must count the items with no price recorded"
+    )
+
+
+def test_the_unpriced_note_says_prices_are_recorded_on_the_ingredient_page(monkeypatch, tmp_path):
+    """ingredient-price-entry spec R3: truthful guidance in the dashboard's unpriced note.
+
+    The count stays (task 3.2: "the unpriced count itself is unchanged"); the
+    note must say prices are recorded on the ingredient's page and link to
+    /stock — the surface that reaches those pages, since every stock row's
+    name links to /ingredients/{id} — instead of sending managers to a price
+    form that does not exist under Stock.
+    """
+    _set_config(monkeypatch, tmp_path)
+
+    with TestClient(create_app()) as client:
+        seed_demo(client.app.state.config.db_path, login_name=DEMO_LOGIN, password=DEMO_PASSWORD)
+        _signin(client)
+        priced = _create_ingredient(client, "Priced stock", "kg", "0.000")
+        _receipt(client, priced["id"], "2.000")  # a price in force
+        _create_ingredient(client, "Unpriced stock", "kg", "0.000")  # no price row -> unpriced
+        landing = client.get("/")
+
+    assert landing.status_code == 200
+    note = re.search(r'<p\b[^>]*class="note"[^>]*>(.*?)</p>', landing.text, re.DOTALL)
+    assert note, 'the unpriced note must still be a <p class="note"> paragraph'
+    words = _text(note.group(1)).lower()
+    assert "item(s) have no price recorded" in words, (
+        f"the note must keep counting the unpriced items: {words!r}"
+    )
+    assert "ingredient" in words and "page" in words, (
+        f"the note must say prices are recorded on the ingredient's page: {words!r}"
+    )
+    hrefs = re.findall(r'<a\b[^>]*href="([^"]*)"[^>]*>', note.group(1))
+    assert hrefs == ["/stock"], (
+        "the note must link to /stock, the surface whose ingredient names reach "
+        f"the ingredient pages: {hrefs!r}"
+    )
+    assert "record a price under" not in words, (
+        f"the note must not present /stock as the place a price is recorded: {words!r}"
     )
 
 

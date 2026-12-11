@@ -24,6 +24,28 @@
 {% block content %}
   <h1>{{ row.name }}</h1>
   <p class="balance">{{ row.display_quantity }} {{ row.display_unit }} on hand</p>
+  {# The price in force, read-only (ingredient-price-entry, spec R2): the price
+     service's own output — `costing.price_at` via `format_cents` — per the
+     registered unit of measure; the display preference changes quantities,
+     never prices, so the figure is never recomputed for the display unit. With
+     no price row in force the page states it rather than printing a zero. #}
+  <p class="price">Price in force: {% if unit_cost %}{{ unit_cost }} {{ currency }} per {{ row.unit_of_measure }}{% else %}no price recorded{% endif %}</p>
+  {# The price form (ingredient-price-entry, spec R1): the page's write path IS
+     the API route — `POST /api/ingredients/{id}/prices`, the existing endpoint
+     (INV-1: no page-only write route) — so the form's fixed action is that
+     route and the shared submit core posts the one field to it as JSON. The
+     price is effective immediately, so the form carries no `effective_from`
+     control: backdating and scheduling remain API-only. The status line is
+     where the endpoint's refusal message appears verbatim (contracts §6). #}
+  <form class="price" action="/api/ingredients/{{ row.id }}/prices" data-method="POST">
+    <label>
+      Price per {{ row.unit_of_measure }} ({{ currency }})
+      <input name="unit_cost" type="text" inputmode="decimal" required>
+    </label>
+    <button type="submit">Record price</button>
+    <p class="price-status" role="status" aria-live="polite"></p>
+  </form>
+
   {# The display unit is a rendering preference, not a movement or a stored figure:
      it changes only how the quantity is shown, never the balance or the price. It
      posts `PATCH /api/ingredients/{id}` — the same call a script uses (INV-1, no

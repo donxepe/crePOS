@@ -2,6 +2,184 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Prices are recorded from the ingredient's page (ingredient-price-entry)
+
+The ingredient's details page is now where prices are recorded: it shows the
+price in force, carries the form that records a new one, and the dashboard's
+note about unpriced items points at a surface that can actually record a
+price. Delivered task by task (1.1–3.2); this entry is the change's
+user-visible summary (constitution Principle V).
+
+- **The page records a price.** The **Record price** form posts the unit cost
+  through `POST /api/ingredients/{id}/prices` — the existing endpoint, no
+  page-only write route (INV-1) — carrying only the required `unit_cost`
+  input and its status line. The price is in force the moment it is recorded:
+  the form carries no `effective_from` control, so backdating and scheduling
+  remain API-only. The recorded price becomes the price in force — the
+  previous one stays in the append-only history — and a refused price shows
+  the endpoint's message in the status line and appends no row (spec R1).
+- **The page shows the price in force.** `Price in force: 3.50 EUR per kg`
+  per the registered unit of measure — the price service's own output
+  (`costing.price_at` + `format_cents`), never recomputed for the display
+  unit — or `Price in force: no price recorded`, never a zero or a blank
+  (spec R2). The shared `ingredient_row`/API shape is unchanged.
+- **The dashboard's unpriced guidance is truthful.** The note keeps its
+  count — "N item(s) have no price recorded, so they carry no value in that
+  total" — and says prices are recorded on the ingredient's page, linking to
+  Stock as the surface that reaches those pages: every stock row's name opens
+  the ingredient's details page (spec R3).
+- **The guide matches.** `docs/user-guide.md`'s Prices paragraph describes the
+  delivered surface: a price is recorded from the ingredient's page,
+  effective immediately; the API path remains for backdated or scheduled
+  prices.
+
+No schema change and no new endpoint: the page writes through the existing
+price endpoint and reads through the existing price service. Coverage:
+`tests/integration/test_ingredient_details_ui.py` pins the price line and the
+form (17 tests), `tests/integration/test_app_shell.py` pins the dashboard
+note.
+
+## The dashboard's unpriced note points at the ingredient's page (3.2)
+
+- The landing page's note for items with no price recorded no longer sends
+  managers to a price form that does not exist under Stock: it says prices are
+  recorded on the ingredient's page and links to Stock as the surface that
+  reaches those pages — every stock row's name opens the ingredient's details
+  page, where the price is recorded (ingredient-price-entry spec R3).
+- The note keeps its count — "N item(s) have no price recorded, so they carry
+  no value in that total" — and the unpriced figure itself is unchanged: still
+  `stock_valuation`'s number, printed verbatim.
+
+## RED tests for truthful unpriced guidance on the dashboard (3.1)
+
+- `tests/integration/test_app_shell.py` pins the landing note before 3.2 lands
+  (constitution Principle II; ingredient-price-entry spec R3): the unpriced
+  note must keep counting — "N item(s) have no price recorded" — but say
+  prices are recorded on the ingredient's page, and link to `/stock`: the
+  surface that reaches the ingredient pages, since every stock row's name
+  links to `/ingredients/{id}` — instead of sending managers to a price form
+  that does not exist under Stock.
+- The note is read as `<p class="note">`: the count phrase stays, the words
+  "ingredient" and "page" must appear in it, its only link must be `/stock`,
+  and the old directive "record a price under Stock" must be gone.
+- RED by design: the test fails against the current note — it still presents
+  `/stock` as the place a price is recorded — until 3.2 rewords the note and
+  its link; the unpriced count itself is unchanged. Assertions proven against
+  a throwaway stub of the pinned wording (22/22 passed), stub then removed;
+  the file's other 21 tests still pass and `ruff check src tests` is clean.
+
+## The user guide's Prices paragraph describes the delivered price surface (2.3)
+
+- `docs/user-guide.md`'s Prices paragraph (§3 Stock) now describes the delivered
+  surface (ingredient-price-entry spec R1/R2): a price is recorded from the
+  ingredient's details page — the **Record price** form posts the unit cost
+  through the same endpoint a script uses and the price is in force the moment
+  it is recorded, the form carrying no date because backdating and scheduling
+  remain API-only — and the page's price line shows it per the registered unit
+  (`Price in force: 0.60 EUR per kg`) or states `Price in force: no price
+  recorded`, never recomputed for the display unit. A refused price shows the
+  endpoint's refusal in the form's status line and appends no row.
+- `POST /api/ingredients/{id}/prices {unit_cost, effective_from?}` is described
+  as the API path that remains for backdated or scheduled prices; without
+  `effective_from` the server stamps the moment of recording, which is what
+  makes the page's price effective immediately. The receipt, waste/correction
+  and append-only-history facts of the paragraph are unchanged.
+- The quoted lines were captured live against a seeded database: Flour's price
+  line, an ingredient created without a price stating `no price recorded`, the
+  recorded price (12.50 EUR per kg) replacing it, and the refusal of a
+  money-finer-than-a-cent figure appending no row.
+- User-visible behavior (constitution Principle V): managers record prices from
+  the ingredient's page, effective immediately; the API path remains for
+  backdated and scheduled prices.
+
+## The price form on the ingredient details page — GREEN (2.2)
+
+- `ingredient.html` now carries the price form the 2.1 tests pinned: a fixed
+  action on `POST /api/ingredients/{id}/prices` — the existing endpoint
+  (INV-1: no page-only write route) — carrying only the required
+  `input[name=unit_cost]` and its status line (spec R1). The price is
+  effective immediately, so the form carries no `effective_from` control:
+  backdating and scheduling remain API-only. The field carries no numeric
+  placeholder — every figure on the page stays service output (FR-012).
+- The form follows the display-form pattern on the page: the shared submit
+  core posts the field as JSON to the form's own action — the `/api/` action
+  is the hook, so `app.js` is unchanged — shows the endpoint's refusal
+  message verbatim in the form's status line, and reloads to re-read the
+  figures after a recorded price. `app.css` gives the form the shared
+  form-card styling and its status line its own row, with the error/ok
+  colours every other entry form's status has.
+- Verification: the three 2.1 tests pass (GREEN) — 17/17 in
+  `test_ingredient_details_ui.py` — the price API tests stay GREEN
+  (`test_costing_flow.py`, `test_missing_price.py`), the full suite runs
+  965 passed, and `ruff check src tests` is clean.
+
+## RED tests for the price form on the ingredient details page (2.1)
+
+- `tests/integration/test_ingredient_details_ui.py` pins the price-form
+  surface before 2.2 lands (constitution Principle II; ingredient-price-entry
+  spec R1): the details page carries a price form with a fixed action on
+  `POST /api/ingredients/{id}/prices` — the existing endpoint, INV-1: no
+  page-only write route — carrying only `input[name=unit_cost]` (required)
+  and its status line, with no `effective_from` control (backdating and
+  scheduling remain API-only).
+- The recorded-price scenario posts the payload the shared submit core sends
+  (`{"unit_cost": "4.25"}`) to the action parsed from the page's own markup:
+  the price takes effect immediately — the newest-first history's first row
+  is the recorded 4.25 — the page then shows it as the current price, and
+  the "no price recorded" statement is gone.
+- The refused scenario posts `{"unit_cost": "not-a-price"}` through the same
+  action: the endpoint's 400 VALIDATION_ERROR names `unit_cost` — the message
+  the status line shows verbatim — the price history gains no row, and the
+  page still states "no price recorded".
+- RED by design: all three tests fail against the current page — it carries
+  no price form — until 2.2 implements it following the display-form pattern.
+  Assertions proven against a throwaway stub of the pinned markup (17/17
+  passed), stub then removed; the file's other 14 tests still pass and
+  `ruff check src tests` is clean.
+
+## The current price on the ingredient details page — GREEN (1.2)
+
+- `GET /ingredients/{id}` now carries the price in force in its context —
+  `costing.price_at(session, id, utc_now())` rendered with
+  `units.format_cents` — and `ingredient.html` prints it read-only: "3.50 EUR
+  per kg" for a priced ingredient, "no price recorded" for one with no price
+  row in force (ingredient-price-entry spec R2). The figure is the price
+  service's own output per the registered unit of measure, never recomputed
+  for the display unit, and a zero price is never printed in its place.
+- The shared `ingredient_row`/API shape is unchanged: the price read is the
+  page's own, through the same `price_at` the recipe picker already uses, and
+  the seeded prices already reach `/stock` through its movement log — so the
+  details page still prints no figure `/stock` does not (FR-012/SC-003).
+- Verification: both 1.1 tests now pass (GREEN) — 14/14 in
+  `test_ingredient_details_ui.py` — the stock contract and overview tests
+  (43) stay GREEN, the full suite runs 962 passed, and `ruff check src
+  tests` is clean.
+
+## RED tests for the current price on the ingredient details page (1.1)
+
+- `tests/integration/test_ingredient_details_ui.py` pins the current-price
+  surface before 1.2 lands (constitution Principle II; spec R2): the details
+  page shows the price in force per registered unit of measure for an
+  ingredient that has one, and states "no price recorded" for an ingredient
+  that has none.
+- The priced scenario records the price through `POST
+  /api/ingredients/{id}/prices` with no receipt — the ingredient nobody has
+  bought — so the empty ledger proves the printed figure comes from the price
+  line, not a movement row: the page must print the price history's
+  newest-first first row byte-identically (the `format_cents` output, 3.50 EUR
+  per kg) and must not print 0.0035, the per-gram recomputation of the same
+  price that showing it per the display unit would look like.
+- The unpriced scenario reads its precondition from the API (an empty price
+  history), then requires the page to state "no price recorded" and to carry
+  no standalone "0.00" figure — a zero price is exactly what the spec refuses
+  ("rather than showing a zero or blank price").
+- RED by design: both tests fail against the current page — it prints no
+  current price at all — until 1.2 carries `costing.price_at` +
+  `format_cents` in the details route's context and `ingredient.html` prints
+  it read-only. Assertions proven against a throwaway stub of the pinned
+  interface (14/14 passed), stub then removed; the file's other 12 tests
+  still pass and `ruff check src tests` is clean.
+
 ## Dish categories reach the user guide (5.3)
 
 - `docs/user-guide.md` gains **§6 "Dish categories"** between the topping

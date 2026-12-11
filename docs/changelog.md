@@ -2,6 +2,24 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## RED tests for truthful unpriced guidance on the dashboard (3.1)
+
+- `tests/integration/test_app_shell.py` pins the landing note before 3.2 lands
+  (constitution Principle II; ingredient-price-entry spec R3): the unpriced
+  note must keep counting — "N item(s) have no price recorded" — but say
+  prices are recorded on the ingredient's page, and link to `/stock`: the
+  surface that reaches the ingredient pages, since every stock row's name
+  links to `/ingredients/{id}` — instead of sending managers to a price form
+  that does not exist under Stock.
+- The note is read as `<p class="note">`: the count phrase stays, the words
+  "ingredient" and "page" must appear in it, its only link must be `/stock`,
+  and the old directive "record a price under Stock" must be gone.
+- RED by design: the test fails against the current note — it still presents
+  `/stock` as the place a price is recorded — until 3.2 rewords the note and
+  its link; the unpriced count itself is unchanged. Assertions proven against
+  a throwaway stub of the pinned wording (22/22 passed), stub then removed;
+  the file's other 21 tests still pass and `ruff check src tests` is clean.
+
 ## The user guide's Prices paragraph describes the delivered price surface (2.3)
 
 - `docs/user-guide.md`'s Prices paragraph (§3 Stock) now describes the delivered

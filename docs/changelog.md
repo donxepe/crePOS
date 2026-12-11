@@ -2,6 +2,197 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## The minimum is recorded from the ingredient's page (ingredient-minimum-entry)
+
+The minimum reorder level is now recorded from the ingredient's details page
+— the home of the ingredient's per-ingredient properties — and `/stock`
+keeps the read-only minimum surface it compares against: the Minimum column,
+the low-stock badges, the below-minimum count and the low-first ordering
+stay, while the card that used to edit the minimum from the overview is gone.
+Delivered task by task (1.1–3.1); this entry is the change's user-visible
+summary (constitution Principle V).
+
+- **The page records a minimum.** The **Save minimum** form on the
+  ingredient's page posts the reorder level through
+  `PATCH /api/ingredients/{id}` — the existing endpoint, no page-only write
+  route (INV-1) — carrying only the required `min_stock_quantity` input and
+  its status line. The recorded minimum is in force the moment it is
+  recorded: the stock overview's badge and below-minimum count follow it on
+  the next read, no movement is written, and a refused minimum shows the
+  endpoint's refusal in the status line and changes nothing (spec R1).
+- **The form reflects the stored minimum.** The field is pre-filled
+  server-side with the stored minimum as the row prints it, labelled with
+  the registered unit of measure — the page never computes or converts the
+  figure, and the label never follows the display-unit preference (spec R2).
+- **The card leaves /stock.** The overview carries no minimum-edit control —
+  no `edit-picker` form, no "Save minimum" button — while the read-only
+  minimum surface stays, and every stock row's name opens the ingredient's
+  page, where the minimum is recorded (spec R3). The card's machinery leaves
+  with it (constitution Principle I): the `edit-picker` sync block and its
+  `data-min` attributes, the `edit-picker`/`edit-status` selectors in
+  `app.css` and the `highlightSelector` branch for the PATCH endpoint —
+  `rg 'edit-picker|edit-status|data-min|data-kind="edit"'` finds nothing in
+  `src/`.
+- **The guide matches.** `docs/user-guide.md`'s "Edit the minimum" section
+  describes the delivered surface — the minimum is recorded from the
+  ingredient's page, in force immediately, not a stock movement — and the
+  pages table drops "set-a-minimum" from `/stock` and lists the ingredient
+  page's forms.
+
+No schema change and no new endpoint: the page writes through the existing
+`PATCH /api/ingredients/{id}` — the endpoint the card used — and the API's
+row shape is unchanged. Coverage:
+`tests/integration/test_ingredient_details_ui.py` (22) pins the form and
+`tests/integration/test_stock_overview.py` (30) pins the read-only overview
+— 52 passed.
+
+## The guide's minimum section describes recording from the ingredient's page (3.1)
+
+- `docs/user-guide.md`'s "Edit the minimum" section (§3 Stock) now describes
+  the delivered surface (ingredient-minimum spec R1/R2): the minimum reorder
+  level is recorded from the ingredient's details page — its **Save minimum**
+  form posts `min_stock_quantity` through `PATCH /api/ingredients/{id}`, the
+  same call a script uses — pre-filled server-side with the stored minimum as
+  the row prints it and labelled with the registered unit of measure, never
+  computed or converted. A recorded minimum is in force immediately and is not
+  a stock movement: no balance changes and no movement is written; the badge
+  and the "N item(s) below minimum" count follow on the next read (the
+  comparison is still made by the server), and a refused minimum shows the
+  endpoint's refusal in the status line and changes nothing.
+- `/stock` keeps the read-only minimum surface — the Minimum column, the
+  badge and the low-items-first ordering, with no control that changes a
+  minimum — and the API PATCH is described as the path that remains for
+  scripts (the curl block is kept, its output still valid).
+- The pages table: the `/stock` row drops "set-a-minimum" (it now lists
+  balances, the low-stock badge, the add-ingredient form, the
+  record-a-movement card and the movement log); the `/ingredients/{id}` row
+  lists the page's forms — record a price, change the display unit and edit
+  the minimum — including the price form it never mentioned.
+- Verified: no stale reference to the pre-card per-row toggle or the card
+  remains (`rg -i "edit minimum|set-a-minimum|edit-picker|Save minimum"` —
+  the only "Save minimum" hit is this section's description of the page's
+  form; the file's `toggle` hits are the recipes page's topping-group
+  toggles); every claim cross-checked against the delivered
+  `ingredient.html` form and `/stock`'s read-only surface. Docs-only change;
+  no code touched.
+
+## The card leaves /stock — GREEN (2.2)
+
+- `/stock` no longer carries the "Set a minimum" card (ingredient-minimum
+  R3): the overview keeps its read-only minimum surface — the Minimum
+  column, the low-stock badges, the below-minimum count and the low-first
+  ordering — and the minimum is recorded from the ingredient's page, where
+  the 1.2 form lives. The 2.1 absence test is GREEN: the page carries no
+  `edit-picker` form, no `data-kind="edit"` form and no "Save minimum"
+  button.
+- The card's machinery leaves with it (constitution Principle I): the
+  `edit-picker` sync block and its `data-min` option attributes in the
+  template, the `edit-picker`/`edit-status` selectors in `app.css`, and the
+  picker mentions in the `app.js` header docs, the `isEndpointForm`
+  docstring and the `ui/stock.py` module docstring —
+  `rg 'edit-picker|edit-status|data-min|data-kind="edit"'` finds nothing
+  in `src/`.
+- The "Choose an ingredient first" guard is narrowed, not deleted: the
+  movement card keeps it — the task's guard-branch removal lands on the
+  edit card only, the proposal leaves the movement card untouched, and
+  without the guard an unchosen submit would post to the page URL instead
+  of being refused.
+- The `highlightSelector` branch for `PATCH /api/ingredients/{id}` leaves
+  with the card too: it was introduced with it (66f98db) to mark the
+  balance row after a page-side minimum edit, and highlights are
+  page-local (keyed by pathname) — with the card gone, the only pages
+  that patch that endpoint are the ingredient's page forms, which carry
+  no balance row to mark.
+- Verification: the 2.1 absence test and the three API-level minimum tests
+  (badge, no-movement, refusal) pass; the focused run is 498 passed
+  (`test_stock_overview.py`, `test_ingredient_details_ui.py`,
+  `test_stock_contract.py`, `tests/unit`); `ruff check src tests` and
+  `node --check app.js` clean. Walked in a real browser: `/stock` renders
+  with no console errors and no card, the movement card's guard still
+  refuses an unchosen submit ("Choose an ingredient first.", no request),
+  its picker still builds the endpoint from the choice, and a recorded
+  movement flows end to end — balance and log follow on the reload.
+
+## RED: the stock overview carries no minimum-edit control (2.1)
+
+- `tests/integration/test_stock_overview.py` pins spec R3 "The stock overview
+  keeps the read-only minimum surface" before 2.2 lands (constitution
+  Principle II): `test_the_overview_carries_no_minimum_edit_control` replaces
+  the card-markup test — the overview carries no `edit-picker` form, no
+  `data-kind="edit"` form and no "Save minimum" button, while the Minimum
+  column, the badges and the low-first ordering stay pinned by the
+  balance-table tests. The `EDIT_CARD_RE`/`EDIT_OPTION_RE` helpers leave with
+  the test that used them.
+- The FR-007 regression test keeps what survives the card: the filters and
+  the movement card stay pinned in the renamed
+  `test_the_filter_controls_and_the_movement_card_are_unchanged` (the minimum
+  card is gone from `/stock`); the stale file-header paragraph — it still
+  described per-item `form.edit` minima — and the section comments now
+  describe the read-only surface.
+- RED by design: the absence test fails against the current page — the card
+  still exists — until 2.2 removes it from `stock.html` and `app.js`.
+  Assertions proven by temporarily removing the card from the template
+  (30/30 passed), template then restored byte-for-byte; the file's other 29
+  tests pass and `ruff check src tests` is clean.
+
+## The minimum form on the ingredient details page — GREEN (1.2)
+
+- `ingredient.html` now carries the minimum form the 1.1 tests pinned: a
+  fixed action on `PATCH /api/ingredients/{id}` — the existing endpoint
+  (INV-1: no page-only write route) — carrying only the required
+  `input[name=min_stock_quantity]` and its status line (spec R1). The field
+  is pre-filled server-side with the stored minimum as the row prints it,
+  labelled with the registered unit of measure — never computed or converted,
+  even when the display unit changes (spec R2). A recorded minimum takes
+  effect immediately: `/stock`'s badge and below-minimum count follow it on
+  the next read, and a refused minimum shows the endpoint's message and
+  changes nothing.
+- The form follows the display-form pattern on the page: the shared submit
+  core posts the one field as JSON to the form's own action — the `/api/`
+  action is the hook, so `app.js` is unchanged — and its own
+  `data-kind="minimum"` keeps it distinguishable from the display form,
+  which patches the same endpoint for the same ingredient (the session-expiry
+  refill key). `app.css` gives the form the shared form-card styling and its
+  status line its own row, with the error/ok colours every other entry form's
+  status has. The `/stock` minimum card is untouched until group 2.
+- Verification: the five 1.1 tests pass (GREEN) — 22/22 in
+  `test_ingredient_details_ui.py`, including the no-collision check (unique
+  `data-kind` per form, each form sending only its own keys); the PATCH API
+  tests stay GREEN (`test_stock_contract.py`); the stock overview's card and
+  API-level minimum tests are untouched and still pass
+  (`test_stock_overview.py`); `ruff check src tests` is clean.
+
+## RED tests for the minimum form on the ingredient details page (1.1)
+
+- `tests/integration/test_ingredient_details_ui.py` pins the minimum-form
+  surface before 1.2 lands (constitution Principle II; ingredient-minimum-entry
+  spec R1/R2): the details page carries a minimum form with a fixed action on
+  `PATCH /api/ingredients/{id}` — the existing endpoint, INV-1: no page-only
+  write route — `data-method="PATCH"` and its own `data-kind` (the
+  session-expiry refill key that keeps the page's price and display forms
+  distinguishable, since the display form patches the same endpoint for the
+  same ingredient), carrying only `input[name=min_stock_quantity]` (required)
+  and its status line.
+- The pre-fill tests pin R2 "the form reflects the stored minimum": the field
+  holds the stored minimum byte-for-byte as the row prints it, labelled with
+  the registered unit of measure — and when the display unit changes the
+  figure never converts: the registered-unit string stays, never the
+  display-unit one.
+- The saved scenario posts the payload the shared submit core sends
+  (`{"min_stock_quantity": "2.000"}`) to the action parsed from the page's own
+  markup: the API row, /stock's Minimum cell, the badge, the below-minimum
+  count and the page's own pre-fill all follow on the next read, and the
+  ledger gains no movement (a PATCH is not a movement).
+- The refused scenario posts `{"min_stock_quantity": "-1.000"}` through the
+  same action: the endpoint's 400 VALIDATION_ERROR names `min_stock_quantity`
+  — the message the status line shows verbatim — and the stored minimum, the
+  page's pre-fill, /stock's row and the ledger all stand unchanged.
+- RED by design: all five tests fail against the current page — it carries no
+  minimum form — until 1.2 implements it following the display-form pattern.
+  Assertions proven against a throwaway stub of the pinned markup (22/22
+  passed), stub then removed; the file's other 17 tests still pass and
+  `ruff check src tests` is clean.
+
 ## Prices are recorded from the ingredient's page (ingredient-price-entry)
 
 The ingredient's details page is now where prices are recorded: it shows the

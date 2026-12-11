@@ -84,6 +84,37 @@ RED until task 2.2 lands — the implementation must provide:
     through the form takes effect immediately and the page shows it as the
     current price; a refused price shows the endpoint's refusal message and
     appends no row.
+
+The change ingredient-minimum-entry moves the minimum reorder level's edit
+surface to this page (pinned rules — openspec/changes/ingredient-minimum-entry/
+specs/ingredient-minimum/spec.md R1 "A minimum is recorded from the
+ingredient's page" and R2 "The form reflects the stored minimum"):
+
+> Managers SHALL be able to record an ingredient's minimum stock quantity from
+> that ingredient's page. The recorded minimum SHALL take effect immediately.
+> The page SHALL write through the existing PATCH endpoint only — no page-only
+> write route.
+
+> The ingredient's page SHALL pre-fill the minimum field with the stored
+> minimum in the ingredient's registered unit of measure, so the manager sees
+> the value they are changing. The page SHALL NOT compute or convert the
+> figure.
+
+RED until task 1.2 lands — the implementation must provide:
+    templates/ingredient.html carrying a minimum form that follows the
+    display-form pattern: a fixed server-rendered action
+    ``/api/ingredients/{ingredient_id}`` with ``data-method="PATCH"`` and its
+    own ``data-kind="minimum"`` — the session-expiry refill key app.js stores
+    per form, and what keeps the page's forms distinguishable, since the
+    display form patches the same endpoint for the same ingredient — carrying
+    only ``input[name=min_stock_quantity]`` (``required``, pre-filled
+    server-side with ``row.min_stock_quantity`` — the stored minimum as the
+    row prints it in the registered unit of measure, labelled with it; never
+    computed or converted) and its ``role="status"`` line
+    (``.minimum-status``); ``form.minimum`` styling mirrors the price form.
+    A saved minimum takes effect immediately and shows everywhere it prints
+    on the next read; a refused minimum shows the endpoint's refusal message
+    and changes nothing.
 """
 
 import itertools
@@ -576,3 +607,269 @@ def test_a_refused_price_shows_the_endpoints_message_and_appends_no_row(session:
     assert "no price recorded" in reloaded, (
         "the refusal changed nothing on the page — the unpriced statement stands"
     )
+
+
+# --- the minimum form on the page (ingredient-minimum-entry 1.1; specs R1/R2) ---
+
+
+FORM_TAG_RE = re.compile(r"(<form\b[^>]*>)(.*?)</form>", re.DOTALL)
+
+
+def _tag_attrs(tag: str) -> dict[str, str]:
+    """A tag's attributes as a name→value dict; attribute order is not the contract."""
+    return dict(re.findall(r'\b([a-z][a-z-]*)="([^"]*)"', tag))
+
+
+def _minimum_form(page: str) -> tuple[str, int, str]:
+    """The details page's minimum form as (form tag, ingredient id, form body).
+
+    Like the price form, the form's own action is the write path under test:
+    the shared submit core posts JSON to the URL in the form's `action`, so a
+    test that parses the action out of the markup and posts to it writes
+    through the existing PATCH endpoint — INV-1: no page-only write route —
+    knowing no path but the one the page itself renders. The display form
+    patches the same endpoint for the same ingredient, so the two are told
+    apart by their `data-kind`: the session-expiry refill key app.js stores
+    per form, and what keeps the page's forms distinguishable.
+    """
+    for match in FORM_TAG_RE.finditer(page):
+        tag, body = match.group(1), match.group(2)
+        attrs = _tag_attrs(tag)
+        target = re.fullmatch(r"/api/ingredients/(\d+)", attrs.get("action", ""))
+        if target is not None and attrs.get("data-kind") == "minimum":
+            return tag, int(target.group(1)), body
+    raise AssertionError(
+        "the details page carries no minimum form with a fixed action on "
+        "/api/ingredients/{id} (data-method PATCH, its own data-kind) "
+        "(ingredient-minimum-entry spec R1)"
+    )
+
+
+def _minimum_value(body: str) -> str:
+    """The value the form's `min_stock_quantity` input is pre-filled with."""
+    input_tag = re.search(r'<input\b[^>]*\bname="min_stock_quantity"[^>]*>', body)
+    assert input_tag is not None, "the minimum form carries input[name=min_stock_quantity]"
+    value = re.search(r'\bvalue="([^"]*)"', input_tag.group(0))
+    assert value is not None, (
+        "the field is pre-filled server-side with the stored minimum "
+        "(R2: the manager sees the value they are changing — no client fill)"
+    )
+    return value.group(1)
+
+
+def _stock_row(page: str, ingredient_id: int) -> tuple[str, str, str]:
+    """One /stock row for an id as (row tag, minimum-cell text, status-cell markup)."""
+    for tag, body in TR_RE.findall(page):
+        if not re.search(rf'data-ingredient-id="{ingredient_id}"', tag):
+            continue
+        minimum_cell = re.search(r'<td[^>]*class="minimum"[^>]*>(.*?)</td>', body, re.DOTALL)
+        status_cell = re.search(r'<td[^>]*class="status"[^>]*>(.*?)</td>', body, re.DOTALL)
+        assert minimum_cell is not None and status_cell is not None, (
+            f"/stock row for ingredient {ingredient_id} has no minimum/status cell"
+        )
+        return tag, " ".join(minimum_cell.group(1).split()), " ".join(status_cell.group(1).split())
+    raise AssertionError(f"no /stock row for ingredient {ingredient_id}")
+
+
+def _low_count(page: str) -> int:
+    """The server-computed below-minimum count from /stock's counts line."""
+    match = re.search(r"(\d+) item\(s\) below minimum", page)
+    assert match is not None, "/stock's counts line names the below-minimum count"
+    return int(match.group(1))
+
+
+def test_the_details_page_carries_a_minimum_form_posting_to_the_existing_endpoint(session: TestClient):
+    """R1 markup: the form's fixed action is the existing PATCH endpoint's own
+    path (INV-1: the page's write path IS the API route — no page-only write
+    route), the method is PATCH, and the form carries only
+    `input[name=min_stock_quantity]` (required) plus its status line. Its
+    `data-kind` is its own: the refill key the session-expiry retry stores per
+    form (app.js keys a pending entry by kind + ingredient id), and the
+    display form patches the same endpoint for the same ingredient — the two
+    PATCH forms must stay distinguishable, so no two forms on the page share
+    a kind."""
+    flour = _ingredient_by_name(session, "Flour")
+    ingredient_id = int(flour["id"])
+    page = session.get(f"/ingredients/{ingredient_id}", headers=HTML_ACCEPT).text
+
+    tag, form_id, body = _minimum_form(page)
+    assert form_id == ingredient_id, f"the form's action names this ingredient's own endpoint, got id {form_id}"
+    attrs = _tag_attrs(tag)
+    assert attrs.get("data-method") == "PATCH", (
+        f"the minimum form patches its action, got data-method {attrs.get('data-method')!r}"
+    )
+    assert "minimum" in attrs.get("class", "").split(), (
+        f"the form is styled as form.minimum (mirroring the price form), "
+        f"got class {attrs.get('class')!r}"
+    )
+
+    controls = set(re.findall(r'<(?:input|select|textarea)\b[^>]*\bname="([a-z_]+)"', body))
+    assert controls == {"min_stock_quantity"}, (
+        f"the form carries only min_stock_quantity — the key a script PATCHes — "
+        f"got {sorted(controls)}"
+    )
+    input_tag = re.search(r'<input\b[^>]*\bname="min_stock_quantity"[^>]*>', body)
+    assert input_tag is not None and "required" in input_tag.group(0), (
+        "the min_stock_quantity input is required — an empty form never posts"
+    )
+
+    status = re.search(r'<p\b[^>]*\brole="status"[^>]*>', body)
+    assert status is not None and "minimum-status" in _tag_attrs(status.group(0)).get("class", "").split(), (
+        "the form carries its minimum-status line — where the shared submit core "
+        "shows the endpoint's refusal message verbatim"
+    )
+
+    kinds = re.findall(r'data-kind="([^"]*)"', page)
+    assert len(kinds) == len(set(kinds)), (
+        f"the page's forms must stay distinguishable by their refill keys, got {kinds}"
+    )
+
+
+def test_the_minimum_form_is_prefilled_with_the_stored_minimum_in_the_registered_unit(session: TestClient):
+    """R2 "The stored minimum is shown on the form": the field holds the stored
+    minimum as the row prints it — in the ingredient's registered unit of
+    measure, labelled with it — so the manager sees the value they are changing."""
+    flour = _ingredient_by_name(session, "Flour")
+    ingredient_id = int(flour["id"])
+    page = session.get(f"/ingredients/{ingredient_id}", headers=HTML_ACCEPT).text
+    _tag, _form_id, body = _minimum_form(page)
+
+    stored = str(flour["min_stock_quantity"])
+    prefilled = _minimum_value(body)
+    assert prefilled == stored, (
+        f"the field is pre-filled with the stored minimum as the row prints it "
+        f"({stored!r}), got {prefilled!r} (R2: server-filled, never computed)"
+    )
+    label = re.search(r"<label\b[^>]*>(.*?)</label>", body, re.DOTALL)
+    assert label is not None, "the field is labelled"
+    label_text = " ".join(re.sub(r"<[^>]+>", " ", label.group(1)).split())
+    assert str(flour["unit_of_measure"]) in label_text, (
+        f"the label names the registered unit of measure "
+        f"({flour['unit_of_measure']!r}), got {label_text!r}"
+    )
+
+
+def test_the_minimum_form_stays_in_the_registered_unit_when_the_display_unit_changes(session: TestClient):
+    """R2 "SHALL NOT compute or convert the figure": the manager reads this
+    ingredient in grams; the stored minimum stays in the registered unit — the
+    pre-fill is the registered-unit string the row prints, never its
+    display-unit conversion, and the label never follows the display
+    preference."""
+    flour = _ingredient_by_name(session, "Flour")
+    ingredient_id = int(flour["id"])
+    switched = session.patch(f"/api/ingredients/{ingredient_id}", json={"display_unit": "g"}, headers=ORIGIN)
+    assert switched.status_code == 200, switched.text
+    row = _ingredient_by_name(session, "Flour")  # re-read: the display preference is now "g"
+    assert row["display_min_stock_quantity"] != row["min_stock_quantity"], (
+        "the precondition: the row prints a different figure in the display unit"
+    )
+
+    page = session.get(f"/ingredients/{ingredient_id}", headers=HTML_ACCEPT).text
+    _tag, _form_id, body = _minimum_form(page)
+    prefilled = _minimum_value(body)
+    assert prefilled == row["min_stock_quantity"], (
+        f"the field holds the registered-unit figure the row prints "
+        f"({row['min_stock_quantity']!r}), not the display-unit conversion "
+        f"({row['display_min_stock_quantity']!r}) — R2: never computed or converted"
+    )
+    label = re.search(r"<label\b[^>]*>(.*?)</label>", body, re.DOTALL)
+    assert label is not None, "the field is labelled"
+    label_text = " ".join(re.sub(r"<[^>]+>", " ", label.group(1)).split())
+    assert row["unit_of_measure"] in label_text, (
+        f"the label stays on the registered unit ({row['unit_of_measure']!r}), got {label_text!r}"
+    )
+
+
+def test_saving_a_minimum_from_the_details_page_changes_it_everywhere_and_moves_no_stock(session: TestClient):
+    """R1 "Manager changes a minimum": saving through the form's own action —
+    the shared submit core posts the one named field as JSON to the URL in the
+    form's action — changes the minimum everywhere it prints on the next read:
+    the API row, /stock's Minimum cell, the badge, the below-minimum count, and
+    the page's own pre-fill. A PATCH is not a movement (INV-1): the ledger
+    gains nothing."""
+    item = _create_ingredient(session, "Rosemary")
+    ingredient_id = int(item["id"])
+    _receipt(session, ingredient_id, quantity="1.000")  # 1.000 kg on hand
+    seeded = session.patch(
+        f"/api/ingredients/{ingredient_id}", json={"min_stock_quantity": "0.500"}, headers=ORIGIN
+    )
+    assert seeded.status_code == 200, seeded.text
+    before = _movement_ids(session, ingredient_id)
+
+    stock_before = session.get("/stock").text
+    row_tag_before, minimum_before, status_before = _stock_row(stock_before, ingredient_id)
+    assert minimum_before == "0.500 kg", f"the row starts at the seeded minimum, got {minimum_before!r}"
+    assert "badge ok" in status_before and "is-low" not in row_tag_before, (
+        "1.000 on hand at a 0.500 minimum reads as enough"
+    )
+    low_before = _low_count(stock_before)
+
+    page = session.get(f"/ingredients/{ingredient_id}", headers=HTML_ACCEPT).text
+    tag, _form_id, _body = _minimum_form(page)
+    action = re.search(r'\baction="([^"]+)"', tag).group(1)
+
+    # What the shared submit core sends: the named field as the payload key,
+    # posted as JSON to the URL in the form's own action.
+    saved = session.patch(action, json={"min_stock_quantity": "2.000"}, headers=ORIGIN)
+    assert saved.status_code == 200, f"saving the minimum: {saved.status_code} {saved.text}"
+
+    # Every surface follows on the next read: the minimum is in force from the
+    # moment it is recorded, and the badge and below-minimum count follow it
+    # there (R1's scenario).
+    row = _ingredient_by_name(session, "Rosemary")
+    assert row["min_stock_quantity"] == "2.000", f"the API row carries the new minimum: {row}"
+    assert row["is_low_stock"] is True, "1.000 on hand now falls below the 2.000 minimum"
+    stock_after = session.get("/stock").text
+    row_tag_after, minimum_after, status_after = _stock_row(stock_after, ingredient_id)
+    assert minimum_after == "2.000 kg", f"/stock's Minimum cell follows, got {minimum_after!r}"
+    assert "badge low" in status_after and "is-low" in row_tag_after, "the row is now badged low"
+    assert _low_count(stock_after) == low_before + 1, "the below-minimum count follows"
+    reloaded = session.get(f"/ingredients/{ingredient_id}", headers=HTML_ACCEPT).text
+    _tag, _form_id, body = _minimum_form(reloaded)
+    assert _minimum_value(body) == "2.000", "the page's own pre-fill follows the new minimum"
+    assert _movement_ids(session, ingredient_id) == before, (
+        "a minimum writes no movement (INV-1: a PATCH is not a movement)"
+    )
+
+
+def test_a_refused_minimum_shows_the_endpoints_message_and_changes_nothing(session: TestClient):
+    """R1 "A refused minimum changes nothing": the endpoint refuses a negative
+    minimum before writing anything — the message naming the field is what the
+    status line shows verbatim (shared core: the endpoint's error.message
+    verbatim) — and the stored minimum, the page's pre-fill, /stock's row and
+    the ledger all stand exactly as they were."""
+    item = _create_ingredient(session, "Thyme")
+    ingredient_id = int(item["id"])
+    _receipt(session, ingredient_id, quantity="0.500")
+    stored = session.patch(
+        f"/api/ingredients/{ingredient_id}", json={"min_stock_quantity": "1.000"}, headers=ORIGIN
+    )
+    assert stored.status_code == 200, stored.text
+    before = _movement_ids(session, ingredient_id)
+    stock_before = session.get("/stock").text
+    _row_tag, minimum_before, status_before = _stock_row(stock_before, ingredient_id)
+    low_before = _low_count(stock_before)
+
+    page = session.get(f"/ingredients/{ingredient_id}", headers=HTML_ACCEPT).text
+    tag, _form_id, _body = _minimum_form(page)
+    action = re.search(r'\baction="([^"]+)"', tag).group(1)
+
+    refused = session.patch(action, json={"min_stock_quantity": "-1.000"}, headers=ORIGIN)
+    assert refused.status_code == 400, refused.text
+    error = refused.json()["error"]
+    assert error["code"] == "VALIDATION_ERROR", refused.text
+    assert "min_stock_quantity" in error["message"], (
+        f"the endpoint's refusal names the field — the message the status line "
+        f"shows verbatim: {error['message']!r}"
+    )
+
+    row = _ingredient_by_name(session, "Thyme")
+    assert row["min_stock_quantity"] == "1.000", f"the stored minimum is unchanged: {row}"
+    reloaded = session.get(f"/ingredients/{ingredient_id}", headers=HTML_ACCEPT).text
+    _tag, _form_id, body = _minimum_form(reloaded)
+    assert _minimum_value(body) == "1.000", "the page still pre-fills the stored minimum"
+    stock_after = session.get("/stock").text
+    _row_tag, minimum_after, status_after = _stock_row(stock_after, ingredient_id)
+    assert (minimum_after, status_after) == (minimum_before, status_before), "/stock stands unchanged"
+    assert _low_count(stock_after) == low_before, "the below-minimum count stands unchanged"
+    assert _movement_ids(session, ingredient_id) == before, "a refusal writes no movement"

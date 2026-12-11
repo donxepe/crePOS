@@ -10,9 +10,10 @@ T024 adds the entry forms. The forms post to the
 movement endpoints themselves (`/api/ingredients/{id}/receipts|waste|corrections`),
 so the page has no second write path: what the cook submits goes through
 `services/stock.py::apply_movement` exactly as an API client's request does (INV-1).
-The minimum a balance is compared against is edited by `form.edit`, which posts
-`PATCH /api/ingredients/{id}` — the same edit a script makes — so changing a reorder
-level needs no page-only route and writes no movement.
+The minimum a balance is compared against is read-only here: the ingredient-minimum
+change records it from the ingredient's page through `PATCH
+/api/ingredients/{id}` — the same edit a script makes — so changing a reorder
+level needs no page-only route and writes no movement (spec R3).
 The movement log is one global list fed by `services/stock.py::global_movements`
 (feature 007): the newest entries across every ingredient, newest first, formatted
 by the same `movement_fields` the POST response and `GET /api/ingredients/{id}/movements`

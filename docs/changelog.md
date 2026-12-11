@@ -2,6 +2,37 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## RED tests for the minimum form on the ingredient details page (1.1)
+
+- `tests/integration/test_ingredient_details_ui.py` pins the minimum-form
+  surface before 1.2 lands (constitution Principle II; ingredient-minimum-entry
+  spec R1/R2): the details page carries a minimum form with a fixed action on
+  `PATCH /api/ingredients/{id}` — the existing endpoint, INV-1: no page-only
+  write route — `data-method="PATCH"` and its own `data-kind` (the
+  session-expiry refill key that keeps the page's price and display forms
+  distinguishable, since the display form patches the same endpoint for the
+  same ingredient), carrying only `input[name=min_stock_quantity]` (required)
+  and its status line.
+- The pre-fill tests pin R2 "the form reflects the stored minimum": the field
+  holds the stored minimum byte-for-byte as the row prints it, labelled with
+  the registered unit of measure — and when the display unit changes the
+  figure never converts: the registered-unit string stays, never the
+  display-unit one.
+- The saved scenario posts the payload the shared submit core sends
+  (`{"min_stock_quantity": "2.000"}`) to the action parsed from the page's own
+  markup: the API row, /stock's Minimum cell, the badge, the below-minimum
+  count and the page's own pre-fill all follow on the next read, and the
+  ledger gains no movement (a PATCH is not a movement).
+- The refused scenario posts `{"min_stock_quantity": "-1.000"}` through the
+  same action: the endpoint's 400 VALIDATION_ERROR names `min_stock_quantity`
+  — the message the status line shows verbatim — and the stored minimum, the
+  page's pre-fill, /stock's row and the ledger all stand unchanged.
+- RED by design: all five tests fail against the current page — it carries no
+  minimum form — until 1.2 implements it following the display-form pattern.
+  Assertions proven against a throwaway stub of the pinned markup (22/22
+  passed), stub then removed; the file's other 17 tests still pass and
+  `ruff check src tests` is clean.
+
 ## Prices are recorded from the ingredient's page (ingredient-price-entry)
 
 The ingredient's details page is now where prices are recorded: it shows the

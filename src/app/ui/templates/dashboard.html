@@ -39,7 +39,11 @@
   {% if total_items %}
     <p>On the shelf right now: <strong class="stock-total">{{ stock_value }} {{ currency }}</strong>, priced at the price in force today.</p>
     {% if unpriced_count %}
-      <p class="note">{{ unpriced_count }} item(s) have no price recorded, so they carry no value in that total — record a price under <a href="/stock">Stock</a>.</p>
+      {# ingredient-price-entry R3: truthful unpriced guidance — the note says
+         prices are recorded on the ingredient's page and links to /stock, the
+         surface that reaches those pages (every stock row's name links to
+         /ingredients/{id}); the unpriced count itself is unchanged. #}
+      <p class="note">{{ unpriced_count }} item(s) have no price recorded, so they carry no value in that total — prices are recorded on the ingredient's page; open the ingredient under <a href="/stock">Stock</a> to record its price.</p>
     {% endif %}
   {% endif %}
 

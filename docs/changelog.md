@@ -2,6 +2,17 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## The dashboard's unpriced note points at the ingredient's page (3.2)
+
+- The landing page's note for items with no price recorded no longer sends
+  managers to a price form that does not exist under Stock: it says prices are
+  recorded on the ingredient's page and links to Stock as the surface that
+  reaches those pages — every stock row's name opens the ingredient's details
+  page, where the price is recorded (ingredient-price-entry spec R3).
+- The note keeps its count — "N item(s) have no price recorded, so they carry
+  no value in that total" — and the unpriced figure itself is unchanged: still
+  `stock_valuation`'s number, printed verbatim.
+
 ## RED tests for truthful unpriced guidance on the dashboard (3.1)
 
 - `tests/integration/test_app_shell.py` pins the landing note before 3.2 lands

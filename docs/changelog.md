@@ -2,6 +2,43 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Prices are recorded from the ingredient's page (ingredient-price-entry)
+
+The ingredient's details page is now where prices are recorded: it shows the
+price in force, carries the form that records a new one, and the dashboard's
+note about unpriced items points at a surface that can actually record a
+price. Delivered task by task (1.1–3.2); this entry is the change's
+user-visible summary (constitution Principle V).
+
+- **The page records a price.** The **Record price** form posts the unit cost
+  through `POST /api/ingredients/{id}/prices` — the existing endpoint, no
+  page-only write route (INV-1) — carrying only the required `unit_cost`
+  input and its status line. The price is in force the moment it is recorded:
+  the form carries no `effective_from` control, so backdating and scheduling
+  remain API-only. The recorded price becomes the price in force — the
+  previous one stays in the append-only history — and a refused price shows
+  the endpoint's message in the status line and appends no row (spec R1).
+- **The page shows the price in force.** `Price in force: 3.50 EUR per kg`
+  per the registered unit of measure — the price service's own output
+  (`costing.price_at` + `format_cents`), never recomputed for the display
+  unit — or `Price in force: no price recorded`, never a zero or a blank
+  (spec R2). The shared `ingredient_row`/API shape is unchanged.
+- **The dashboard's unpriced guidance is truthful.** The note keeps its
+  count — "N item(s) have no price recorded, so they carry no value in that
+  total" — and says prices are recorded on the ingredient's page, linking to
+  Stock as the surface that reaches those pages: every stock row's name opens
+  the ingredient's details page (spec R3).
+- **The guide matches.** `docs/user-guide.md`'s Prices paragraph describes the
+  delivered surface: a price is recorded from the ingredient's page,
+  effective immediately; the API path remains for backdated or scheduled
+  prices.
+
+No schema change and no new endpoint: the page writes through the existing
+price endpoint and reads through the existing price service. Coverage:
+`tests/integration/test_ingredient_details_ui.py` pins the price line and the
+form (17 tests), `tests/integration/test_app_shell.py` pins the dashboard
+note.
+
 ## The dashboard's unpriced note points at the ingredient's page (3.2)
 
 - The landing page's note for items with no price recorded no longer sends

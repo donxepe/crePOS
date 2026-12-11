@@ -251,12 +251,23 @@ when you send `total_cost` it is derived as `total_cost ÷ quantity`, rounded ha
 to a whole cent, so the figure that drives recipe costing is exact and consistent.
 
 Prices: a receipt's unit cost becomes the ingredient's first price row, and later
-receipts append a price row only when the cost differs. `POST
-/api/ingredients/{id}/prices {unit_cost, effective_from?}` records a price without
-moving stock (use it when the price changed but nothing arrived). A waste or
-correction never sets a price — it snapshots the price in force at the moment it is
-booked. Price history is append-only: `GET /api/ingredients/{id}/prices` lists it
-newest-first, and nothing in the app edits or deletes a price.
+receipts append a price row only when the cost differs. A price is also recorded
+from the ingredient's details page: its **Record price** form takes the unit cost
+per the registered unit and posts it through the same endpoint a script uses, and
+the price is in force the moment it is recorded — the form carries no date,
+because backdating and scheduling remain API-only. The page's price line shows
+the result: `Price in force: 0.60 EUR per kg` for a priced ingredient, `Price in
+force: no price recorded` for one nobody has priced — always per the registered
+unit of measure, since the display preference changes quantities, never prices.
+A price the endpoint refuses — money finer than a cent, say — shows the refusal
+in the form's status line and appends no row. `POST /api/ingredients/{id}/prices
+{unit_cost, effective_from?}` remains the API path for a backdated or scheduled
+price, and records a price without moving stock (use it when the price changed
+but nothing arrived); without `effective_from` the server stamps the moment of
+recording, which is why the page's price takes effect immediately. A waste or
+correction never sets a price — it snapshots the price in force at the moment it
+is booked. Price history is append-only: `GET /api/ingredients/{id}/prices`
+lists it newest-first, and nothing in the app edits or deletes a price.
 
 ### The ledger behind a balance
 

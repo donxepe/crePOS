@@ -2,6 +2,30 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## The user guide's Prices paragraph describes the delivered price surface (2.3)
+
+- `docs/user-guide.md`'s Prices paragraph (§3 Stock) now describes the delivered
+  surface (ingredient-price-entry spec R1/R2): a price is recorded from the
+  ingredient's details page — the **Record price** form posts the unit cost
+  through the same endpoint a script uses and the price is in force the moment
+  it is recorded, the form carrying no date because backdating and scheduling
+  remain API-only — and the page's price line shows it per the registered unit
+  (`Price in force: 0.60 EUR per kg`) or states `Price in force: no price
+  recorded`, never recomputed for the display unit. A refused price shows the
+  endpoint's refusal in the form's status line and appends no row.
+- `POST /api/ingredients/{id}/prices {unit_cost, effective_from?}` is described
+  as the API path that remains for backdated or scheduled prices; without
+  `effective_from` the server stamps the moment of recording, which is what
+  makes the page's price effective immediately. The receipt, waste/correction
+  and append-only-history facts of the paragraph are unchanged.
+- The quoted lines were captured live against a seeded database: Flour's price
+  line, an ingredient created without a price stating `no price recorded`, the
+  recorded price (12.50 EUR per kg) replacing it, and the refusal of a
+  money-finer-than-a-cent figure appending no row.
+- User-visible behavior (constitution Principle V): managers record prices from
+  the ingredient's page, effective immediately; the API path remains for
+  backdated and scheduled prices.
+
 ## The price form on the ingredient details page — GREEN (2.2)
 
 - `ingredient.html` now carries the price form the 2.1 tests pinned: a fixed

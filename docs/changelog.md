@@ -2,6 +2,50 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## The minimum is recorded from the ingredient's page (ingredient-minimum-entry)
+
+The minimum reorder level is now recorded from the ingredient's details page
+— the home of the ingredient's per-ingredient properties — and `/stock`
+keeps the read-only minimum surface it compares against: the Minimum column,
+the low-stock badges, the below-minimum count and the low-first ordering
+stay, while the card that used to edit the minimum from the overview is gone.
+Delivered task by task (1.1–3.1); this entry is the change's user-visible
+summary (constitution Principle V).
+
+- **The page records a minimum.** The **Save minimum** form on the
+  ingredient's page posts the reorder level through
+  `PATCH /api/ingredients/{id}` — the existing endpoint, no page-only write
+  route (INV-1) — carrying only the required `min_stock_quantity` input and
+  its status line. The recorded minimum is in force the moment it is
+  recorded: the stock overview's badge and below-minimum count follow it on
+  the next read, no movement is written, and a refused minimum shows the
+  endpoint's refusal in the status line and changes nothing (spec R1).
+- **The form reflects the stored minimum.** The field is pre-filled
+  server-side with the stored minimum as the row prints it, labelled with
+  the registered unit of measure — the page never computes or converts the
+  figure, and the label never follows the display-unit preference (spec R2).
+- **The card leaves /stock.** The overview carries no minimum-edit control —
+  no `edit-picker` form, no "Save minimum" button — while the read-only
+  minimum surface stays, and every stock row's name opens the ingredient's
+  page, where the minimum is recorded (spec R3). The card's machinery leaves
+  with it (constitution Principle I): the `edit-picker` sync block and its
+  `data-min` attributes, the `edit-picker`/`edit-status` selectors in
+  `app.css` and the `highlightSelector` branch for the PATCH endpoint —
+  `rg 'edit-picker|edit-status|data-min|data-kind="edit"'` finds nothing in
+  `src/`.
+- **The guide matches.** `docs/user-guide.md`'s "Edit the minimum" section
+  describes the delivered surface — the minimum is recorded from the
+  ingredient's page, in force immediately, not a stock movement — and the
+  pages table drops "set-a-minimum" from `/stock` and lists the ingredient
+  page's forms.
+
+No schema change and no new endpoint: the page writes through the existing
+`PATCH /api/ingredients/{id}` — the endpoint the card used — and the API's
+row shape is unchanged. Coverage:
+`tests/integration/test_ingredient_details_ui.py` (22) pins the form and
+`tests/integration/test_stock_overview.py` (30) pins the read-only overview
+— 52 passed.
+
 ## The guide's minimum section describes recording from the ingredient's page (3.1)
 
 - `docs/user-guide.md`'s "Edit the minimum" section (§3 Stock) now describes

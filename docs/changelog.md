@@ -2,6 +2,43 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## The card leaves /stock — GREEN (2.2)
+
+- `/stock` no longer carries the "Set a minimum" card (ingredient-minimum
+  R3): the overview keeps its read-only minimum surface — the Minimum
+  column, the low-stock badges, the below-minimum count and the low-first
+  ordering — and the minimum is recorded from the ingredient's page, where
+  the 1.2 form lives. The 2.1 absence test is GREEN: the page carries no
+  `edit-picker` form, no `data-kind="edit"` form and no "Save minimum"
+  button.
+- The card's machinery leaves with it (constitution Principle I): the
+  `edit-picker` sync block and its `data-min` option attributes in the
+  template, the `edit-picker`/`edit-status` selectors in `app.css`, and the
+  picker mentions in the `app.js` header docs, the `isEndpointForm`
+  docstring and the `ui/stock.py` module docstring —
+  `rg 'edit-picker|edit-status|data-min|data-kind="edit"'` finds nothing
+  in `src/`.
+- The "Choose an ingredient first" guard is narrowed, not deleted: the
+  movement card keeps it — the task's guard-branch removal lands on the
+  edit card only, the proposal leaves the movement card untouched, and
+  without the guard an unchosen submit would post to the page URL instead
+  of being refused.
+- The `highlightSelector` branch for `PATCH /api/ingredients/{id}` leaves
+  with the card too: it was introduced with it (66f98db) to mark the
+  balance row after a page-side minimum edit, and highlights are
+  page-local (keyed by pathname) — with the card gone, the only pages
+  that patch that endpoint are the ingredient's page forms, which carry
+  no balance row to mark.
+- Verification: the 2.1 absence test and the three API-level minimum tests
+  (badge, no-movement, refusal) pass; the focused run is 498 passed
+  (`test_stock_overview.py`, `test_ingredient_details_ui.py`,
+  `test_stock_contract.py`, `tests/unit`); `ruff check src tests` and
+  `node --check app.js` clean. Walked in a real browser: `/stock` renders
+  with no console errors and no card, the movement card's guard still
+  refuses an unchosen submit ("Choose an ingredient first.", no request),
+  its picker still builds the endpoint from the choice, and a recorded
+  movement flows end to end — balance and log follow on the reload.
+
 ## RED: the stock overview carries no minimum-edit control (2.1)
 
 - `tests/integration/test_stock_overview.py` pins spec R3 "The stock overview

@@ -14,16 +14,17 @@
   movement is no longer a card per ingredient: a single "Record a movement" card
   lets a cook pick the ingredient and the kind, and `app.js` builds the endpoint
   `/api/ingredients/{id}/{kind}` from that choice — still the T021 endpoints, so
-  the page has no second write path (INV-1). Setting a minimum is a single
-  "Set a minimum" card posting `PATCH /api/ingredients/{id}` (the same call a
-  script uses). The movement log is one global list — the newest movements across
+  the page has no second write path (INV-1). The minimum is read-only here — it
+  is recorded from the ingredient's own page through `PATCH /api/ingredients/{id}`,
+  the same call a script uses (ingredient-minimum R3). The movement log is one
+  global list — the newest movements across
   every ingredient, newest first — printed exactly as the API returns them
   (FR-001..FR-005, SC-002); the per-ingredient history panels it replaces are
   gone (FR-004).
 
   Markup hooks kept in meaning (contracts/pages.md §4): `tr.stock-row` (+ `is-low`),
   `td.name|quantity|minimum|status` — `td.name` holds exactly one link to the
-  ingredient's details page (FR-006, T009), `form.movement-picker`/`form.edit-picker` with
+  ingredient's details page (FR-006, T009), `form.movement-picker` with
   `input names exactly the endpoint payload keys, `details`/`ol.history`/`li.movement`
   with its span/time cells, `a.movement-item` linking every entry to its ingredient's
   details page (FR-006, research R6), and the server-computed counts line.
@@ -159,26 +160,6 @@
 
       <button type="submit">Record movement</button>
       <p class="movement-status" role="status" hidden></p>
-    </form>
-
-    {# The minimum is a property of the ingredient, not a movement, so it is its own
-       card and posts `PATCH /api/ingredients/{id}` — the same call a script uses
-       (INV-1, no page-only write route). app.js fills the field with the chosen
-       ingredient's stored minimum, so the cook sees what they are changing, and the
-       page never recomputes a minimum: the row is re-read after the reload (FR-012). #}
-    <h2>Set a minimum</h2>
-    <form class="edit-picker" data-method="PATCH" data-kind="edit">
-      <label>Ingredient
-        <select id="edit-ingredient" class="ingredient-picker">
-          <option value="">Choose an ingredient…</option>
-          {% for row in rows %}
-            <option value="{{ row.id }}" data-unit="{{ row.unit_of_measure }}" data-min="{{ row.min_stock_quantity }}" data-name="{{ row.name }}">{{ row.name }}</option>
-          {% endfor %}
-        </select>
-      </label>
-      <label>New minimum <span class="unit"></span><input name="min_stock_quantity" type="text" inputmode="decimal" required></label>
-      <button type="submit">Save minimum</button>
-      <p class="edit-status" role="status" hidden></p>
     </form>
 
     {# One global log, not a panel per ingredient (feature 007, FR-001..FR-004):

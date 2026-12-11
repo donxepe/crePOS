@@ -436,7 +436,6 @@ article.run p.meta strong {
 
 /* ------------------------------------------------------------------ forms */
 form.movement-picker,
-form.edit-picker,
 form.production,
 form.recipe,
 form.window,
@@ -498,11 +497,10 @@ form.new-ingredient h3 {
   margin: 0 0 0.25rem;
 }
 
-/* Single-card movement & minimum pickers: one card each instead of a form per
-   ingredient. The ingredient and kind pickers take the larger share so the chosen
-   ingredient stays readable, and the field groups wrap onto their own row. */
-form.movement-picker label:has(select),
-form.edit-picker label:has(select) {
+/* Single-card movement picker: one card instead of a form per ingredient. The
+   ingredient and kind pickers take the larger share so the chosen ingredient
+   stays readable, and the field groups wrap onto their own row. */
+form.movement-picker label:has(select) {
   flex: 2 1 0;
   min-width: 0;
 }
@@ -519,7 +517,6 @@ form.edit-picker label:has(select) {
 [role="status"],
 .status,
 .movement-status,
-.edit-status,
 .production-status,
 .recipe-status,
 .catalog-status,
@@ -531,7 +528,6 @@ form.edit-picker label:has(select) {
 
 .status.error,
 .movement-status.error,
-.edit-status.error,
 .production-status.error,
 .recipe-status.error,
 .catalog-status.error,
@@ -543,7 +539,6 @@ form.edit-picker label:has(select) {
 
 .status.ok,
 .movement-status.ok,
-.edit-status.ok,
 .production-status.ok,
 .recipe-status.ok,
 .catalog-status.ok,

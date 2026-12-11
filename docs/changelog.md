@@ -2,6 +2,24 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## The current price on the ingredient details page — GREEN (1.2)
+
+- `GET /ingredients/{id}` now carries the price in force in its context —
+  `costing.price_at(session, id, utc_now())` rendered with
+  `units.format_cents` — and `ingredient.html` prints it read-only: "3.50 EUR
+  per kg" for a priced ingredient, "no price recorded" for one with no price
+  row in force (ingredient-price-entry spec R2). The figure is the price
+  service's own output per the registered unit of measure, never recomputed
+  for the display unit, and a zero price is never printed in its place.
+- The shared `ingredient_row`/API shape is unchanged: the price read is the
+  page's own, through the same `price_at` the recipe picker already uses, and
+  the seeded prices already reach `/stock` through its movement log — so the
+  details page still prints no figure `/stock` does not (FR-012/SC-003).
+- Verification: both 1.1 tests now pass (GREEN) — 14/14 in
+  `test_ingredient_details_ui.py` — the stock contract and overview tests
+  (43) stay GREEN, the full suite runs 962 passed, and `ruff check src
+  tests` is clean.
+
 ## RED tests for the current price on the ingredient details page (1.1)
 
 - `tests/integration/test_ingredient_details_ui.py` pins the current-price

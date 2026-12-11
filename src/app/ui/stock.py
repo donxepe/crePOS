@@ -42,6 +42,11 @@ so every figure repeats what `/stock` and the API print (SC-003). An unknown
 id answers by `Accept` — the shared unknown-item page at 404 for HTML
 navigation, the `NOT_FOUND` envelope for every other caller — and the
 display-unit form's sole home is that page (FR-004).
+
+The ingredient-price-entry change adds the price in force to that page (spec
+R2): `costing.price_at` at request time, printed as `units.format_cents`
+output per the registered unit of measure — never recomputed for the display
+unit — or the stated "no price recorded" when no price row is in force.
 """
 
 from typing import Annotated
@@ -51,6 +56,8 @@ from sqlalchemy.orm import Session
 
 from app.auth import get_session
 from app.errors import NOT_FOUND, DomainError
+from app.models import utc_now
+from app.services.costing import price_at
 from app.services.stock import (
     get_ingredient_row,
     global_movements,
@@ -58,7 +65,7 @@ from app.services.stock import (
     movements_for,
 )
 from app.ui.layout import _wants_html, render_page, require_session
-from app.units import DISPLAY_UNITS
+from app.units import DISPLAY_UNITS, format_cents
 
 # The details page prints this many ledger rows per page (contracts/pages.md §2);
 # the probe row beyond it decides whether the older affordance appears (research R3).
@@ -122,6 +129,10 @@ def create_stock_router() -> APIRouter:
         Every figure is service output — `get_ingredient_row` and `movements_for`
         format the same rows `/stock` and the API print — so the page cannot
         disagree with either and computes nothing itself (SC-003, FR-003, FR-012).
+        The price in force follows the same rule (ingredient-price-entry spec
+        R2): `costing.price_at` at request time rendered by `format_cents` — or
+        `None` when no price row is in force, which the page states as "no price
+        recorded" rather than printing a zero.
         The ledger is the shared cursor query: `?before=<last shown id>` walks
         strictly older rows, and the single `.load-older` link appears only when
         the `+1` probe fetch found a further row, vanishing at the terminus
@@ -145,11 +156,18 @@ def create_stock_router() -> APIRouter:
             if len(fetched) > DETAILS_PAGE_SIZE and shown
             else None
         )
+        # The price in force (ingredient-price-entry spec R2): the price service's
+        # own read at request time, rendered by the contract's money formatter — the
+        # page prints it per the registered unit of measure and never recomputes it
+        # for the display unit. `None` means no price row is in force.
+        unit_cost = price_at(session, ingredient_id, utc_now())
+
         return render_page(
             request,
             "ingredient.html",
             {
                 "row": row,
+                "unit_cost": format_cents(unit_cost) if unit_cost is not None else None,
                 "movements": shown,
                 "older_href": older_href,
                 "paged": cursor is not None,

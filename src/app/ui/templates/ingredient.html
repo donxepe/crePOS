@@ -24,6 +24,12 @@
 {% block content %}
   <h1>{{ row.name }}</h1>
   <p class="balance">{{ row.display_quantity }} {{ row.display_unit }} on hand</p>
+  {# The price in force, read-only (ingredient-price-entry, spec R2): the price
+     service's own output — `costing.price_at` via `format_cents` — per the
+     registered unit of measure; the display preference changes quantities,
+     never prices, so the figure is never recomputed for the display unit. With
+     no price row in force the page states it rather than printing a zero. #}
+  <p class="price">Price in force: {% if unit_cost %}{{ unit_cost }} {{ currency }} per {{ row.unit_of_measure }}{% else %}no price recorded{% endif %}</p>
   {# The display unit is a rendering preference, not a movement or a stored figure:
      it changes only how the quantity is shown, never the balance or the price. It
      posts `PATCH /api/ingredients/{id}` — the same call a script uses (INV-1, no

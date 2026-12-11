@@ -75,8 +75,8 @@ The pages:
 |---|---|
 | `/` | dashboard: links to the four screens (no session required; the Backup status section below the links is a placeholder — the backup feature is not wired up yet) |
 | `/signin` | the sign-in form; every other page sends you here when you are not signed in |
-| `/stock` | balances, the low-stock badge, the add ingredient form, the record-a-movement and set-a-minimum cards, and the collapsed movement log; each ingredient's name links to its details page |
-| `/ingredients/{id}` | one ingredient's details page: its full movement ledger (50 per page, with a "Load older movements" link), the balance, and the display-unit change form |
+| `/stock` | balances, the low-stock badge, the add ingredient form, the record-a-movement card, and the collapsed movement log; each ingredient's name links to its details page |
+| `/ingredients/{id}` | one ingredient's details page: its full movement ledger (50 per page, with a "Load older movements" link), the balance, and the page's forms — record a price, change the display unit and edit the minimum |
 | `/recipes` | the dish catalog, the new-dish form, one dish's editor, its topping-groups section, the category picker and version history |
 | `/catalog` | the manager-only topping catalog: every group and its options, with create, rename, edit and soft-hide forms; hidden entries stay listed, badged |
 | `/categories` | the manager-only categories screen: every category in display order — retired ones badged `retired` — with the dishes that reference each, and create, rename, reorder and retire forms |
@@ -176,11 +176,25 @@ Supported units are `kg`, `L` and `pieces`; anything else is refused with the li
 
 ### Edit the minimum
 
-Every item on `/stock` has an **Edit minimum** toggle. It sends
-`PATCH /api/ingredients/{id}` with `{min_stock_quantity}` — the reorder level, not a
-stock movement: no balance changes and no movement is written, and the low-stock
-badge and the "N item(s) below minimum" line follow the new minimum on the next
-read (the comparison is still made by the server).
+The minimum reorder level is a property of the ingredient, so it is recorded
+from the ingredient's details page (`/ingredients/{id}`): its **Save minimum**
+form takes the reorder level in the registered unit of measure and posts it
+through `PATCH /api/ingredients/{id}` — the same call a script uses. The field
+is pre-filled with the stored minimum as the row prints it; the page never
+computes or converts the figure, and the label never follows the display-unit
+preference.
+
+A recorded minimum is in force immediately. It is not a stock movement: no
+balance changes and no movement is written. Back on `/stock`, the low-stock
+badge and the "N item(s) below minimum" count follow the new minimum on the
+next read — the comparison is still made by the server — and the saved page
+reloads with the new stored figure in the field. A minimum the endpoint refuses
+— a negative quantity, say — shows the refusal in the form's status line and
+changes nothing.
+
+`/stock` keeps the read-only minimum surface: the Minimum column, the badge and
+the low-items-first ordering stay, and the overview carries no control that
+changes a minimum. The API PATCH remains for scripts:
 
 ```bash
 curl -b cookies.txt -X PATCH http://127.0.0.1:8000/api/ingredients/5 \

@@ -2,6 +2,36 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## The guide's minimum section describes recording from the ingredient's page (3.1)
+
+- `docs/user-guide.md`'s "Edit the minimum" section (§3 Stock) now describes
+  the delivered surface (ingredient-minimum spec R1/R2): the minimum reorder
+  level is recorded from the ingredient's details page — its **Save minimum**
+  form posts `min_stock_quantity` through `PATCH /api/ingredients/{id}`, the
+  same call a script uses — pre-filled server-side with the stored minimum as
+  the row prints it and labelled with the registered unit of measure, never
+  computed or converted. A recorded minimum is in force immediately and is not
+  a stock movement: no balance changes and no movement is written; the badge
+  and the "N item(s) below minimum" count follow on the next read (the
+  comparison is still made by the server), and a refused minimum shows the
+  endpoint's refusal in the status line and changes nothing.
+- `/stock` keeps the read-only minimum surface — the Minimum column, the
+  badge and the low-items-first ordering, with no control that changes a
+  minimum — and the API PATCH is described as the path that remains for
+  scripts (the curl block is kept, its output still valid).
+- The pages table: the `/stock` row drops "set-a-minimum" (it now lists
+  balances, the low-stock badge, the add-ingredient form, the
+  record-a-movement card and the movement log); the `/ingredients/{id}` row
+  lists the page's forms — record a price, change the display unit and edit
+  the minimum — including the price form it never mentioned.
+- Verified: no stale reference to the pre-card per-row toggle or the card
+  remains (`rg -i "edit minimum|set-a-minimum|edit-picker|Save minimum"` —
+  the only "Save minimum" hit is this section's description of the page's
+  form; the file's `toggle` hits are the recipes page's topping-group
+  toggles); every claim cross-checked against the delivered
+  `ingredient.html` form and `/stock`'s read-only surface. Docs-only change;
+  no code touched.
+
 ## The card leaves /stock — GREEN (2.2)
 
 - `/stock` no longer carries the "Set a minimum" card (ingredient-minimum

@@ -37,11 +37,13 @@ RED until the stock.html rewrite (feature 007, T006) provides the single global
 movement log: one `<details>` (no `open` attribute) after `<h2>Movement log</h2>`
 holding one `ol.history`, in place of the removed per-ingredient history panels.
 
-A minimum is a property of the ingredient, not a movement, so it is edited with
-`PATCH /api/ingredients/{id}` rather than through a receipt: the page offers one
-`form.edit` per item carrying only `min_stock_quantity`, and the badge it changes
-is still decided by the server (FR-004). The edit writes no movement and moves no
-stock (INV-1).
+A minimum is a property of the ingredient, not a movement, so it is recorded
+from the ingredient's page with `PATCH /api/ingredients/{id}` rather than
+through a receipt: the overview keeps the read-only minimum — the Minimum
+column, the low-stock badge and the low-first ordering — and carries no
+control that changes a minimum (ingredient-minimum R3 "The stock overview
+keeps the read-only minimum surface"). The badge is still decided by the
+server (FR-004); the edit writes no movement and moves no stock (INV-1).
 
 Isolation (Principle III): every test gets its own database in `tmp_path`.
 """
@@ -572,18 +574,14 @@ def test_an_ingredient_added_from_the_form_appears_on_the_shelf(session: TestCli
     assert "Sea salt" in session.get("/stock").text, "the new ingredient shows on the shelf"
 
 
-# --- Staff can change a minimum once the ingredient exists (US2, INV-1) -------
+# --- The minimum: read-only on this page, editable through the endpoint (US2, INV-1) ---
 #
-# `PATCH /api/ingredients/{id}` has always accepted `min_stock_quantity`; what was
-# missing was a way to reach it from the shelf. The form below is a thin view over
-# that endpoint (INV-1: no page-only write route), and the badge it changes is
-# decided by the server, not by the browser (FR-004).
-
-EDIT_CARD_RE = re.compile(
-    r'<form class="edit-picker"[^>]*data-method="PATCH"[^>]*data-kind="edit">(.*?)</form>',
-    re.DOTALL,
-)
-EDIT_OPTION_RE = re.compile(r'<option value="(\d+)"[^>]*data-min="([^"]*)"')
+# The "Set a minimum" card leaves `/stock` (ingredient-minimum R3): the overview
+# keeps the read-only minimum surface — the Minimum column, the low-stock badge
+# and the low-first ordering, pinned by the balance-table tests below — and
+# offers no control that changes a minimum. `PATCH /api/ingredients/{id}`
+# remains the write path (INV-1: no page-only write route), and the badge it
+# changes is decided by the server, not by the browser (FR-004).
 
 
 def _balance(session: TestClient, name: str) -> Decimal:
@@ -591,30 +589,38 @@ def _balance(session: TestClient, name: str) -> Decimal:
     return Decimal(next(i["quantity"] for i in session.get("/api/ingredients?low_stock=all").json() if i["name"] == name))
 
 
-def test_one_minimum_card_edits_only_the_minimum(session: TestClient):
-    """The shelf offers one way to change the minimum, not a form per ingredient.
+def test_the_overview_carries_no_minimum_edit_control(session: TestClient):
+    """R3 "The stock overview keeps the read-only minimum surface" (openspec/
+    changes/ingredient-minimum-entry/specs/ingredient-minimum/spec.md):
 
-    The card posts `PATCH /api/ingredients/{id}` — the same call a script uses —
-    carries exactly the one payload key that edit accepts, and its picker lists every
-    ingredient on file with the stored minimum on each option, so `app.js` can fill the
-    field with the value the cook is changing (FR-012: the figure on the screen is the
-    stored one, not a recomputed one). `TestClient` runs no JavaScript, so this pins the
-    markup; the edit itself is exercised by the PATCH tests below.
+    > The stock overview SHALL keep showing every item's minimum, its low-stock
+    > badge and the low-items-first ordering. It SHALL NOT carry a control that
+    > changes a minimum; the ingredient's page is the minimum's edit surface.
+
+    The read-only surface stays pinned elsewhere in this file: the balance-table
+    tests pin the Minimum column and the server-decided badges, the ordering
+    tests pin low-items-first, and the T008 name-link tests pin the way to the
+    edit surface — the item's name links to its page, where the minimum is
+    recorded. What this test pins is the other half of R3: the absence of every
+    control the "Set a minimum" card carried — no `edit-picker` form, no
+    `data-kind="edit"` form, no "Save minimum" button.
+
+    RED until task 2.2 lands: `stock.html` loses the card and `app.js` the
+    picker sync. Today the page still carries the card, so each assertion below
+    fails.
     """
-    api_items = session.get("/api/ingredients?low_stock=all").json()
     page = session.get("/stock").text
-    card = EDIT_CARD_RE.search(page)
-    assert card, "the stock page must offer one minimum-edit card"
-    body = card.group(1)
-
-    assert set(INPUT_RE.findall(body)) == {"min_stock_quantity"}, (
-        "the edit card must send only the minimum, not a movement"
+    assert "edit-picker" not in page, (
+        "the overview still carries the edit-picker minimum card — the minimum "
+        "is recorded from the ingredient's page (R3)"
     )
-    assert re.search(r'\brequired\b', body), "an empty minimum must never be posted"
-
-    options = {int(ingredient_id): minimum for ingredient_id, minimum in EDIT_OPTION_RE.findall(body)}
-    assert options == {item["id"]: item["min_stock_quantity"] for item in api_items}, (
-        "the minimum picker must list every ingredient with its stored minimum"
+    assert 'data-kind="edit"' not in page, (
+        'the overview still carries a data-kind="edit" form — /stock offers no '
+        "minimum-edit control (R3)"
+    )
+    assert "Save minimum" not in page, (
+        'the overview still carries a "Save minimum" button — /stock offers no '
+        "minimum-edit control (R3)"
     )
 
 
@@ -869,8 +875,9 @@ def test_following_a_balance_row_name_link_opens_that_ingredient(session: TestCl
 #
 # FR-007 pins that feature 007 touched only the history section: the balance
 # table's columns (ingredient, on hand, minimum, status), the low-stock badges,
-# the filter controls, and the movement-entry and minimum cards must render
-# exactly as they did before the global log arrived. `TestClient` runs no
+# the filter controls, and the movement-entry card must render exactly as they
+# did before the global log arrived (the minimum card has since left the page —
+# ingredient-minimum R3; its absence is pinned by the test above). `TestClient` runs no
 # JavaScript, so acceptance scenario 3 ("expanding reveals the list, collapsing
 # hides it") is pinned at the DOM level: the log's `<details>` carries no
 # `open` attribute — collapsed is the default, which is what hides the list —
@@ -919,8 +926,12 @@ def test_the_balance_table_columns_and_low_stock_badges_are_unchanged(session: T
         )
 
 
-def test_the_filter_controls_and_both_entry_cards_are_unchanged(session: TestClient):
-    """FR-007: the name filter, the low-stock toggle, and the movement/minimum cards keep their markup."""
+def test_the_filter_controls_and_the_movement_card_are_unchanged(session: TestClient):
+    """FR-007: the name filter, the low-stock toggle, and the movement card keep their markup.
+
+    The minimum card used to be pinned here too; it has left `/stock`
+    (ingredient-minimum R3), and its absence is pinned by the test above.
+    """
     page = session.get("/stock").text
 
     filter_tag = STOCK_FILTER_RE.search(page)
@@ -952,14 +963,6 @@ def test_the_filter_controls_and_both_entry_cards_are_unchanged(session: TestCli
             f"the {kind} field group no longer carries exactly the endpoint payload keys"
         )
     assert "Record movement" in SUBMIT_RE.findall(body), "the movement card lost its submit button"
-
-    edits = EDIT_CARD_RE.findall(page)
-    assert len(edits) == 1, "exactly one minimum card"
-    edit_body = edits[0]
-    assert '<select id="edit-ingredient"' in edit_body, "the minimum card lost its ingredient picker"
-    assert 'name="min_stock_quantity"' in edit_body, "the minimum card lost its minimum field"
-    assert EDIT_OPTION_RE.findall(edit_body), "the minimum picker lists no ingredients"
-    assert "Save minimum" in SUBMIT_RE.findall(edit_body), "the minimum card lost its submit button"
 
 
 def test_the_collapsed_log_holds_its_history_in_the_markup_for_expand_and_collapse(session: TestClient):

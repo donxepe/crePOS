@@ -2,6 +2,28 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## RED: the stock overview carries no minimum-edit control (2.1)
+
+- `tests/integration/test_stock_overview.py` pins spec R3 "The stock overview
+  keeps the read-only minimum surface" before 2.2 lands (constitution
+  Principle II): `test_the_overview_carries_no_minimum_edit_control` replaces
+  the card-markup test — the overview carries no `edit-picker` form, no
+  `data-kind="edit"` form and no "Save minimum" button, while the Minimum
+  column, the badges and the low-first ordering stay pinned by the
+  balance-table tests. The `EDIT_CARD_RE`/`EDIT_OPTION_RE` helpers leave with
+  the test that used them.
+- The FR-007 regression test keeps what survives the card: the filters and
+  the movement card stay pinned in the renamed
+  `test_the_filter_controls_and_the_movement_card_are_unchanged` (the minimum
+  card is gone from `/stock`); the stale file-header paragraph — it still
+  described per-item `form.edit` minima — and the section comments now
+  describe the read-only surface.
+- RED by design: the absence test fails against the current page — the card
+  still exists — until 2.2 removes it from `stock.html` and `app.js`.
+  Assertions proven by temporarily removing the card from the template
+  (30/30 passed), template then restored byte-for-byte; the file's other 29
+  tests pass and `ruff check src tests` is clean.
+
 ## The minimum form on the ingredient details page — GREEN (1.2)
 
 - `ingredient.html` now carries the minimum form the 1.1 tests pinned: a

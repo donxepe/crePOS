@@ -65,6 +65,28 @@
     <p class="display-status" role="status" aria-live="polite"></p>
   </form>
 
+  {# The minimum form (ingredient-minimum-entry, spec R1/R2): the minimum
+     reorder level's edit surface, beside the display-unit form. It posts
+     `PATCH /api/ingredients/{id}` — the existing endpoint (INV-1: no
+     page-only write route) — carrying only `min_stock_quantity`, so the
+     shared submit core sends that one key to the form's own action. The
+     field is pre-filled server-side with the stored minimum as the row
+     prints it, in the registered unit of measure: the page never computes
+     or converts the figure (R2), and the label never follows the display
+     preference. A recorded minimum takes effect immediately — /stock's
+     badge and below-minimum count follow it on the next read. Its own
+     `data-kind` keeps it distinguishable from the display form, which
+     patches the same endpoint for the same ingredient: it is the
+     session-expiry refill key app.js stores per form. #}
+  <form class="minimum" action="/api/ingredients/{{ row.id }}" data-method="PATCH" data-kind="minimum">
+    <label>
+      Minimum stock ({{ row.unit_of_measure }})
+      <input name="min_stock_quantity" type="text" inputmode="decimal" required value="{{ row.min_stock_quantity }}">
+    </label>
+    <button type="submit">Save minimum</button>
+    <p class="minimum-status" role="status" aria-live="polite"></p>
+  </form>
+
   {% if paged %}
     <p class="ledger-pointer">Older movements — this page continues the ledger below the rows you have already seen; use your browser's Back to return to newer movements.</p>
   {% endif %}

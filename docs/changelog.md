@@ -2,6 +2,33 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## The minimum form on the ingredient details page — GREEN (1.2)
+
+- `ingredient.html` now carries the minimum form the 1.1 tests pinned: a
+  fixed action on `PATCH /api/ingredients/{id}` — the existing endpoint
+  (INV-1: no page-only write route) — carrying only the required
+  `input[name=min_stock_quantity]` and its status line (spec R1). The field
+  is pre-filled server-side with the stored minimum as the row prints it,
+  labelled with the registered unit of measure — never computed or converted,
+  even when the display unit changes (spec R2). A recorded minimum takes
+  effect immediately: `/stock`'s badge and below-minimum count follow it on
+  the next read, and a refused minimum shows the endpoint's message and
+  changes nothing.
+- The form follows the display-form pattern on the page: the shared submit
+  core posts the one field as JSON to the form's own action — the `/api/`
+  action is the hook, so `app.js` is unchanged — and its own
+  `data-kind="minimum"` keeps it distinguishable from the display form,
+  which patches the same endpoint for the same ingredient (the session-expiry
+  refill key). `app.css` gives the form the shared form-card styling and its
+  status line its own row, with the error/ok colours every other entry form's
+  status has. The `/stock` minimum card is untouched until group 2.
+- Verification: the five 1.1 tests pass (GREEN) — 22/22 in
+  `test_ingredient_details_ui.py`, including the no-collision check (unique
+  `data-kind` per form, each form sending only its own keys); the PATCH API
+  tests stay GREEN (`test_stock_contract.py`); the stock overview's card and
+  API-level minimum tests are untouched and still pass
+  (`test_stock_overview.py`); `ruff check src tests` is clean.
+
 ## RED tests for the minimum form on the ingredient details page (1.1)
 
 - `tests/integration/test_ingredient_details_ui.py` pins the minimum-form

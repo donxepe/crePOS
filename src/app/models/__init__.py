@@ -189,6 +189,94 @@ def _migrate_order_lifecycle(engine: Engine) -> None:
             )
 
 
+# The current `ModifierGroup` shape, hand-written to mirror what `create_all`
+# emits for the entity (catalog-group-creation-fix design D3): the anchor nullable,
+# `hidden` present, one group of a given name per version. A kitchen rebuilt into
+# this shape is recognised by the `create_all` below as already present and in
+# agreement, so the two never drift.
+_MODIFIER_GROUP_NEW = """CREATE TABLE modifier_group_new (
+    id INTEGER NOT NULL,
+    recipe_version_id INTEGER,
+    name VARCHAR NOT NULL,
+    hidden BOOLEAN NOT NULL DEFAULT 0,
+    PRIMARY KEY (id),
+    UNIQUE (recipe_version_id, name),
+    FOREIGN KEY(recipe_version_id) REFERENCES recipe_version (id)
+)"""
+
+
+def _anchor_is_still_required(engine: Engine) -> bool:
+    """Whether `modifier_group.recipe_version_id` is still `NOT NULL` (design D2).
+
+    Nullability, not the presence of `hidden`, is the probe: a kitchen whose ADD
+    COLUMN step already ran carries `hidden` *and* the legacy constraint, so
+    probing for the column would wrongly skip the rebuild. A database with no
+    `modifier_group` at all is left to `create_all`, the house idempotence rule.
+    """
+    inspector = inspect(engine)
+    if "modifier_group" not in inspector.get_table_names():
+        return False
+    for column in inspector.get_columns("modifier_group"):
+        if column["name"] == "recipe_version_id":
+            return not column["nullable"]
+    return False
+
+
+def _detach_the_group_anchor(engine: Engine) -> None:
+    """Rebuild `modifier_group` in place so a global group can be created
+    (catalog-group-creation-fix design D1/D3/D4).
+
+    `modifier_group` shipped (5a3743d) with `recipe_version_id INTEGER NOT NULL`:
+    groups were per-version snapshots. The shared-topping-catalog rewire made the
+    column nullable in the model, but SQLite cannot drop a `NOT NULL` in place, so
+    the rewire's own migration only added the columns above and left the constraint
+    behind. A kitchen that predates the rewire therefore refuses every global group —
+    `POST /api/modifier-groups` fails with an `IntegrityError` and the catalog
+    screen's "Create group" answers 500. This is that detach, healed automatically
+    at startup: no operator runs SQL against a production database.
+
+    The old shape is a strict subset of the new one (id, recipe_version_id, name,
+    plus `hidden` appended by the ADD COLUMN step), so rows are copied with their
+    ids preserved and nothing is rewritten or dropped: every `recipe_modifier_group`
+    reference and order-line snapshot keeps resolving, and a legacy version-scoped
+    group stays version-scoped.
+
+    Foreign keys are switched off around the rebuild because the pragma is a no-op
+    inside a transaction and `DROP TABLE` with it on runs an implicit `DELETE FROM`
+    that would fire `recipe_modifier_group`'s reference to the table mid-rebuild.
+    `foreign_key_check` runs afterwards and aborts loudly on any violation rather
+    than leaving a half-healed schema, and the pragma is restored to ON before
+    returning, so no connection is left weaker than `app.db` promises.
+    """
+    with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as connection:
+        connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
+        connection.commit()  # the pragma autobegins; the rebuild owns its own transaction
+        try:
+            with connection.begin():
+                connection.execute(text("DROP TABLE IF EXISTS modifier_group_new"))
+                connection.execute(text(_MODIFIER_GROUP_NEW))
+                connection.execute(
+                    text(
+                        "INSERT INTO modifier_group_new (id, recipe_version_id, name, hidden) "
+                        "SELECT id, recipe_version_id, name, hidden FROM modifier_group"
+                    )
+                )
+                connection.execute(text("DROP TABLE modifier_group"))
+                connection.execute(text("ALTER TABLE modifier_group_new RENAME TO modifier_group"))
+            violations = connection.execute(text("PRAGMA foreign_key_check")).all()
+        finally:
+            # Restored even when the rebuild raised, so no connection is ever left
+            # weaker than `app.db` promises.
+            connection.exec_driver_sql("PRAGMA foreign_keys=ON")
+    if violations:
+        # Quality Standards: fail fast with what failed, where, and how to fix it.
+        raise RuntimeError(
+            f"the modifier_group rebuild left broken catalog references: {violations} — "
+            "the kitchen database is inconsistent; restore the backup snapshot taken "
+            "before the upgrade (docs/backup.md) and report this"
+        )
+
+
 def _migrate_modifiers(engine: Engine) -> None:
     """Add the modifier columns an existing kitchen is missing (5.1; shared-topping-catalog 1.1).
 
@@ -207,10 +295,15 @@ def _migrate_modifiers(engine: Engine) -> None:
     today and every catalog entry a shipped kitchen already carries reads back
     unchanged — visible, ordinary. The `order_line_modifier` (5.1) and
     `recipe_modifier_group` (1.1) tables are new, so `create_all` builds them;
-    no migration is needed for them. `modifier_group.recipe_version_id` keeps
-    its NOT NULL on an existing table — SQLite cannot drop it in place, and
-    production carries zero modifier rows, so the detach is a manual schema
-    step there (design Migration Plan).
+    no migration is needed for them.
+
+    `modifier_group.recipe_version_id` is detached last (catalog-group-creation-fix
+    D5): an existing table that still carries the legacy `NOT NULL` is rebuilt in
+    place, because SQLite cannot drop it with `ALTER TABLE` and a kitchen that
+    predates the rewire cannot create a global group until it is. The step runs
+    here rather than in a new function — this function owns the catalog schema
+    state — and after the ADD COLUMN steps, so an upgraded table already carries
+    `hidden` by the time the copy reads it.
     """
     inspector = inspect(engine)
     tables = inspector.get_table_names()
@@ -231,6 +324,9 @@ def _migrate_modifiers(engine: Engine) -> None:
             connection.execute(
                 text("ALTER TABLE modifier_option ADD COLUMN hidden BOOLEAN NOT NULL DEFAULT 0")
             )
+
+    if _anchor_is_still_required(engine):
+        _detach_the_group_anchor(engine)
 
 
 def _migrate_categories(engine: Engine) -> None:

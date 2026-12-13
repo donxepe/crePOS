@@ -2,6 +2,50 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Catalog group creation works on an upgraded kitchen (catalog-group-creation-fix)
+
+Creating a topping group now works on a kitchen whose database predates the
+shared-topping-catalog rewire. Until this fix, **Create group** on `/catalog`
+answered a server error on exactly those kitchens — the screen rendered and
+listed "0 group(s) on file", but no manager could add a group, and the
+order-intake topping picker stayed empty for every dish. Freshly installed and
+test kitchens were never affected, which is why the suite did not catch it.
+
+- **The startup migration heals the legacy column.** `modifier_group` shipped
+  with `recipe_version_id NOT NULL` (groups were per-version snapshots). The
+  rewire made the column nullable in the model but SQLite cannot drop a `NOT
+  NULL` in place, so an upgraded kitchen kept refusing every global group:
+  `POST /api/modifier-groups` failed with an `IntegrityError` and the request
+  answered 500. `create_schema` now rebuilds that table in place when the
+  inspector still reports the anchor `NOT NULL` — the current shape (nullable
+  `recipe_version_id`, `name`, `hidden`, `UNIQUE (recipe_version_id, name)`),
+  rows copied with their ids preserved, then `PRAGMA foreign_key_check` and
+  `foreign_keys` restored.
+- **No manual production SQL.** The rewire's migration had deferred this detach
+  to a hand-run step on the live database, and that step never ran — the
+  reason the defect reached a kitchen at all. It is now part of startup, so
+  deploying the fix heals the live database on the next restart. Foreign keys
+  are switched off around the rebuild because `recipe_modifier_group`
+  references the table, and any referential violation aborts startup with an
+  actionable message rather than leaving a half-healed schema.
+- **Existing rows are untouched.** Every group keeps its id, name, version
+  anchor and `hidden` flag, and every dish reference and order-line snapshot
+  keeps resolving. A legacy version-scoped group stays version-scoped: it is an
+  immutable snapshot and is not promoted into the global catalog listing.
+- **No spec change and no new endpoint.** `order-modifiers` already requires
+  that "Managers SHALL be able to create, edit, and hide modifier groups and
+  options"; this restores that promised behavior on upgraded databases. The API
+  surface, payloads and the `/catalog` screen are unchanged, and
+  `docs/user-guide.md` §5 already documented group creation as working.
+
+Coverage: `tests/unit/test_modifier_group_migration.py` (3) builds both shapes
+an upgraded kitchen can carry — the pure pre-rewire table, and the live shape
+where the `hidden` column arrived but the detach never did — and asserts the
+heal, the surviving rows and references, and idempotence;
+`tests/integration/test_catalog_group_creation.py` drives the endpoint the
+catalog screen's form posts to on a migrated legacy database and checks the new
+group is listed. The full suite (975 tests) and `ruff check src tests` are green.
+
 ## The minimum is recorded from the ingredient's page (ingredient-minimum-entry)
 
 The minimum reorder level is now recorded from the ingredient's details page

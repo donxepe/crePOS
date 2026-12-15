@@ -45,8 +45,12 @@ from typing import TypedDict
 
 from fastapi.testclient import TestClient
 
+from app.ui.display import human_time, iso_time
+
 BASE_URL = "http://testserver"  # TestClient's own host: the Origin the guard accepts
 ORIGIN = {"Origin": BASE_URL}
+# The machine hook every printed timestamp must carry (ui-display-language).
+TIME_HOOK_RE = re.compile(r'<time[^>]*datetime="([^"]+)"[^>]*>([^<]+)</time>')
 CREPE_NAME = "Crêpe Classique"
 # quickstart Scenario B: 30 plates of the seeded 20-plate recipe (1.5 batches) at the
 # seeded prices — the quantities as they printed on the page, unit included.
@@ -235,6 +239,26 @@ def test_a_logged_run_is_printed_field_by_field_like_the_api_entry(session: Test
     # The total on screen is the sum of the printed line costs, not a separate figure.
     cents = sum(int(line_cost.split()[0].replace(".", "")) for _, _, _, line_cost in card["lines"])
     assert cents == int(entry["total_cost"].replace(".", ""))
+
+
+def test_the_logged_instant_carries_its_machine_hook(session: TestClient):
+    """ui-display-language "Staff screens render timestamps in kitchen language":
+    the production log's logged instant prints in kitchen form *and* travels in a
+    `<time datetime>` hook, so a reader's browser can re-print it in their own zone."""
+    recipe_id = _recipe_id(session)
+    logged = session.post(
+        "/api/production", json={"recipe_id": recipe_id, "plates": CREPE_PLATES}, headers=ORIGIN
+    )
+    assert logged.status_code == 201, logged.text
+    entry = logged.json()
+    hook = TIME_HOOK_RE.search(_log_page(session))
+    assert hook is not None, "the logged instant carries no <time datetime> hook"
+    assert hook.group(1) == iso_time(entry["created_at"]), (
+        f"the hook carries {hook.group(1)!r}, the API's instant is {entry['created_at']!r}"
+    )
+    assert hook.group(2) == human_time(entry["created_at"]), (
+        f"the text reads {hook.group(2)!r}, not the kitchen form of {entry['created_at']!r}"
+    )
 
 
 def test_the_run_shows_the_balance_it_left_on_the_shelf(session: TestClient):

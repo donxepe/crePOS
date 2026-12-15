@@ -33,9 +33,9 @@
   {% if sales %}
     {% for sale in sales %}
       <article class="sale" data-sale-id="{{ sale.id }}">
-        <h3>{{ sale.total }} {{ currency }} — {{ sale.payment_method }}</h3>
+        <h3>{{ sale.total }} {{ currency }} — {{ sale.payment_method | payment_label }}</h3>
         <p class="meta">
-          recorded {{ sale.created_at }} by {{ sale.user.display_name }} ·
+          recorded <time datetime="{{ sale.created_at | iso_time }}">{{ sale.created_at | human_time }}</time> by {{ sale.user.display_name }} ·
           <a class="ticket" href="/sales/{{ sale.id }}/ticket">print kitchen ticket</a>
         </p>
         {# A settlement sale records no lines of its own (D1): the order's lines

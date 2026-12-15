@@ -291,7 +291,7 @@ def fire(client: TestClient, order_id: int) -> None:
         response = client.post(action, json={"to_status": to_status}, headers=ORIGIN)
         assert response.status_code == 200, response.text
     # The card states the order's new state.
-    assert f"Order #{order_id} — fired" in page_of(client, "/orders")
+    assert f"Order #{order_id} — Fired" in page_of(client, "/orders")
 
 
 def log_production(client: TestClient, dish: int, plates: int) -> None:

@@ -30,8 +30,9 @@ asserted at the HTTP boundary over a throwaway database:
   follows the state — the transition's next step along the forward path,
   cancellation before fire for a clerk and after fire for a manager only,
   comping the manager's alone, settlement at `handed_off` with the channel's
-  methods as radios — the first checked (uber_eats settling as PLATFORM
-  without a choice);
+  methods as radios — the first checked, each option reading its kitchen word
+  while its value attribute stays the stored name (uber_eats settling as
+  PLATFORM without a choice);
 * the freezes: a fired order's lines, a comped line, an order comped as a
   whole; and the working-order semantics — the newest in-progress order,
   back to the earlier one when the newest settles, back to the start form
@@ -57,11 +58,14 @@ from fastapi.testclient import TestClient
 from helpers import add_manager
 
 from app.cli import seed_demo
+from app.ui.display import human_time, iso_time
 
 BASE_URL = "http://testserver"
 ORIGIN = {"Origin": BASE_URL}
 HTML_ACCEPT = {"Accept": "text/html"}
 DISH = "Crêpe Classique"
+# The machine hook every printed timestamp must carry (ui-display-language).
+TIME_HOOK_RE = re.compile(r'<time[^>]*datetime="([^"]+)"[^>]*>([^<]+)</time>')
 MANAGER_LOGIN = "manager"
 MANAGER_PASSWORD = "manager-demo-password"
 
@@ -328,6 +332,19 @@ def dish_card(body: str, dish: int) -> str:
     return re.sub(r"<[^>]+>", " ", match.group(0))
 
 
+def payment_option(body: str, method: str) -> str:
+    """The visible text of the settle form's payment option carrying the radio
+    valued `method`: the label wrapping it, tags stripped — the words the clerk
+    reads beside the option's machine hook."""
+    match = re.search(
+        rf'<label class="payment-option"(?:(?!</?label\b)[\s\S])*?name="payment_method"(?:(?!</?label\b)[\s\S])*?'
+        rf'value="{method}"(?:(?!</?label\b)[\s\S])*?</label>',
+        body,
+    )
+    assert match is not None, f"the settle form renders no payment option valued {method!r}"
+    return re.sub(r"<[^>]+>", " ", match.group(0)).strip()
+
+
 # --------------------------------------------------------------- page contract
 
 
@@ -525,8 +542,8 @@ def test_the_working_order_renders_its_lines_and_lifecycle(session: TestClient):
     order = intake(session)
     body = page(session)
     assert f'<section class="order" data-order-id="{order["id"]}">' in body
-    assert f"Order #{order['id']} — received" in body
-    assert "counter" in body and "by Chef" in body
+    assert f"Order #{order['id']} — Received" in body
+    assert "Counter" in body and "by Chef" in body
     assert f"charged <strong>{order['charged_total']} EUR</strong>" in body
     line = order["lines"][0]
     assert f'<form class="order order-line-edit" action="/api/orders/{order["id"]}/lines/{line["id"]}" data-method="PATCH">' in body
@@ -543,6 +560,23 @@ def test_the_working_order_renders_its_lines_and_lifecycle(session: TestClient):
     assert "Settle the order" not in body
     assert "Comp" not in body
     assert f'href="/orders/{order["id"]}/ticket"' in body
+
+
+def test_the_received_instant_carries_its_machine_hook(session: TestClient):
+    """ui-display-language "Staff screens render timestamps in kitchen language":
+    the intake header's received instant prints in kitchen form *and* travels in a
+    `<time datetime>` hook, so a reader's browser can re-print it in their own zone
+    instead of the server's UTC."""
+    order = intake(session)
+    body = page(session)
+    hook = TIME_HOOK_RE.search(body)
+    assert hook is not None, "the received instant carries no <time datetime> hook"
+    assert hook.group(1) == iso_time(order["created_at"]), (
+        f"the hook carries {hook.group(1)!r}, the API's instant is {order['created_at']!r}"
+    )
+    assert hook.group(2) == human_time(order["created_at"]), (
+        f"the text reads {hook.group(2)!r}, not the kitchen form of {order['created_at']!r}"
+    )
 
 
 def test_the_decrement_button_is_disabled_at_one_plate(session: TestClient):
@@ -679,6 +713,23 @@ def test_a_whatsapp_order_settles_with_a_method_choice(session: TestClient):
     body = page(session)
     assert "Start an order" in body
     assert "order-line-edit" not in body
+
+
+def test_the_settle_form_reads_its_payment_radios_in_kitchen_words(session: TestClient):
+    """ui-display-language: the settle form's payment options read as kitchen
+    words while their value attributes stay the stored enum names — the machine
+    hook (what the form posts and the settlement stores) remains raw, the words
+    beside it are the kitchen's (spec: "Payment choices read as words")."""
+    order = intake(session, channel="whatsapp")
+    advance_to(session, order["id"], "handed_off")
+    body = page(session)
+    # The value attributes are the stored names: the form posts what the
+    # settlement stores, unchanged.
+    methods = radios(body, "payment_method")
+    assert {radio_value(tag) for tag in methods} == {"CASH", "CARD", "TRANSFER"}
+    # The words beside each radio are its kitchen word, never the stored enum.
+    for stored, kitchen in (("CASH", "Cash"), ("CARD", "Card"), ("TRANSFER", "Transfer")):
+        assert payment_option(body, stored) == kitchen, f"{stored} does not read as {kitchen!r}"
 
 
 def test_an_uber_eats_order_settles_without_a_method_choice(session: TestClient):

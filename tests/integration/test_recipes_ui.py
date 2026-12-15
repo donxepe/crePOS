@@ -42,8 +42,13 @@ from typing import TypedDict
 
 from fastapi.testclient import TestClient
 
+from app.ui.display import human_time, iso_time
+
 BASE_URL = "http://testserver"  # TestClient's own host: the Origin the guard accepts
 ORIGIN = {"Origin": BASE_URL}
+
+# The machine hook every printed timestamp must carry (ui-display-language).
+TIME_HOOK_RE = re.compile(r'<time[^>]*datetime="([^"]+)"[^>]*>([^<]+)</time>')
 
 # The rendered shapes, addressable by class so the test reads values rather than
 # free text: a catalog row, a version card, a form, an ingredient line.
@@ -256,7 +261,7 @@ def test_the_picker_shows_the_price_in_force_and_flags_unpriced_ingredients(sess
     page = session.get("/recipes").text
     assert "no price recorded (FR-014)" in page, "the picker names an ingredient nobody has bought"
     assert f'<option value="{salt_id}" data-unit="kg">' in page
-    assert "Flour — kg, 0.60 EUR/unit" in page, "the picker shows the unit cost the cook chooses against"
+    assert "Flour, kg, 0.60 EUR/unit" in page, "the picker shows the unit cost the cook chooses against"
 
 
 # --- a save appends a version; the page says which one is in force (FR-007, INV-3) ---
@@ -330,6 +335,31 @@ def test_each_history_row_is_costed_at_its_own_date_not_at_todays_price(session:
     # Version 2 was saved with butter at 5.00: 1.000 kg flour (0.60) + 0.200 kg butter (1.00) = 1.60.
     assert history[0]["cost_per_batch"] == "1.60 EUR", "version 2 reads butter at the price it was saved with"
     assert catalog["cost_per_batch"] == "2.60 EUR", "the catalog row costs at today's butter price (10.00/kg)"
+
+
+def test_every_version_card_carries_its_machine_hook(session: TestClient):
+    """ui-display-language "Staff screens render timestamps in kitchen language":
+    each version card's saved instant prints in kitchen form *and* travels in a
+    `<time datetime>` hook, so a reader's browser can re-print it in their own
+    zone instead of the server's UTC."""
+    recipe_id = _recipe_id(session)
+    page = session.get(f"/recipes/{recipe_id}").text
+    api_versions = session.get(f"/api/recipes/{recipe_id}/versions").json()
+    hooks = TIME_HOOK_RE.findall(page)
+    assert len(hooks) == len(api_versions), (
+        f"every version card must carry a <time datetime> hook: "
+        f"{len(hooks)} hooks for {len(api_versions)} versions"
+    )
+    # The page prints newest first; the API lists oldest first.
+    for (instant, text), api in zip(hooks, reversed(api_versions), strict=True):
+        assert instant == iso_time(api["created_at"]), (
+            f"version {api['version']}: the hook carries {instant!r}, "
+            f"the API's instant is {api['created_at']!r}"
+        )
+        assert text == human_time(api["created_at"]), (
+            f"version {api['version']}: the text reads {text!r}, "
+            f"not the kitchen form of {api['created_at']!r}"
+        )
 
 
 def test_a_save_refused_for_a_priceless_ingredient_changes_nothing(session: TestClient):

@@ -38,8 +38,8 @@
   <h1>Log production</h1>
   <p>
     Pick the dish and the number of plates: the run is deducted from stock in the
-    exact rounded-up quantity the recipe implies, and the numbers below are the
-    quantities that actually left the shelf — the same rows the stock ledger
+    exact rounded-up quantity the recipe implies. The numbers below are the
+    quantities that actually left the shelf: the same rows the stock ledger
     carries, never a figure rounded for display.
   </p>
 
@@ -90,10 +90,10 @@
     <h2>Deduction preview</h2>
     <p>
       Every batch of a dish takes the quantities below out of stock, straight
-      from its saved recipe lines — the same figures <code>GET /api/recipes</code>
+      from its saved recipe lines, the same figures <code>GET /api/recipes</code>
       reports. A run of <em>N</em> plates deducts each line's exact share,
-      <em>ceil(line quantity × N ÷ plates per batch)</em> — never a whole batch
-      rounded up — so the quantities of a typed run appear in the log below
+      <em>ceil(line quantity × N ÷ plates per batch)</em> (never a whole batch
+      rounded up), so the quantities of a typed run appear in the log below
       once it is recorded; nothing on this screen is computed in the browser
       (FR-012, FR-014).
     </p>
@@ -159,7 +159,7 @@
       <article class="run" data-entry-id="{{ entry.id }}">
         <h3>{{ entry.plates }} plate(s) of {{ entry.recipe_name }}</h3>
         <p class="meta">
-          logged {{ entry.created_at }} by {{ entry.user.display_name }} ·
+          logged <time datetime="{{ entry.created_at | iso_time }}">{{ entry.created_at | human_time }}</time> by {{ entry.user.display_name }} ·
           against version {{ entry.version }} of the recipe ·
           total cost <strong>{{ entry.total_cost }} {{ currency }}</strong>
         </p>

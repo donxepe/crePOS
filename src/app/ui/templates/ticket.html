@@ -23,7 +23,7 @@
 {% block content %}
   <article class="ticket-page">
     <h1 class="ticket-title">Ticket #{{ ticket.id }}</h1>
-    <p class="ticket-time">{{ ticket.created_at }}</p>
+    <time class="ticket-time" datetime="{{ ticket.created_at | iso_time }}">{{ ticket.created_at | human_time }}</time>
     <hr>
     <ol class="ticket-lines">
       {% for line in ticket_lines %}

@@ -7,7 +7,7 @@
   plus `services/stock.py::list_stock`) — nothing here recomputes a figure
   (FR-012): the count is the server's, printed verbatim.
   research R7: `#backup-status` keeps its `id` so feature 002 can replace the
-  placeholder paragraph with real backup state; no script, no empty nodes.
+  status paragraph with the full backup state; no script, no empty nodes.
 #}
 {% block title %}Dashboard{% endblock %}
 
@@ -42,20 +42,35 @@
       {# ingredient-price-entry R3: truthful unpriced guidance — the note says
          prices are recorded on the ingredient's page and links to /stock, the
          surface that reaches those pages (every stock row's name links to
-         /ingredients/{id}); the unpriced count itself is unchanged. #}
-      <p class="note">{{ unpriced_count }} item(s) have no price recorded, so they carry no value in that total — prices are recorded on the ingredient's page; open the ingredient under <a href="/stock">Stock</a> to record its price.</p>
+         /ingredients/{id}); the unpriced count itself is unchanged.
+         F14 / ui-display-language task 1.3: the count phrase agrees with its
+         count — singular for one item, plural for several — never the
+         "item(s) have" hack. The guidance half stays one source. #}
+      {% if unpriced_count == 1 %}
+        {% set count_phrase = "1 item has no price recorded, so it carries no value in that total" %}
+      {% else %}
+        {% set count_phrase = unpriced_count ~ " items have no price recorded, so they carry no value in that total" %}
+      {% endif %}
+      <p class="note">{{ count_phrase }} — prices are recorded on the ingredient's page; open the ingredient under <a href="/stock">Stock</a> to record its price.</p>
     {% endif %}
   {% endif %}
 
   {# FR-021: no data states the first action instead of showing nothing. #}
   {% if total_items is not none and total_items == 0 %}
-    <p class="empty">No ingredients yet — add the first ingredient to start tracking stock: <code>POST /api/ingredients</code> with a name, unit and minimum.</p>
+    <p class="empty">No ingredients yet — add the first ingredient on the Stock page to start tracking stock: its balance begins at <code>0.000</code> and moves only through a receipt, waste or correction.</p>
   {% endif %}
 
   <section id="backup-status">
     <h2>Backup status</h2>
-    {# research R7: one honest paragraph until feature 002 ships real backup
-       state; the `id` stays for that replacement. #}
-    <p>Backups are not configured yet — automatic database backups will appear here once feature 002 provides them.</p>
+    {# F7 / ui-display-language spec "Backup section states the shipped truth":
+       the paragraph states whether automatic backups are configured now — the
+       startup config's truth, never a promise of a future feature. The `id`
+       stays so feature 002 can replace the paragraph with the full backup
+       state (research R7). #}
+    {% if backup_configured %}
+      <p>Automatic backups are configured for this kitchen.</p>
+    {% else %}
+      <p>Automatic backups are not configured for this kitchen — no copies of the kitchen database are being taken.</p>
+    {% endif %}
   </section>
 {% endblock %}

@@ -95,11 +95,11 @@
     <ol class="history">
       {% for move in movements %}
         <li class="movement" data-movement-id="{{ move.id }}" data-type="{{ move.type }}">
-          <span class="movement-type">{{ move.type }}</span>
+          <span class="movement-type">{{ move.type | movement_label }}</span>
           <span class="movement-quantity">{{ move.display_quantity_signed }} {{ move.display_unit }}</span>
           <span class="movement-cost">{% if move.price_unknown %}no price recorded{% else %}{{ move.unit_cost }} {{ currency }} at entry{% endif %}</span>
           <span class="movement-user">{{ move.user.display_name }}</span>
-          <time class="movement-time">{{ move.created_at }}</time>
+          <time class="movement-time" datetime="{{ move.created_at | iso_time }}">{{ move.created_at | human_time }}</time>
           {% if move.source_ref %}<span class="movement-ref">{{ move.source_ref }}</span>{% endif %}
         </li>
       {% endfor %}

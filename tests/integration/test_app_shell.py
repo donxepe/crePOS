@@ -40,7 +40,7 @@ The interface the implementation must provide (RED until T019 rewrites
 * `GET /` renders `dashboard.html` extending `base.html`, with `user`
   (signed-in display name in the header), `currency`, the low-stock count as
   `<a href="/stock">`, and `#backup-status` holding exactly one paragraph
-  saying backups are not configured yet;
+  stating whether automatic backups are configured now (see below);
 * the four page templates and `signin.html` extend `base.html`, so the shell
   assertions hold on every page.
 
@@ -69,9 +69,37 @@ RED until task 3.2 lands — the implementation must provide:
     on the ingredient's page, and linking to /stock: the surface that reaches
     those pages, since every stock row's name links to /ingredients/{id}. The
     note no longer presents /stock as the place a price is recorded.
+
+The change ui-display-language (task 1.2) makes the backup section state the
+shipped truth instead of promising a future feature (F7). Pinned rule —
+openspec/changes/ui-display-language/specs/ui-display-language/spec.md,
+requirement "Staff-screen copy names the place and states truth", scenario
+"Backup section states the shipped truth":
+
+> #### Scenario: Backup section states the shipped truth
+> - **WHEN** the dashboard describes backups
+> - **THEN** it states whether automatic backups are configured now, not a
+>   promise of a future feature
+
+The section renders from the startup configuration: `CREPOS_BACKUP_DIR` — the
+variable 002-db-backup's quickstart names — set and usable, the section states
+automatic backups are configured; unset, it states they are not configured,
+with no promise of a future feature and no build-system leak. An unusable
+value stops startup with the variable named and the fix stated (Quality
+Standards: fail fast, not at request time).
+
+The change ui-display-language (task 1.3) fixes the unpriced note's
+pluralization (F14): its count phrase agrees with its count — "1 item has no
+price recorded, so it carries no value in that total" in the singular,
+"N items have no price recorded, so they carry no value in that total" in the
+plural — instead of the "item(s) have" hack. The guidance half of the note
+(prices are recorded on the ingredient's page, linking to /stock) is the
+ingredient-price-entry R3 contract quoted above, unchanged.
 """
 
+import os
 import re
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -79,6 +107,8 @@ from sqlalchemy import text
 
 from app.cli import seed_demo
 from app.main import create_app
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
 
 GOOD_CONFIG = {
     "CREPOS_DB": "",  # filled per test from tmp_path
@@ -289,6 +319,74 @@ def test_backup_status_is_one_honest_paragraph_and_no_dead_divs(monkeypatch, tmp
     )
 
 
+def test_the_backup_section_states_not_configured_without_a_future_promise(monkeypatch, tmp_path):
+    """F7 / spec scenario "Backup section states the shipped truth": with no
+    `CREPOS_BACKUP_DIR` the default state states the shipped truth — automatic
+    backups are not configured — and promises no future feature."""
+    _set_config(monkeypatch, tmp_path)  # CREPOS_BACKUP_DIR unset
+
+    with TestClient(create_app()) as client:
+        response = client.get("/")
+    assert response.status_code == 200
+    words = _text(_backup_section(response.text)).lower()
+    assert "not configured" in words, f"the section must state backups are not configured: {words!r}"
+    assert "feature" not in words, f"the section must not leak the build system: {words!r}"
+    assert "will" not in words, f"the section must not promise a future feature: {words!r}"
+
+
+def test_the_backup_section_states_configured_when_the_backup_dir_is_set(monkeypatch, tmp_path):
+    """F7 / the same scenario, the other state: with a usable `CREPOS_BACKUP_DIR`
+    set at startup the section states automatic backups are configured now."""
+    backup_dir = tmp_path / "backups"
+    backup_dir.mkdir()
+    _set_config(monkeypatch, tmp_path, CREPOS_BACKUP_DIR=str(backup_dir))
+
+    with TestClient(create_app()) as client:
+        response = client.get("/")
+    assert response.status_code == 200
+    words = _text(_backup_section(response.text)).lower()
+    assert "configured" in words, f"the section must state backups are configured: {words!r}"
+    assert "not configured" not in words, f"the section must not deny the configuration: {words!r}"
+
+
+def test_an_unusable_backup_dir_fails_startup_naming_the_variable(monkeypatch, tmp_path):
+    """Quality Standards: the optional backup directory is validated when set —
+    a path that cannot hold snapshots stops startup with the fix named."""
+    _set_config(monkeypatch, tmp_path, CREPOS_BACKUP_DIR=str(tmp_path / "missing-backups"))
+
+    with pytest.raises(ValueError, match="CREPOS_BACKUP_DIR"):
+        create_app()
+
+
+@pytest.mark.skipif(
+    hasattr(os, "geteuid") and os.geteuid() == 0,
+    reason="root can write to any directory, so the check is untestable as root",
+)
+def test_an_unwritable_backup_dir_fails_startup_naming_the_variable(monkeypatch, tmp_path):
+    """The 002-db-backup quickstart: an unwritable `CREPOS_BACKUP_DIR` aborts
+    startup with an actionable message, never a later runtime failure."""
+    backup_dir = tmp_path / "backups"
+    backup_dir.mkdir()
+    backup_dir.chmod(0o500)  # readable and traversable, not writable
+    _set_config(monkeypatch, tmp_path, CREPOS_BACKUP_DIR=str(backup_dir))
+
+    with pytest.raises(ValueError, match="CREPOS_BACKUP_DIR"):
+        create_app()
+
+
+def test_the_env_example_names_the_backup_variable():
+    """The deploy template an operator copies must name `CREPOS_BACKUP_DIR`: the
+    dashboard's backup section states the configuration, and a variable nobody
+    documented stays unset forever — so a kitchen that could have automatic
+    backups configured reads "not configured" on the dashboard (design D7's
+    risk, closed)."""
+    example = (REPO_ROOT / ".env.example").read_text()
+    assert "CREPOS_BACKUP_DIR" in example, (
+        ".env.example must name CREPOS_BACKUP_DIR so the documented deploy path "
+        "can configure automatic backups"
+    )
+
+
 def test_the_landing_page_shows_the_signed_in_display_name(monkeypatch, tmp_path):
     """contracts/pages.md §2 header: "the signed-in display name"."""
     _set_config(monkeypatch, tmp_path)
@@ -342,8 +440,8 @@ def test_the_dashboard_prints_the_server_computed_shelf_figures(monkeypatch, tmp
     assert re.search(r'stock-total">\d+\.\d{2} EUR', landing.text), (
         "the landing page must print a total stock value figure"
     )
-    assert "item(s) have no price recorded" in landing.text, (
-        "the landing page must count the items with no price recorded"
+    assert "1 item has no price recorded" in landing.text, (
+        "the landing page must count the single unpriced item, in the singular"
     )
 
 
@@ -370,7 +468,7 @@ def test_the_unpriced_note_says_prices_are_recorded_on_the_ingredient_page(monke
     note = re.search(r'<p\b[^>]*class="note"[^>]*>(.*?)</p>', landing.text, re.DOTALL)
     assert note, 'the unpriced note must still be a <p class="note"> paragraph'
     words = _text(note.group(1)).lower()
-    assert "item(s) have no price recorded" in words, (
+    assert "1 item has no price recorded" in words, (
         f"the note must keep counting the unpriced items: {words!r}"
     )
     assert "ingredient" in words and "page" in words, (
@@ -383,6 +481,42 @@ def test_the_unpriced_note_says_prices_are_recorded_on_the_ingredient_page(monke
     )
     assert "record a price under" not in words, (
         f"the note must not present /stock as the place a price is recorded: {words!r}"
+    )
+
+
+def test_the_unpriced_note_pluralizes_its_count(monkeypatch, tmp_path):
+    """F14 / ui-display-language task 1.3: the note's count phrase agrees with
+    its count — "1 item has no price recorded, so it carries no value" for one
+    item, "N items have no price recorded, so they carry no value" for several
+    — never the "item(s) have" hack. Both states pinned, per the task."""
+    _set_config(monkeypatch, tmp_path)
+
+    def unpriced_note(html: str) -> str:
+        note = re.search(r'<p\b[^>]*class="note"[^>]*>(.*?)</p>', html, re.DOTALL)
+        assert note, 'the unpriced note must be a <p class="note"> paragraph'
+        return _text(note.group(1)).lower()
+
+    with TestClient(create_app()) as client:
+        seed_demo(client.app.state.config.db_path, login_name=DEMO_LOGIN, password=DEMO_PASSWORD)
+        _signin(client)
+        _create_ingredient(client, "Unpriced stock", "kg", "0.000")  # the only unpriced item
+        singular = unpriced_note(client.get("/").text)
+        _create_ingredient(client, "Second unpriced stock", "kg", "0.000")  # now two
+        plural = unpriced_note(client.get("/").text)
+
+    assert "1 item has no price recorded" in singular, f"one item must read singular: {singular!r}"
+    assert "it carries no value" in singular, (
+        f"the singular note must agree with its subject: {singular!r}"
+    )
+    assert "item(s)" not in singular and "items have" not in singular, (
+        f"the singular note must not carry the hack or the plural form: {singular!r}"
+    )
+    assert "2 items have no price recorded" in plural, f"two items must read plural: {plural!r}"
+    assert "they carry no value" in plural, (
+        f"the plural note must agree with its subject: {plural!r}"
+    )
+    assert "item(s)" not in plural and "item has" not in plural, (
+        f"the plural note must not carry the hack or the singular form: {plural!r}"
     )
 
 

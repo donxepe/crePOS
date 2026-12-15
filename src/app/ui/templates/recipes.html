@@ -72,14 +72,14 @@
               {# Attribute order is pinned: the integration test matches
                  `<option value="N" data-unit="...">` verbatim. #}
               <option value="{{ item.id }}" data-unit="{{ item.unit_of_measure }}"{% if line and line.kind == "ingredient" and item.id == line.ingredient_id %} selected{% endif %}>
-                {{ item.name }} — {{ item.unit_of_measure }}{% if item.unit_cost %}, {{ item.unit_cost }} {{ currency }}/unit{% else %}, no price recorded (FR-014){% endif %}
+                {{ item.name }}, {{ item.unit_of_measure }}{% if item.unit_cost %}, {{ item.unit_cost }} {{ currency }}/unit{% else %}, no price recorded (FR-014){% endif %}
               </option>
             {% endfor %}
           </optgroup>
           <optgroup label="Recipes (a dish this recipe is built on)" data-kind="recipe">
             {% for dish in nested_dishes %}
               <option value="{{ dish.id }}" data-unit="plates"{% if line and line.kind == "recipe" and dish.id == line.recipe_id %} selected{% endif %}>
-                {{ dish.name }} — v{{ dish.version }} — {{ dish.cost_per_plate }} {{ currency }}/plate
+                {{ dish.name }}, v{{ dish.version }}, {{ dish.cost_per_plate }} {{ currency }}/plate
               </option>
             {% endfor %}
           </optgroup>
@@ -237,7 +237,7 @@
             cost {{ version.cost_per_batch }} {{ currency }} per batch, {{ version.cost_per_plate }} {{ currency }} per plate ·
             margin {{ version.margin }} {{ currency }}
           </p>
-          <p class="empty">saved {{ version.created_at }} · costed at the prices in force then</p>
+          <p class="empty">saved <time datetime="{{ version.created_at | iso_time }}">{{ version.created_at | human_time }}</time> · costed at the prices in force then</p>
           <ul class="lines-list">
             {% for line in version.lines %}
               <li class="line-qty">{{ line.name }} — {{ line.quantity_per_batch }} {{ line.unit_of_measure }} per batch{% if line.kind == "recipe" %} (nested dish, v{{ line.sub_recipe_version }}){% endif %}</li>

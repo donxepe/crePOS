@@ -48,6 +48,7 @@ server (FR-004); the edit writes no movement and moves no stock (INV-1).
 Isolation (Principle III): every test gets its own database in `tmp_path`.
 """
 
+import itertools
 import re
 from decimal import Decimal
 
@@ -56,6 +57,7 @@ from fastapi.testclient import TestClient
 
 from app.cli import init_database
 from app.main import create_app
+from app.ui.display import human_time, movement_label
 
 BASE_URL = "http://testserver"  # TestClient's own host: the Origin the guard accepts
 ORIGIN = {"Origin": BASE_URL}
@@ -183,7 +185,7 @@ def test_a_kitchen_with_no_ingredients_says_so_instead_of_rendering_an_empty_tab
 INPUT_RE = re.compile(r'<input name="([a-z_]+)"', re.DOTALL)
 MOVEMENT_RE = re.compile(r'<li class="movement" data-movement-id="(\d+)" data-type="([A-Z_]+)">(.*?)</li>', re.DOTALL)
 SPANS = re.compile(r'<span class="([a-z-]+)">(.*?)</span>', re.DOTALL)
-TIME_RE = re.compile(r'<time class="movement-time">(.*?)</time>')
+TIME_RE = re.compile(r'<time class="movement-time"[^>]*>(.*?)</time>')
 
 # The global log (feature 007): one `<details>` after `<h2>Movement log</h2>` holding
 # the page's single `ol.history` (contracts/pages.md §4). The ingredient name is a
@@ -222,7 +224,9 @@ def _log(page: str) -> list[dict[str, object]]:
     for movement_id, movement_type, movement in MOVEMENT_RE.findall(history.group(1)):
         fields = {name.removeprefix("movement-"): text.strip() for name, text in SPANS.findall(movement)}
         fields["id"] = int(movement_id)
-        fields["type"] = movement_type
+        # The span carries the kitchen's words (theme critique F5); the
+        # data-type attribute stays the machine hook. The parser keeps both.
+        fields["type_attr"] = movement_type
         fields["time"] = TIME_RE.search(movement).group(1).strip()
         item = ITEM_RE.search(movement)
         assert item, f"movement {movement_id} must name its ingredient (FR-001)"
@@ -306,9 +310,12 @@ def test_a_recorded_movement_is_printed_with_the_exact_stored_quantity_user_and_
         assert printed_line["quantity"] == f"{api_row['quantity_signed']} kg", (
             f"movement {api_row['id']}: page prints {printed_line['quantity']!r}, API {api_row['quantity_signed']!r}"
         )
-        assert printed_line["type"] == api_row["type"]
+        assert printed_line["type"] == movement_label(api_row["type"]), "the log names the kind in kitchen words"
+        assert printed_line["type_attr"] == api_row["type"], "the machine hook stays the stored name"
         assert printed_line["user"] == api_row["user"]["display_name"], "FR-003 attribution is on the page"
-        assert printed_line["time"] == api_row["created_at"], "the timestamp is the stored one, offset and all"
+        assert printed_line["time"] == human_time(api_row["created_at"]), (
+            "the page prints the stored time in kitchen form: minute precision, zone named"
+        )
         if api_row["source_ref"]:
             assert api_row["source_ref"] in printed_line["ref"]
     assert api_rows[0]["type"] == "CORRECTION" and printed[0]["quantity"] == "-0.250 kg"
@@ -388,12 +395,15 @@ def test_the_global_log_prints_every_movement_once_newest_first_with_full_fields
         assert line["item_href"] == row["ingredient_href"], (
             f"movement {row['id']}: the ingredient name must link to its details page (R6)"
         )
-        assert line["type"] == row["type"]
+        assert line["type"] == movement_label(row["type"])
+        assert line["type_attr"] == row["type"], "the machine hook stays the stored name"
         assert line["quantity"] == f"{row['display_quantity_signed']} {row['display_unit']}", (
             f"movement {row['id']}: signed quantity with unit"
         )
         assert line["user"] == row["user"]["display_name"], f"movement {row['id']}: who recorded it (FR-003)"
-        assert line["time"] == row["created_at"], f"movement {row['id']}: the stored timestamp"
+        assert line["time"] == human_time(row["created_at"]), (
+            f"movement {row['id']}: the stored time in kitchen form"
+        )
         if row["price_unknown"]:
             assert line["cost"] == "no price recorded", f"movement {row['id']}: unpriced entries say so"
         else:
@@ -985,3 +995,32 @@ def test_the_collapsed_log_holds_its_history_in_the_markup_for_expand_and_collap
     assert movement_id in {int(move_id) for move_id, _, _ in printed}, (
         "the recorded movement must sit in the collapsed log's DOM so expanding reveals it"
     )
+
+
+# --- ui-display-language task 1.1 (F9): the heading levels run unbroken ---
+
+HEADING_RE = re.compile(r"<h([1-6])[^>]*>(.*?)</h\1>", re.DOTALL)
+
+
+def _headings(page: str) -> list[tuple[int, str]]:
+    """The page's headings as `(level, text)` pairs in document order."""
+    return [(int(level), TAG_RE.sub("", text).strip()) for level, text in HEADING_RE.findall(page)]
+
+
+def test_the_stock_page_headings_run_in_unbroken_level_order(session: TestClient):
+    """F9: the stock page's headings must never skip a level.
+
+    The page opens at h1 "Stock overview"; the add-ingredient form, the
+    movement card and the movement log are its sections and open at h2. The
+    form used to open at h3 — an h1 → h3 skip that reads as a missing level
+    to assistive technology and to any outline reader.
+    """
+    headings = _headings(session.get("/stock").text)
+    assert headings == [
+        (1, "Stock overview"),
+        (2, "Add an ingredient"),
+        (2, "Record a movement"),
+        (2, "Movement log"),
+    ], f"the rendered heading levels are not the pinned sequence: {headings}"
+    for (prev_level, _), (level, text) in itertools.pairwise(headings):
+        assert level <= prev_level + 1, f"heading skip: h{prev_level} followed by h{level} ({text!r})"

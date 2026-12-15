@@ -78,6 +78,13 @@
  *    — the endpoint refuses a string there. After a write the page reloads and
  *    re-reads the categories from the database (FR-012).
  *
+ * 11. Local times (theme critique F5). The server prints every timestamp as UTC
+ *    at minute precision so the ledger's zone is always named and the no-JS page
+ *    stays truthful; a browser that can do better re-prints each `<time
+ *    datetime>` in the reader's own zone at the same precision, because the
+ *    tablet on the kitchen wall reads the kitchen's clock. Anything unparseable
+ *    keeps the server text.
+ *
  * Markup hooks this script looks for (all of them existing contract hooks, §4;
  * `#stock-filter` and `#page-status` are the names `base.html` and `stock.html` use):
  *   - `form.movement-picker` (stock): one card, an `.ingredient-picker` with no
@@ -1048,6 +1055,27 @@
   for (const button of document.querySelectorAll("button[data-print]")) {
     button.addEventListener("click", () => window.print());
   }
+
+  // Local times (critique F5): upgrade each server-printed UTC timestamp to the
+  // reader's own zone at minute precision. The server text stays the no-JS
+  // truth; this only changes what the eyes get, and skips what it cannot parse.
+  function localTimes() {
+    const format = new Intl.DateTimeFormat(undefined, {
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+      timeZoneName: "short",
+    });
+    for (const node of document.querySelectorAll("time[datetime]")) {
+      const stamp = new Date(node.getAttribute("datetime"));
+      if (Number.isNaN(stamp.getTime())) continue;
+      node.textContent = format.format(stamp);
+    }
+  }
+  localTimes();
 
   // Micro-feedback: flash the row/item a successful write just changed, after the
   // reload that re-read the figures from the database.

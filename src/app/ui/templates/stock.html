@@ -58,7 +58,10 @@
      which creates the ingredient and its balance row at 0.000. Rendered whether or
      not there are items yet, so the empty state has somewhere to point. #}
   <form class="new-ingredient" action="/api/ingredients" method="post">
-    <h3>Add an ingredient</h3>
+    {# F9 (ui-display-language): the page's headings run in unbroken level
+       order — h1 "Stock overview", then this form's h2 like the movement
+       card and the movement log below. It used to open at h3, skipping h2. #}
+    <h2>Add an ingredient</h2>
     <div class="new-ingredient-fields">
       <label>Name<input name="name" type="text" required></label>
       <label>Unit
@@ -84,7 +87,7 @@
     {# Presentation only, like the name filter above: no `name` attribute, so it is
        never part of a write path — app.js only toggles `hidden` on the balance rows
        (research R11). #}
-    <label>
+    <label class="check">
       <input id="low-stock-only" type="checkbox"> Show only low stock
     </label>
 
@@ -179,11 +182,11 @@
           {% for move in movements %}
             <li class="movement" data-movement-id="{{ move.id }}" data-type="{{ move.type }}">
               <span class="movement-item"><a href="/ingredients/{{ move.ingredient_id }}">{{ move.name }}</a></span>
-              <span class="movement-type">{{ move.type }}</span>
+              <span class="movement-type">{{ move.type | movement_label }}</span>
               <span class="movement-quantity">{{ move.display_quantity_signed }} {{ move.display_unit }}</span>
               <span class="movement-cost">{% if move.price_unknown %}no price recorded{% else %}{{ move.unit_cost }} {{ currency }} at entry{% endif %}</span>
               <span class="movement-user">{{ move.user.display_name }}</span>
-              <time class="movement-time">{{ move.created_at }}</time>
+              <time class="movement-time" datetime="{{ move.created_at | iso_time }}">{{ move.created_at | human_time }}</time>
               {% if move.source_ref %}<span class="movement-ref">{{ move.source_ref }}</span>{% endif %}
             </li>
           {% endfor %}

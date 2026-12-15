@@ -16,6 +16,7 @@ Config comes from the environment, so the same factory serves the CLI
 | `CREPOS_BASE_URL` | the URL staff use; also the Origin the guard accepts (R7) |
 | `CREPOS_CURRENCY` | the one currency, fixed at setup |
 | `CREPOS_SECRET_KEY` | signs the session cookie |
+| `CREPOS_BACKUP_DIR` | optional: where automatic backups write their snapshots; unset keeps backups off, set must exist and be writable |
 
 `api/ingredients.py` (T020), `api/recipes.py` (T029), `api/prices.py` (T042),
 `api/production.py` (T036) and `api/sales.py` (feature 005) mount here, as does
@@ -64,6 +65,14 @@ from app.services.stock import list_stock
 from app.services.summaries import stock_valuation
 from app.ui.catalog import create_catalog_ui_router
 from app.ui.categories import create_categories_ui_router
+from app.ui.display import (
+    channel_label,
+    human_time,
+    iso_time,
+    movement_label,
+    payment_label,
+    status_label,
+)
 from app.ui.layout import add_page_auth, render_page
 from app.ui.orders import create_orders_ui_router
 from app.ui.production import create_production_ui_router
@@ -96,6 +105,10 @@ class AppConfig:
     base_url: str
     currency: str
     secret_key: str
+    # `None` is the shipped truth of an unconfigured kitchen: automatic backups
+    # are off. Set, it is validated at startup (002-db-backup quickstart), so
+    # the dashboard can state the configuration without re-checking anything.
+    backup_dir: Path | None = None
 
 
 def _currency(value: str) -> str:
@@ -119,6 +132,23 @@ def _base_url(value: str) -> str:
     return value
 
 
+def _backup_dir(value: str) -> Path:
+    path = Path(value.strip())
+    if not path.is_dir():
+        raise ValueError(
+            f"CREPOS_BACKUP_DIR={value!r} is not an existing directory: automatic database backups "
+            "write their snapshots there — create the directory (e.g. mkdir -p /backups/crepos) or "
+            "leave CREPOS_BACKUP_DIR unset and backups stay off"
+        )
+    if not os.access(path, os.W_OK):
+        raise ValueError(
+            f"CREPOS_BACKUP_DIR={value!r} is not writable: automatic backups must be able to write "
+            "their snapshots there — fix the directory's permissions, or leave CREPOS_BACKUP_DIR "
+            "unset and backups stay off"
+        )
+    return path
+
+
 def load_config(env: Mapping[str, str] | None = None) -> AppConfig:
     """Read and validate the environment, failing fast with what, where and how to fix it."""
     source = os.environ if env is None else env
@@ -138,11 +168,14 @@ def load_config(env: Mapping[str, str] | None = None) -> AppConfig:
             "string (keep it out of version control) or crePOS cannot log anyone in"
         )
 
+    backup_dir_value = source.get("CREPOS_BACKUP_DIR", "").strip()
+
     return AppConfig(
         db_path=Path(source.get("CREPOS_DB", DEFAULT_DB_PATH)),
         base_url=base_url,
         currency=_currency(source.get("CREPOS_CURRENCY", "")),
         secret_key=secret_key,
+        backup_dir=_backup_dir(backup_dir_value) if backup_dir_value else None,
     )
 
 
@@ -220,6 +253,15 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
     app.state.session_factory = session_factory(engine)
     app.state.auth = AuthConfig(base_url=config.base_url, secret_key=config.secret_key)
     app.state.templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+    # The pages print the kitchen's language, not the stored enums and machine
+    # timestamps (theme critique F5): the render-side helpers are Jinja filters
+    # so every template reaches them through the one env.
+    app.state.templates.env.filters["human_time"] = human_time
+    app.state.templates.env.filters["iso_time"] = iso_time
+    app.state.templates.env.filters["channel_label"] = channel_label
+    app.state.templates.env.filters["status_label"] = status_label
+    app.state.templates.env.filters["movement_label"] = movement_label
+    app.state.templates.env.filters["payment_label"] = payment_label
 
     add_origin_guard(app, app.state.auth)
     register_error_handlers(app)
@@ -273,6 +315,10 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
                 "total_items": len(rows),
                 "stock_value": format_cents(valuation.total_cents),
                 "unpriced_count": sum(1 for row in valuation.rows if row["price_unknown"]),
+                # F7 / ui-display-language: the backup section states whether
+                # automatic backups are configured now — the startup config's
+                # own truth, never a promise of a future feature.
+                "backup_configured": config.backup_dir is not None,
             },
         )
 

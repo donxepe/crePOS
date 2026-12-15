@@ -31,6 +31,8 @@ import re
 
 from fastapi.testclient import TestClient
 
+from app.ui.display import payment_label
+
 BASE_URL = "http://testserver"
 ORIGIN = {"Origin": BASE_URL}
 HTML_ACCEPT = {"Accept": "text/html"}
@@ -135,7 +137,9 @@ class TestSaleStory:
         assert f'data-sale-id="{sale["id"]}"' in page
         assert f'href="/sales/{sale["id"]}/ticket"' in page
         assert sale["total"] in page
-        assert sale["payment_method"] in page
+        # ui-display-language: the page names the payment method in kitchen words;
+        # the stored enum stays the API's, never the page's language.
+        assert payment_label(sale["payment_method"]) in page
         # The page records nothing: an order is built and settled on /orders (D9).
         assert 'action="/api/' not in page
         assert 'href="/orders"' in page

@@ -373,7 +373,7 @@ def test_the_editor_offers_dishes_in_the_same_picker_as_ingredients(session: Tes
     page = session.get("/recipes").text
     assert "Ingredients" in page and "Recipes (a dish this recipe is built on)" in page
     assert '<optgroup label="Recipes (a dish this recipe is built on)" data-kind="recipe">' in page
-    assert "Crepa base — v1 — 0.19 EUR/plate" in page, "the picker prints what one plate of the nested dish costs"
+    assert "Crepa base, v1, 0.19 EUR/plate" in page, "the picker prints what one plate of the nested dish costs"
 
 
 def test_the_editor_prints_a_nested_line_as_a_nested_line(session: TestClient):

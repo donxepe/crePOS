@@ -73,7 +73,7 @@ The pages:
 
 | page | what it is for |
 |---|---|
-| `/` | dashboard: links to the four screens (no session required; the Backup status section below the links is a placeholder — the backup feature is not wired up yet) |
+| `/` | dashboard: links to the four screens (no session required; the Backup status section below the links states whether automatic backups are configured for this kitchen; see [`backup.md`](backup.md) for the backup runbook) |
 | `/signin` | the sign-in form; every other page sends you here when you are not signed in |
 | `/stock` | balances, the low-stock badge, the add ingredient form, the record-a-movement card, and the collapsed movement log; each ingredient's name links to its details page |
 | `/ingredients/{id}` | one ingredient's details page: its full movement ledger (50 per page, with a "Load older movements" link), the balance, and the page's forms — record a price, change the display unit and edit the minimum |

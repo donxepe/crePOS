@@ -109,7 +109,7 @@
       <a href="/reports?from={{ preset.from }}&amp;to={{ preset.to }}">{{ preset.label }}</a>
     {% endfor %}
   </p>
-  <p>Window: <strong>{{ window_label }}</strong> — bounds are whole UTC days, inclusive at both ends.</p>
+  <p>Window: <strong>{{ window_label }}</strong> — the period counts whole calendar days on the server's UTC clock, inclusive at both ends.</p>
 
   <section class="period-summary" data-from="{{ from_date }}" data-to="{{ to_date }}">
     <h3>Production by dish</h3>
@@ -180,11 +180,11 @@
       <ol class="unpriced-list">
         {% for move in unpriced %}
           <li class="unpriced-movement" data-type="{{ move.type }}" data-item="{{ move.name }}">
-            <span class="movement-type">{{ move.type }}</span>
+            <span class="movement-type">{{ move.type | movement_label }}</span>
             <span class="movement-quantity">{{ move.quantity }} {{ move.unit_of_measure }}</span>
             <span class="movement-item">{{ move.name }}</span>
             <span class="badge unpriced">unpriced</span>
-            <time class="movement-time">{{ move.created_at }}</time>
+            <time class="movement-time" datetime="{{ move.created_at | iso_time }}">{{ move.created_at | human_time }}</time>
           </li>
         {% endfor %}
       </ol>

@@ -13,9 +13,9 @@
 
   {% if order %}
     <section class="order" data-order-id="{{ order.id }}">
-      <h2>Order #{{ order.id }} — {{ order.status }}</h2>
+      <h2>Order #{{ order.id }} — {{ order.status | status_label }}</h2>
       <p class="meta">
-        {{ order.channel }} · received {{ order.created_at }} by {{ order.user.display_name }} ·
+        {{ order.channel | channel_label }} · received <time datetime="{{ order.created_at | iso_time }}">{{ order.created_at | human_time }}</time> by {{ order.user.display_name }} ·
         charged <strong>{{ order.charged_total }} {{ currency }}</strong> ·
         <a href="/orders/{{ order.id }}/ticket">kitchen ticket</a>
       </p>
@@ -190,7 +190,7 @@
                 {% for method in payment_methods %}
                   <label class="payment-option">
                     <input type="radio" name="payment_method" value="{{ method }}" required{% if loop.first %} checked{% endif %}>
-                    {{ method }}
+                    {{ method | payment_label }}
                   </label>
                 {% endfor %}
               </fieldset>
@@ -220,7 +220,7 @@
             {% for channel in channels %}
               <label class="channel-option">
                 <input type="radio" name="channel" value="{{ channel }}" required>
-                {{ channel }}
+                {{ channel | channel_label }}
               </label>
             {% endfor %}
           </fieldset>

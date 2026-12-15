@@ -30,6 +30,8 @@ from typing import TypedDict
 
 from fastapi.testclient import TestClient
 
+from app.ui.display import human_time
+
 BASE_URL = "http://testserver"  # TestClient's own host: the Origin the guard accepts
 ORIGIN = {"Origin": BASE_URL}
 CREPE_NAME = "Crêpe Classique"
@@ -66,11 +68,10 @@ UNPRICED_SPAN_RE = re.compile(
     r'<span class="movement-item">([^<]+)</span>',
     re.DOTALL,
 )
-# `app.times.format_timestamp` renders the stored naive UTC with an explicit offset,
-# the same string the stock page's `<time>` element carries.
-TIME_RE = re.compile(
-    r'<time class="movement-time">(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))</time>'
-)
+# The page prints the stored time in kitchen form (`app.ui.display.human_time`);
+# the `<time>` element's `datetime` attribute carries the stored ISO-8601 for
+# machines and browsers alike.
+TIME_RE = re.compile(r'<time class="movement-time"[^>]*>([^<]+)</time>')
 
 
 class Row(TypedDict):
@@ -339,12 +340,12 @@ def test_an_unpriced_waste_row_is_unpriced_not_zero(session: TestClient):
     assert "0.00" not in "".join(waste[SALT_NAME]["cells"]), f"an unpriced item printed as a value: {waste[SALT_NAME]}"
     assert payload["waste"]["total_value"] == WASTED_BUTTER, "the salt's unknown value entered the total"
 
-    # Types are the enum names, exactly as the movement history renders them
-    # (`services/stock.py::movement_row`), not a page-local spelling.
+    # The page names the kind in kitchen words (`app.ui.display::movement_label`);
+    # the API beside it keeps the stored enum names.
     listed = [(type_, quantity, item) for type_, quantity, item in UNPRICED_SPAN_RE.findall(page)]
     assert sorted(listed) == [
-        ("CORRECTION", f"{SALT_ADDED} kg", SALT_NAME),
-        ("WASTE", f"{SALT_WASTE} kg", SALT_NAME),
+        ("Correction", f"{SALT_ADDED} kg", SALT_NAME),
+        ("Waste", f"{SALT_WASTE} kg", SALT_NAME),
     ], f"the unpriced list names {listed!r}"
     history = session.get(f"/api/ingredients/{salt_id}/movements").json()
     assert [row["type"] for row in history] == ["WASTE", "CORRECTION"], (
@@ -352,7 +353,7 @@ def test_an_unpriced_waste_row_is_unpriced_not_zero(session: TestClient):
     )
     stamped = TIME_RE.findall(page)
     assert len(stamped) == len(listed), f"an unpriced row printed without its booking time: {stamped!r}"
-    assert set(stamped) == {row["created_at"] for row in history}, (
+    assert set(stamped) == {human_time(row["created_at"]) for row in history}, (
         f"the report's unpriced rows are not the movements the ledger booked: {stamped!r}"
     )
     assert "not counted as 0" in page, "the page says the totals do not treat these rows as free"

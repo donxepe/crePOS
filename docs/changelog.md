@@ -2,6 +2,138 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## The sales page reads its payment in kitchen words, and every staff timestamp carries its hook (pre-archive closure)
+
+- Closes the two spec divergences design.md's Risks list flagged for archive
+  (ui-display-language):
+  - `/sales` printed the stored payment enum (`CASH`) on every sale heading. It
+    now renders `payment_label` — "Cash", "Card", "Transfer" — while the API
+    echo stays raw (contracts/http-api.md untouched). The two integration
+    assertions that pinned the stored form (`test_sales_ui.py`,
+    `test_sales_flow.py`) now pin the kitchen word.
+  - Four staff screens printed a kitchen timestamp with no `<time datetime>`
+    hook — the `/orders` header, the `/production` log, the `/recipes/{id}`
+    version cards and the `/sales` listing — so those instants never hydrated
+    to the reader's zone while the movement log beside them did. Each now wraps
+    as stock's movement log already does: `<time datetime="{{ … | iso_time }}">`
+    around the `human_time` text. One integration test per screen pins the hook
+    against the API's own instant (`iso_time`/`human_time` from
+    `app.ui.display`). The hydration script is unchanged — `app.js` selects
+    `time[datetime]` generically.
+- `.env.example` names `CREPOS_BACKUP_DIR` with the quickstart's value
+  (`/backups/crepos`): the compose file mounts that directory, so an operator
+  on the documented deploy path now learns the variable exists instead of the
+  dashboard saying "not configured" forever. Pinned by
+  `test_the_env_example_names_the_backup_variable`.
+- Verification: RED-first (constitution Principle II) — seven tests failed
+  against the pre-fix code (five new pins, two flipped assertions); after the
+  fix the full suite passes (1002 tests) and `ruff check src tests` is clean.
+
+## The recipes, production, stock and ingredient copy reads lean of em-dashes (1.4)
+
+- P2 fix: the impeccable detector's `em-dash-overuse` advisory fired on the
+  staff screens, but the baseline scan ran over the raw templates and so
+  over-counted: Jinja `{# … #}` comments never render, which is why catalog and
+  categories (and the bulk of stock and ingredient) came back as false
+  positives. Checked against the rendered text, the real saturation was two
+  screens — the recipes picker rendered 13 em-dashes and the production page 8,
+  at or above the advisory's saturation count of 8. The rendered copy now leans
+  on commas, colons and parentheses: the recipe picker's ingredient and
+  nested-dish options read "Flour, kg, 0.60 EUR/unit" and "Crêpe Classique, v1,
+  0.10 EUR/plate", and the production intro and deduction-preview paragraphs
+  drop their em-dashes ("…the quantities that actually left the shelf: the same
+  rows…", "…(never a whole batch rounded up)…"). Stock and ingredient already
+  rendered a single em-dash (the shared page title), so their copy is unchanged.
+  `impeccable detect` on the four rendered pages reports no em-dash findings.
+- Pinned test-first (constitution Principle II):
+  `tests/integration/test_staff_copy_emdash.py` renders the four screens and
+  pins that each stays below the advisory's saturation count — RED against the
+  pre-fix templates (`/recipes renders 13 em-dashes`), GREEN after. The two
+  picker assertions that pinned the old em-dash option labels now pin the comma
+  labels (`test_recipes_ui.py`, `test_nested_recipes_flow.py`).
+- Verification: the full suite passes (996 tests) and `ruff check src tests`
+  is clean.
+
+## The dashboard's unpriced note pluralizes its count (1.3)
+
+- F14 fix: the dashboard's unpriced note used to read "1 item(s) have no
+  price recorded, so they carry no value in that total" — a pluralization hack
+  that reads wrong at every count. Its count phrase now agrees with its count:
+  one unpriced item reads "1 item has no price recorded, so it carries no
+  value in that total"; several read "N items have no price recorded, so they
+  carry no value in that total". The guidance half of the note is unchanged
+  (ingredient-price-entry R3): it still says prices are recorded on the
+  ingredient's page and links to /stock, and the count still comes from
+  `stock_valuation`, printed verbatim.
+- Pinned test-first (constitution Principle II):
+  `tests/integration/test_app_shell.py` gains
+  `test_the_unpriced_note_pluralizes_its_count` — it renders `/` with one
+  unpriced ingredient and then two, pinning the singular form ("1 item has …,
+  so it carries …") and the plural form ("2 items have …, so they carry …"),
+  and asserting neither state carries the "item(s)" hack. The two pre-existing
+  unpriced-note tests (both scenarios have exactly one unpriced item) now pin
+  the singular wording. All three were RED against the pre-fix template and
+  are GREEN after the fix.
+- Verification: the full suite passes (995 tests) and `ruff check src tests`
+  is clean.
+
+## The dashboard's Backup status section states the shipped truth (1.2)
+
+- F7 fix: the dashboard's `#backup-status` paragraph used to promise a future
+  feature ("automatic database backups will appear here once feature 002
+  provides them"). It now states the shipped truth of the backup
+  configuration: whether automatic backups are configured now. With no
+  `CREPOS_BACKUP_DIR` set — the default — it reads "Automatic backups are not
+  configured for this kitchen — no copies of the kitchen database are being
+  taken."; with a usable `CREPOS_BACKUP_DIR` set at startup it reads
+  "Automatic backups are configured for this kitchen."
+- `CREPOS_BACKUP_DIR` joins the startup configuration (`AppConfig.backup_dir`,
+  optional; unset keeps backups off). Set, it is validated at startup: a
+  missing or unwritable directory aborts the app with an actionable message
+  naming the variable and the fix (constitution Quality Standards; the
+  variable name and the validation rule are the ones
+  `specs/002-db-backup`'s quickstart already names). The `/` route passes
+  `backup_configured` to the template; the section keeps its `id` and its one
+  paragraph (research R7, contracts/pages.md §4) so feature 002 can grow it
+  into the full backup state. The section reports the configuration state;
+  running the scheduled cycle itself stays feature 002's delivery —
+  `docs/backup.md`'s implementation checklist tracks it.
+- Pinned test-first (constitution Principle II): both states are pinned in
+  `tests/integration/test_app_shell.py` —
+  `test_the_backup_section_states_not_configured_without_a_future_promise`
+  (the default state, also pinning that no "feature …"/"will …" promise
+  remains) and
+  `test_the_backup_section_states_configured_when_the_backup_dir_is_set`
+  (the configured state) — plus the two startup-validation tests
+  (`test_an_unusable_backup_dir_fails_startup_naming_the_variable` and
+  `test_an_unwritable_backup_dir_fails_startup_naming_the_variable`). All
+  four were RED against the pre-fix code and are GREEN after the fix; the
+  pre-existing one-paragraph/no-dead-divs test passes unchanged.
+- Verification: the full suite passes (994 tests) and `ruff check src tests`
+  is clean.
+
+## The stock page's headings run in unbroken level order (1.1)
+
+- F9 fix: the stock page's "Add an ingredient" form used to open at `<h3>`
+  directly below the page's `<h1>` — a skipped level that assistive
+  technology and outline readers hear as a missing rung. It now opens at
+  `<h2>`, the same level as the "Record a movement" card and the "Movement
+  log" section below it, so the rendered headings read h1 → h2 → h2 → h2
+  with no skip. `app.css`'s row-placement rule for the form heading moves
+  from `form.new-ingredient h3` to `form.new-ingredient h2` with the
+  element; the heading otherwise takes the page's shared `h2` styling.
+- Pinned test-first (constitution Principle II):
+  `tests/integration/test_stock_overview.py` gains
+  `test_the_stock_page_headings_run_in_unbroken_level_order` — it renders
+  `/stock` and pins the exact heading sequence ((1, "Stock overview"),
+  (2, "Add an ingredient"), (2, "Record a movement"), (2, "Movement log"))
+  plus the general invariant that no heading skips a level going down. RED
+  against the pre-fix template (`(3, 'Add an ingredient') != (2, 'Add an
+  ingredient')`), GREEN after the fix.
+- Verification: the full suite passes (990 tests) and `ruff check src tests`
+  is clean; the other `/stock` readers (`test_signin_ui.py`,
+  `test_ingredient_details_ui.py`) are unaffected.
+
 ## Catalog group creation works on an upgraded kitchen (catalog-group-creation-fix)
 
 Creating a topping group now works on a kitchen whose database predates the

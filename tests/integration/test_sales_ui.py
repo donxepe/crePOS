@@ -23,7 +23,11 @@ walked along the forward path (design D2) to `handed_off`, then settled — the
 same sequence the intake screen drives.
 """
 
+import re
+
 from fastapi.testclient import TestClient
+
+from app.ui.display import human_time, iso_time, payment_label
 
 BASE_URL = "http://testserver"
 ORIGIN = {"Origin": BASE_URL}
@@ -31,6 +35,11 @@ HTML_ACCEPT = {"Accept": "text/html"}
 DEMO_LOGIN = "chef"
 DEMO_PASSWORD = "kitchen-demo-password"
 CREPE_NAME = "Crêpe Classique"
+
+# The machine hook every printed timestamp must carry (ui-display-language:
+# "Staff screens render timestamps in kitchen language" — the instant travels
+# in `datetime`, the words beside it are the kitchen's).
+TIME_HOOK_RE = re.compile(r'<time[^>]*datetime="([^"]+)"[^>]*>([^<]+)</time>')
 
 # The forward path (design D2), in order; settlement is the move to `paid`.
 FORWARD = ["received", "accepted", "fired", "ready", "handed_off", "paid", "closed"]
@@ -110,8 +119,29 @@ class TestSalesPage:
         page = response.text
         assert f'data-sale-id="{sale["id"]}"' in page
         assert sale["total"] in page  # the charged total, as the API renders it
-        assert sale["payment_method"] in page
+        # ui-display-language "Enums render as kitchen words": the sale names how
+        # the money arrived in the kitchen's words, never the stored enum.
+        assert payment_label(sale["payment_method"]) in page, (
+            f"the sale must read {payment_label(sale['payment_method'])!r}, "
+            f"not the stored {sale['payment_method']!r}"
+        )
         assert f'href="/sales/{sale["id"]}/ticket"' in page
+
+    def test_the_recorded_instant_carries_its_machine_hook(self, session):
+        """ui-display-language "Staff screens render timestamps in kitchen
+        language": the sale's recorded instant prints in kitchen form *and*
+        travels in a `<time datetime>` hook, so a reader's browser can re-print
+        it in their own zone instead of the server's UTC."""
+        sale = settled_sale(session)
+        page = session.get("/sales", headers=HTML_ACCEPT).text
+        hook = TIME_HOOK_RE.search(page)
+        assert hook is not None, "the recorded instant carries no <time datetime> hook"
+        assert hook.group(1) == iso_time(sale["created_at"]), (
+            f"the hook carries {hook.group(1)!r}, the API's instant is {sale['created_at']!r}"
+        )
+        assert hook.group(2) == human_time(sale["created_at"]), (
+            f"the text reads {hook.group(2)!r}, not the kitchen form of {sale['created_at']!r}"
+        )
 
     def test_empty_state_names_the_intake_screen(self, client, db_path):
         """A fresh kitchen has no sales: the page says so and names the one action."""

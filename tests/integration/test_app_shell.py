@@ -399,6 +399,22 @@ def test_the_landing_page_shows_the_signed_in_display_name(monkeypatch, tmp_path
     assert DEMO_DISPLAY_NAME in landing.text, "the header must show who is signed in"
 
 
+def test_the_dashboard_zero_state_points_at_the_stock_page(monkeypatch, tmp_path):
+    """ui-display-language spec "Empty stock points at the form": the landing
+    page's zero state names the screen where the first action happens — the
+    Stock page — never an API endpoint. Pin added after the PR review found
+    the copy change shipped without one."""
+    _set_config(monkeypatch, tmp_path)  # fresh database: nothing on file
+
+    with TestClient(create_app()) as client:
+        landing = client.get("/")
+    assert landing.status_code == 200
+    empty = re.search(r'<p class="empty">(.*?)</p>', landing.text)
+    assert empty is not None, "the zero-ingredient dashboard must show its empty state"
+    assert "on the Stock page" in empty.group(1), empty.group(1)
+    assert "/api/" not in empty.group(1), f"the copy must name a screen, not an endpoint: {empty.group(1)!r}"
+
+
 def test_the_low_stock_count_is_a_link_to_the_stock_page(monkeypatch, tmp_path):
     """contracts/pages.md §4 landing: "the low-stock count as a link to `/stock`"."""
     _set_config(monkeypatch, tmp_path)

@@ -40,3 +40,8 @@ Thumbs.db
 # Local mise environment files (per-environment config; may hold secrets)
 mise.local.toml
 mise.*.local.toml
+/.dsh
+
+# Local harness/tooling config and runtime state (machine-specific; one holds a session token)
+/.github/hooks/
+/.impeccable/live/

@@ -2,6 +2,68 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## The kitchen database now takes scheduled, verified backups
+
+- The `database-backup` change ships the capability the docs previously only
+  claimed: with `CREPOS_BACKUP_DIR` configured, an in-process scheduler takes
+  a backup cycle at the persisted cadence (`CREPOS_BACKUP_CADENCE`: `daily`
+  default, `hourly` accepted); boundaries missed while the app is down are
+  recorded as `missed` runs with reason `app-not-running`, and an unconfigured
+  kitchen takes no copies and says so.
+- One shared `run_cycle()` path (scheduler, `backup-now`, and
+  `python -m app.backup.cycle`) runs under an exclusive lock: an online SQLite
+  snapshot while the kitchen keeps serving writes, verified by `PRAGMA
+  integrity_check`, before/after source row counts, per-table row-count
+  comparison, and streamed SHA-256 — only a verified copy enters the manifest.
+  Retention keeps the newest 7 daily + 4 weekly + 12 monthly copies and never
+  prunes the newest local or offsite copy. State lives in atomic `state.json`
+  and append-only `runs.jsonl` beside the copies, outside `kitchen.db`.
+- With `CREPOS_OFFSITE` set, the kept set (copies plus the state records) is
+  mirrored with `rsync -a --delete` to the one fixed destination and verified
+  (local SHA-256, or remote checksum dry-run); an offsite failure leaves local
+  protection current and reports `fully_protected: false` honestly. The shipped
+  image does not carry `rsync` yet — `docs/backup.md` names this gap and the
+  fix before the mirror can be enabled.
+- The dashboard's Backup status section and the authenticated API
+  (`GET /api/backup/status`, `GET /api/backup/runs`, and
+  `PUT /api/backup/config` for the deliberate cadence change) render the real
+  derived state — healthy, behind, failed, missed, no-backup-yet,
+  not-configured, unreadable-state — with last good backup, next due, and
+  local-vs-offsite protection, server-rendered with no client computation.
+- The CLI gains the commands the restore runbook names: `backup-now` (one
+  manual cycle through the same path), `backup-status` (state records only —
+  it never opens `kitchen.db`, so it works when the database is lost), and
+  `backup-verify <file>` (the restore check: integrity, row counts against
+  the recorded reference, and the stock-reconciliation invariant, with exit
+  codes that name the previous good copy to restore). `docs/backup.md` is now
+  the shipped restore runbook built on the real commands.
+- Verification: all 104 backup tests pass — `pytest -q` over the unit,
+  integration, and contract backup suites (config, state, status, retention,
+  offsite, scheduler, snapshot/verify, cycle, restore check, API, CLI) — and
+  `scripts/smoke-test.sh` checks `GET /api/backup/status` as an authenticated
+  200 that accepts `not-configured` as a valid state.
+
+## The dashboard and docs no longer claim backups are configured
+
+- Truth correction first (database-backup tasks 1.1–1.2): the dashboard's
+  Backup status section no longer treats a configured `CREPOS_BACKUP_DIR` as
+  evidence that automatic backups run — the repository has no backup cycle —
+  and now states that automatic backups are not running for this kitchen and
+  no copies of the kitchen database are being taken.
+- `README.md`, `PRODUCT.md`, `docs/deployment-lxc.md`,
+  `docs/homelab-agent-prompt.md`, `docs/user-guide.md`, `.env.example` and
+  `docs/backup.md` no longer claim automatic backups are configured or
+  running. `docs/backup.md` is an interim runbook: the offsite `rsync` timer
+  and the nonexistent `backup-verify` instruction are removed, and the only
+  safe interim recovery point is a manual online `sqlite3 .backup` copy.
+- Governance: `openspec/config.yaml` now records `specs/002-db-backup` as the
+  frozen drafted design reference owned by the `database-backup` change, not
+  as already-implemented history.
+- Verification: `pytest -q tests/integration/test_app_shell.py
+  tests/integration/test_ui_feedback.py` passes — a configured backup
+  directory no longer reads as running backups, and the env example no longer
+  promises that setting it "can configure automatic backups".
+
 ## The staff screens gain interaction depth, and the order intake reads its lifecycle as a heat-coded chip
 
 - The visual polish pass lands the interaction states the screens were

@@ -7,7 +7,7 @@ database; the outputs quoted are the ones the app actually produced.
 Feature spec: [`specs/001-dark-kitchen-management/spec.md`](../specs/001-dark-kitchen-management/spec.md) ·
 API contract: [`contracts/http-api.md`](../specs/001-dark-kitchen-management/contracts/http-api.md) ·
 Data rules: [`data-model.md`](../specs/001-dark-kitchen-management/data-model.md) ·
-Runbook for the database file: [`backup.md`](backup.md)
+Runbook for the database file: [`backup.md`](backup.md) (the shipped restore runbook)
 
 Contents: [Run it](#1-run-it) · [Log in](#2-log-in) · [Stock](#3-stock) ·
 [Recipes](#4-recipes) · [The topping catalog](#5-the-topping-catalog) ·
@@ -69,11 +69,19 @@ missing and how to fix it. `CREPOS_DB` is optional and defaults to `kitchen.db`:
 A bad path fails just as loudly: `database path /nope/dir/x.db is not usable:
 /nope/dir is not a directory; create it or point --db at an existing one`.
 
+Backups are optional and off by default. When `CREPOS_BACKUP_DIR` is set, the
+app runs a scheduled snapshot cycle — verified before a copy counts, kept under
+a 7-daily/4-weekly/12-monthly retention — at `CREPOS_BACKUP_CADENCE`
+(`daily` default, `hourly`), and can mirror to one fixed rsync destination via
+`CREPOS_OFFSITE`. The directory must exist and be writable at startup, and an
+offsite destination requires `rsync` on the container's PATH; see
+[`backup.md`](backup.md) for the full runbook.
+
 The pages:
 
 | page | what it is for |
 |---|---|
-| `/` | dashboard: links to the four screens (no session required; the Backup status section below the links states whether automatic backups are configured for this kitchen; see [`backup.md`](backup.md) for the backup runbook) |
+| `/` | dashboard: links to the four screens (no session required; the Backup status section below the links shows the kitchen's real backup state — last good backup, next due, any failed/missed flag, and local-versus-offsite protection — or states that backups are not configured; see [`backup.md`](backup.md) for the restore runbook) |
 | `/signin` | the sign-in form; every other page sends you here when you are not signed in |
 | `/stock` | balances, the low-stock badge, the add ingredient form, the record-a-movement card, and the collapsed movement log; each ingredient's name links to its details page |
 | `/ingredients/{id}` | one ingredient's details page: its full movement ledger (50 per page, with a "Load older movements" link), the balance, and the page's forms — record a price, change the display unit and edit the minimum |
@@ -1351,6 +1359,9 @@ the entry list read exactly the same before and after.
 | GET | `/api/sales?from&to` | the sales list, newest first, in a UTC window |
 | GET | `/api/sales/{id}` | one recorded sale |
 | GET | `/api/summaries/period?from&to` | the period report |
+| GET | `/api/backup/status` | the derived backup status — state, last good backup, next due, flag, protection; signed-in |
+| GET | `/api/backup/runs?limit=20` | recent backup run records, newest first; signed-in |
+| PUT | `/api/backup/config` | the deliberate cadence change (`{cadence: daily\|hourly}`); Origin guard, recomputes `next_due` |
 
 The six pages (`/stock`, `/recipes`, `/production`, `/orders`, `/sales`, `/reports`) read the
 same endpoints, and every control on the catalog and categories screens posts to the same manager

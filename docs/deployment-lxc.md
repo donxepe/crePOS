@@ -2,8 +2,10 @@
 
 The container shape is fixed by `002-db-backup` research R1: one uvicorn
 process, one SQLite file, config from the environment. The volume layout is
-fixed by `docs/backup.md`: `/data` holds `kitchen.db`, `/backups/crepos` holds
-the app's own online snapshots.
+fixed by `docs/backup.md`: `/data` holds `kitchen.db`, and `/backups/crepos` is
+the database-backup directory — when `CREPOS_BACKUP_DIR` is set, the app writes
+its verified snapshots plus `state.json` and `runs.jsonl` there (see the
+`docs/backup.md` runbook); the mount is in place and owned by uid 1000.
 
 ## 1. Create the LXC
 
@@ -55,6 +57,10 @@ chown -R 1000:1000 data backups   # the image runs as uid 1000
 requests whose `Origin` doesn't match it, so if you front it with a reverse
 proxy at `https://kitchen.example.com`, that is what must go in the env.
 
+Backups are optional: set `CREPOS_BACKUP_DIR` in `.env` (plus
+`CREPOS_BACKUP_CADENCE` and `CREPOS_OFFSITE` as needed) to enable the
+automatic verified snapshot cycle — see §6 and `docs/backup.md`.
+
 ## 4. First run: schema, admin account, optional demo data
 
 Once the release pipeline has published an image, you can skip the local
@@ -101,13 +107,24 @@ URL. Websockets aren't used, so no special proxy config is needed.
 
 ## 6. Backups
 
-The app snapshots itself online into `/backups/crepos` (see `docs/backup.md`);
-your job is only to ship those copies off-box:
+With `CREPOS_BACKUP_DIR` set, the app takes scheduled online snapshots of
+`kitchen.db` into `/backups/crepos` — each verified (integrity check, row-count
+comparison, streamed SHA-256) before it counts, kept under a 7-daily/4-weekly/
+12-monthly retention, and mirrored to the one fixed `CREPOS_OFFSITE`
+destination when that is configured. `docs/backup.md` is the runbook: the cycle
+details, the configuration, the `backup-now` / `backup-status` / `backup-verify`
+commands, and the restore procedure.
 
-```bash
-# systemd timer inside the LXC, or cron
-rsync -a --delete /opt/crepos/backups/crepos/ other-box@other.tail.net:/var/backups/crepos/
-```
+- Verify the cycle after the first start: `podman exec crepos python -m app.cli
+  backup-status` (it reads only the state records beside the copies, never the
+  database).
+- Offsite mirroring runs `rsync` inside the app container; the shipped image
+  does not carry it — install `rsync` into the image before setting
+  `CREPOS_OFFSITE`, or startup refuses naming the variable. Do not install a
+  separate host `rsync` timer: the app owns the mirror and a second path would
+  diverge from it.
+- Run one supervised restore drill from the offsite copy per quarter and record
+  it in `docs/backup.md`.
 
 Proxmox snapshots of the LXC are box-loss insurance only — they do not meet
 the RPO in `docs/backup.md`.
@@ -141,7 +158,10 @@ timer that runs this hourly.
   `scripts/smoke-test.sh`; nested shell quoting is the usual culprit.
 - **serve refuses to start** — it names the missing variable and the fix; set
   `CREPOS_BASE_URL`, `CREPOS_SECRET_KEY` and `CREPOS_CURRENCY` (3-letter ISO
-  code, required — there is no default).
+  code, required — there is no default). With `CREPOS_BACKUP_DIR` set, it must
+  be an existing writable directory, `CREPOS_BACKUP_CADENCE` must be `daily` or
+  `hourly`, and `CREPOS_OFFSITE` requires `rsync` on the container's PATH —
+  each failure names the variable and the fix.
 - **healthcheck unhealthy** — the image healthcheck and the port map both
   assume 8000; if you set a different port in `CREPOS_BASE_URL`, change the
   mapping to match.

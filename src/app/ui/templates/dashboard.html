@@ -62,14 +62,47 @@
 
   <section id="backup-status">
     <h2>Backup status</h2>
-    {# F7 / ui-display-language spec "Backup section states the shipped truth":
-       the paragraph states whether automatic backups are configured now — the
-       startup config's truth, never a promise of a future feature. The `id`
-       stays so feature 002 can replace the paragraph with the full backup
-       state (research R7). #}
-    {% if backup_configured %}
-      <p>Automatic backups are configured for this kitchen.</p>
+    {# database-backup task 5.4: the shared status derivation — the same
+       `derive_status` object `GET /api/backup/status` serves, so page and JSON
+       cannot disagree — rendered server-side with distinct copy per state
+       (design §"Status derivation and surfaces"). Timestamps print through the
+       display filters; no script and no client computation fills the section
+       (research R7). #}
+    {% if backup_status.state == "healthy" %}
+      <p>
+        Last good backup: <time datetime="{{ backup_status.last_good_backup.created_at | iso_time }}">{{ backup_status.last_good_backup.created_at | human_time }}</time>
+        · next due: <time datetime="{{ backup_status.next_due | iso_time }}">{{ backup_status.next_due | human_time }}</time>
+        · local copy current{% if backup_status.protection.offsite %}, offsite mirror current — fully protected{% else %}; no offsite mirror is recorded for this kitchen — not fully protected{% endif %}.
+      </p>
+    {% elif backup_status.state == "no-backup-yet" %}
+      <p>
+        No good backup exists yet — no verified copy of the kitchen database has been recorded.
+        Next due: <time datetime="{{ backup_status.next_due | iso_time }}">{{ backup_status.next_due | human_time }}</time>.
+      </p>
+    {% elif backup_status.state == "failed" or backup_status.state == "missed" %}
+      <p>
+        The last scheduled run was {{ backup_status.state }}{% if backup_status.flag %}: {{ backup_status.flag.reason or "no reason recorded" }} (planned {{ backup_status.flag.since | human_time }}){% endif %}.
+        {% if backup_status.last_good_backup %}
+          Last good backup: <time datetime="{{ backup_status.last_good_backup.created_at | iso_time }}">{{ backup_status.last_good_backup.created_at | human_time }}</time>.
+        {% else %}
+          No good backup exists yet.
+        {% endif %}
+      </p>
+    {% elif backup_status.state == "behind" %}
+      <p>
+        Last good backup: <time datetime="{{ backup_status.last_good_backup.created_at | iso_time }}">{{ backup_status.last_good_backup.created_at | human_time }}</time>
+        · next due: <time datetime="{{ backup_status.next_due | iso_time }}">{{ backup_status.next_due | human_time }}</time>
+        · behind: {{ backup_status.flag.reason or ("the last good backup is older than the " ~ backup_status.cadence ~ " cadence") }}{% if backup_status.protection.offsite %} — offsite mirror is {{ backup_status.protection.offsite.status }}{% endif %}.
+        Not fully protected.
+      </p>
+    {% elif backup_status.state == "unreadable-state" %}
+      <p>
+        The backup status is unreadable — the recorded state cannot be read: {{ backup_status.reason }}.
+        Nothing is claimed about this kitchen's backups until the state can be read.
+      </p>
     {% else %}
+      {# not-configured: the shipped truth for a kitchen without a backup
+         directory — never a future promise, never the build system. #}
       <p>Automatic backups are not configured for this kitchen — no copies of the kitchen database are being taken.</p>
     {% endif %}
   </section>

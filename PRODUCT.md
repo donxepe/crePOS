@@ -40,7 +40,7 @@ Remote order fidelity is the core mechanism. A generic POS records terminal sale
 - Ingredient stock with a movement log, nested recipes, immutable recipe versions, and exact costing down to the cent.
 - Production runs deduct ingredients (including modifier extras) and print kitchen tickets carrying each line's selections.
 - Settlement writes the sale with the channel's payment method; settled-sale records, summaries, and cost reports.
-- Session auth with roles (clerk / manager), the app's own online backup snapshots, and a smoke test that probes a live deployment.
+- Session auth with roles (clerk / manager), scheduled verified database backups with retention, an optional fixed offsite mirror, backup status on the dashboard/API/CLI, a built-in restore check, and a smoke test that probes a live deployment.
 
 **Constraints:**
 - **Test-first, spec-driven:** behavior lands behind a failing test first; every bug fix carries a regression test; 500+ tests across unit, integration, and contract suites.

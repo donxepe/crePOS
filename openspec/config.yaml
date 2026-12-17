@@ -2,8 +2,12 @@ schema: spec-driven
 
 context: |
   Governance: docs/constitution.md is the crePOS constitution — artifacts must not
-  violate it. openspec/specs/ holds the living spec truth; specs/001-* … specs/008-*
-  are frozen Spec Kit history (already implemented) — never revise them.
+  violate it. openspec/specs/ holds the living spec truth. The numbered specs/
+  directories (001, 003, 005, 006, 007, 008 — there is no 004) are frozen Spec
+  Kit history of shipped features — never revise them. Exception:
+  specs/002-db-backup is a frozen *drafted design* reference (the feature is
+  not implemented) owned by openspec/changes/database-backup, which delivers
+  the capability and never revises the draft.
 
 # Per-artifact rules (optional)
 # Add custom rules for specific artifacts.

@@ -16,12 +16,12 @@ Config comes from the environment, so the same factory serves the CLI
 | `CREPOS_BASE_URL` | the URL staff use; also the Origin the guard accepts (R7) |
 | `CREPOS_CURRENCY` | the one currency, fixed at setup |
 | `CREPOS_SECRET_KEY` | signs the session cookie |
-| `CREPOS_BACKUP_DIR` | optional: where automatic backups write their snapshots; unset keeps backups off, set must exist and be writable |
+| `CREPOS_BACKUP_DIR` | optional: where automatic backups write their snapshots; unset keeps backups off — when set, `app.backup.config` validates the directory, `CREPOS_BACKUP_CADENCE`, and `CREPOS_OFFSITE` fail-fast at startup |
 
 `api/ingredients.py` (T020), `api/recipes.py` (T029), `api/prices.py` (T042),
 `api/production.py` (T036) and `api/sales.py` (feature 005) mount here, as does
-the period report (`api/summaries.py`, T045); `api/backup.py` mounts as its task
-lands. Server-rendered
+the period report (`api/summaries.py`, T045) and the backup status/runs/config
+surface (`api/backup.py`, database-backup task 5.2). Server-rendered
 pages mount as routers too:
 `ui/signin.py` (T008) adds `GET /signin`,
 `ui/stock.py` (T023) adds `GET /stock`, `ui/recipes.py` (T030) adds
@@ -36,6 +36,7 @@ import os
 from collections.abc import Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
 from urllib.parse import urlparse
@@ -48,6 +49,7 @@ from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.staticfiles import StaticFiles
 
+from app.api.backup import create_backup_router
 from app.api.categories import create_categories_router
 from app.api.ingredients import create_ingredients_router
 from app.api.modifiers import create_modifiers_router
@@ -58,6 +60,9 @@ from app.api.recipes import create_recipes_router
 from app.api.sales import create_sales_router
 from app.api.summaries import create_summaries_router
 from app.auth import AuthConfig, add_origin_guard, create_auth_router, get_session
+from app.backup.config import BackupConfig
+from app.backup.scheduler import start_scheduler
+from app.backup.status import derive_status
 from app.db import build_engine, session_factory
 from app.errors import DomainError, envelope
 from app.models import create_schema
@@ -106,9 +111,10 @@ class AppConfig:
     currency: str
     secret_key: str
     # `None` is the shipped truth of an unconfigured kitchen: automatic backups
-    # are off. Set, it is validated at startup (002-db-backup quickstart), so
-    # the dashboard can state the configuration without re-checking anything.
-    backup_dir: Path | None = None
+    # are off. Set, it is a validated `BackupConfig` (`app.backup.config` fails
+    # fast at startup on an unusable directory, cadence, or offsite destination,
+    # 002-db-backup quickstart), so downstream code never re-checks the env.
+    backup: BackupConfig | None = None
 
 
 def _currency(value: str) -> str:
@@ -132,23 +138,6 @@ def _base_url(value: str) -> str:
     return value
 
 
-def _backup_dir(value: str) -> Path:
-    path = Path(value.strip())
-    if not path.is_dir():
-        raise ValueError(
-            f"CREPOS_BACKUP_DIR={value!r} is not an existing directory: automatic database backups "
-            "write their snapshots there — create the directory (e.g. mkdir -p /backups/crepos) or "
-            "leave CREPOS_BACKUP_DIR unset and backups stay off"
-        )
-    if not os.access(path, os.W_OK):
-        raise ValueError(
-            f"CREPOS_BACKUP_DIR={value!r} is not writable: automatic backups must be able to write "
-            "their snapshots there — fix the directory's permissions, or leave CREPOS_BACKUP_DIR "
-            "unset and backups stay off"
-        )
-    return path
-
-
 def load_config(env: Mapping[str, str] | None = None) -> AppConfig:
     """Read and validate the environment, failing fast with what, where and how to fix it."""
     source = os.environ if env is None else env
@@ -168,14 +157,12 @@ def load_config(env: Mapping[str, str] | None = None) -> AppConfig:
             "string (keep it out of version control) or crePOS cannot log anyone in"
         )
 
-    backup_dir_value = source.get("CREPOS_BACKUP_DIR", "").strip()
-
     return AppConfig(
         db_path=Path(source.get("CREPOS_DB", DEFAULT_DB_PATH)),
         base_url=base_url,
         currency=_currency(source.get("CREPOS_CURRENCY", "")),
         secret_key=secret_key,
-        backup_dir=_backup_dir(backup_dir_value) if backup_dir_value else None,
+        backup=BackupConfig.from_env(source),
     )
 
 
@@ -238,18 +225,33 @@ def register_error_handlers(app: FastAPI) -> None:
 
 
 def create_app(config: AppConfig | None = None) -> FastAPI:
-    """Build the app for one kitchen, or fail with an actionable config error."""
+    """Build the app for one kitchen, or fail with an actionable config error.
+
+    When `config.backup` is present, the lifespan starts the in-process backup
+    scheduler (`app.backup.scheduler`): it computes due times from the persisted
+    `state.json`, records boundaries missed while the app was down, and spawns
+    `python -m app.backup.cycle`; it stops cleanly on shutdown and is exposed as
+    `app.state.backup_scheduler` so the config API can wake it on a cadence
+    change (database-backup task 5.2). Disabled backups start nothing."""
     config = config or load_config()
     engine = build_engine(config.db_path)  # names the unusable path and the fix
     create_schema(engine)  # a fresh database is usable without `cli init`
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
+        # Backups run only when `AppConfig.backup` is present: `start_scheduler`
+        # returns None for a disabled kitchen and never writes state. The
+        # scheduler object (None when disabled) is the wake event the cadence
+        # change API interrupts.
+        app.state.backup_scheduler = start_scheduler(config.backup, config.db_path)
         yield
+        if app.state.backup_scheduler is not None:
+            app.state.backup_scheduler.stop()
         engine.dispose()
 
     app = FastAPI(title="crePOS", lifespan=lifespan)
     app.state.config = config
+    app.state.backup_scheduler = None
     app.state.session_factory = session_factory(engine)
     app.state.auth = AuthConfig(base_url=config.base_url, secret_key=config.secret_key)
     app.state.templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
@@ -280,6 +282,7 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
     app.include_router(create_orders_router())
     app.include_router(create_sales_router())
     app.include_router(create_summaries_router())
+    app.include_router(create_backup_router(config.backup))
     app.include_router(create_stock_router())
     app.include_router(create_recipes_ui_router())
     app.include_router(create_production_ui_router())
@@ -306,6 +309,12 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
         # in force now and the items with no price recorded. Printed verbatim, so
         # the landing number cannot disagree with the report (SC-002, FR-012).
         valuation = stock_valuation(session)
+        # database-backup task 5.4: the backup section renders the same derived
+        # object the status API serves — `derive_status` reads only the state
+        # files beside the copies, never `kitchen.db` — so page and JSON cannot
+        # disagree (design §"Status derivation and surfaces"). The template
+        # prints the states verbatim; nothing here computes a status client-side.
+        backup_status = derive_status(config.backup, datetime.now(UTC))
         return render_page(
             request,
             "dashboard.html",
@@ -315,10 +324,7 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
                 "total_items": len(rows),
                 "stock_value": format_cents(valuation.total_cents),
                 "unpriced_count": sum(1 for row in valuation.rows if row["price_unknown"]),
-                # F7 / ui-display-language: the backup section states whether
-                # automatic backups are configured now — the startup config's
-                # own truth, never a promise of a future feature.
-                "backup_configured": config.backup_dir is not None,
+                "backup_status": backup_status,
             },
         )
 

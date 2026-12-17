@@ -40,8 +40,9 @@ meaningful integration coverage, clean cutovers, CI on every merge.
 - **Sales & reports** — settlement writes the sale with the channel's payment
   method; settled-sale records, summaries, and cost reports.
 - **Operations** — session auth with roles, a responsive UI sized for kitchen
-  tablets, the app's own online backup snapshots, and a smoke test that probes
-  a live deployment.
+  tablets, scheduled verified database backups with retention, an optional
+  offsite mirror, status API/CLI, and a restore check (`docs/backup.md`), and a
+  smoke test that probes a live deployment.
 
 ## How it is built
 
@@ -76,7 +77,6 @@ flowchart LR
     F --> S[Services: orders, stock, production, settlement]
     S --> M[SQLAlchemy models]
     M --> D[(SQLite, WAL)]
-    BK[Backup subsystem] --> D
 ```
 
 Design choices worth knowing:
@@ -84,9 +84,13 @@ Design choices worth knowing:
 - **One process, no separate frontend.** The staff UI is server-rendered Jinja
   templates plus a thin JavaScript layer; there is no second client codebase to
   keep in sync.
-- **One SQLite file (WAL).** The whole business fits in one database. Backups
-  are the app's own online snapshots, and the file must live on real block
-  storage — never NFS — because WAL needs real fsync semantics.
+- **One SQLite file (WAL).** The whole business fits in one database, and the
+  file must live on real block storage — never NFS — because WAL needs real
+  fsync semantics. When `CREPOS_BACKUP_DIR` is configured, the app takes
+  scheduled online snapshots of it — each verified by integrity check,
+  row-count comparison, and streamed SHA-256 before it counts — keeps
+  7 daily + 4 weekly + 12 monthly copies, and can mirror them to one fixed
+  offsite destination; `docs/backup.md` is the restore runbook.
 - **The numbers never move after the fact.** Money is integer cents, prices
   snapshot at write time, recipe versions are immutable, and stock is deducted
   only through production.

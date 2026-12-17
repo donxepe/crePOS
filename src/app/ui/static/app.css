@@ -20,10 +20,33 @@
   --border: #d8dde3;
   --border-soft: #e6eaef;
   --field-border: #c3ccd4;
+  --card-shadow: 0 1px 3px rgba(0, 0, 0, 0.04), 0 1px 2px rgba(0, 0, 0, 0.06);
 
   --danger: #b3261e;        /* on --bg: 6.5:1 */
   --success: #245c3a;       /* on --bg: 7.9:1 */
   --note: #6a4c14;          /* on --bg: 7.9:1 */
+
+  /* The crêpe caramel: the brand's one warm voice. Cool neutrals carry the
+     room — glare, scanability, the 4.5:1 floor — while warm owns the mark,
+     the primary action, the chosen card, and the chip that says the kitchen
+     is on the order. One hue, a few deliberate roles; rarity is the force. */
+  --brand: #9a490f;         /* on --bg: 6.3:1; --button-text on it: 6.3:1 */
+  --brand-soft: #ffedd7;    /* chosen-card wash; --text on it: 13.8:1 */
+  --brand-edge: #bd7b41;    /* chosen-card border; vs --surface-alt: 3.2:1 */
+
+  /* Lifecycle chips — the order's heat: cool while it waits, warm while the
+     kitchen is on it, green when the plate is done, grey once it has left,
+     red when cancelled. The word always rides with the hue (FR-019's
+     non-colour rule), so no chip communicates by colour alone. */
+  --chip-wait-bg: #e7eef5;  /* --chip-wait-text on it: 6.6:1 */
+  --chip-wait-text: #465463;
+  --chip-info-bg: #dfedff;  /* --link on it: 6.6:1 */
+  --chip-hot-bg: #fce4c4;   /* --chip-hot-text on it: 7.1:1 */
+  --chip-hot-text: #753b07;
+  --chip-done-bg: #d4f0dc;  /* --success on it: 6.5:1 */
+  --chip-arch-bg: #dfe9f1;  /* --chip-arch-text on it: 5.5:1 */
+  --chip-arch-text: #535c66;
+  /* cancelled reuses --danger-bg / --danger: 5.9:1 */
 
   --danger-bg: #fdf0ef;     /* is-low rows, shortfall items; --text on it: 14.0:1 */
   --danger-edge: #e2c3c0;
@@ -37,7 +60,7 @@
   --badge-warn-bg: #f3e8c8;     /* --badge-warn-text on it: 6.5:1 */
   --badge-warn-text: #6a4c14;
 
-  --button-bg: #3b5569;         /* --button-text on it: 7.8:1 */
+  --button-bg: #9a490f;         /* the crêpe caramel; --button-text on it: 6.3:1 */
   --button-text: #ffffff;
 }
 
@@ -54,6 +77,7 @@
     --border: #333f4b;
     --border-soft: #2a333d;
     --field-border: #4b5866;
+    --card-shadow: 0 1px 3px rgba(0, 0, 0, 0.2), 0 1px 2px rgba(0, 0, 0, 0.15);
 
     --danger: #ff8a80;        /* on --bg: 7.9:1 */
     --success: #9ed7b4;       /* on --bg: 11.1:1 */
@@ -61,6 +85,23 @@
 
     --danger-bg: #2b1a17;     /* --text on it: 11.3:1 */
     --danger-edge: #5c3530;
+
+    /* The dark theme is composed, not inverted: the caramel lifts to a lit
+       gold — the wordmark and the primary button glow in the dark kitchen —
+       and the chip tints drop to the same heat language at dark lightness. */
+    --brand: #e8a95c;         /* on --bg: 8.9:1 */
+    --brand-soft: #3b220d;    /* --text on it: 12.5:1 */
+    --brand-edge: #bd8040;    /* vs --bg: 5.5:1 */
+
+    --chip-wait-bg: #2b343d;  /* --chip-wait-text on it: 8.0:1 */
+    --chip-wait-text: #c4cfdb;
+    --chip-info-bg: #202f42;  /* --link on it: 7.9:1 */
+    --chip-hot-bg: #412805;   /* --chip-hot-text on it: 7.3:1 */
+    --chip-hot-text: #e7b375;
+    --chip-done-bg: #173523;  /* --success on it: 8.2:1 */
+    --chip-arch-bg: #232a30;  /* --chip-arch-text on it: 6.8:1 */
+    --chip-arch-text: #a5afba;
+    /* cancelled reuses --danger-bg / --danger: 6.1:1 */
 
     --badge-danger-bg: #5c1d17;   /* --badge-danger-text on it: 10.5:1 */
     --badge-danger-text: #ffe2df;
@@ -71,8 +112,8 @@
     --badge-warn-bg: #4a3a14;     /* --badge-warn-text on it: 8.0:1 */
     --badge-warn-text: #f0d9a3;
 
-    --button-bg: #15364f;         /* --button-text on it: 10.4:1 */
-    --button-text: #e8ecf1;
+    --button-bg: #e8a95c;         /* the lit gold; --button-text on it: 7.9:1 */
+    --button-text: #331b06;
   }
 }
 
@@ -102,6 +143,12 @@ body {
   overflow-wrap: break-word; /* long names and messages never force scroll (R5) */
 }
 
+::selection {
+  /* The selection from the palette, not the browser default: the warm wash
+     in light, its dark-theme twin below via --brand-soft. */
+  background: var(--brand-soft);
+}
+
 h1 {
   font-size: 1.35rem;
   margin: 0.5rem 0 0.75rem;
@@ -128,20 +175,33 @@ main {
 /* ------------------------------------------------------------- header/nav */
 header {
   border-bottom: 1px solid var(--border);
-  margin-bottom: 1rem;
-  padding-bottom: 0.6rem;
+  margin-bottom: 1.25rem;
+  padding-bottom: 0.75rem;
   display: flex;
   flex-wrap: wrap;
-  gap: 0.4rem 1rem;
+  gap: 0.5rem 1.25rem;
   align-items: baseline;
 }
 
 header .product {
   font-weight: 700;
+  color: var(--brand);
   /* SC-006: the brand link is a control too — ≥ 44 px tap height */
   display: inline-flex;
   align-items: center;
   min-height: 2.75rem;
+}
+
+header .product::after {
+  /* The crêpe: one golden disc beside the wordmark — the product's own mark
+     drawn from the brand hue, no glyph borrowed. */
+  content: "";
+  flex: 0 0 auto;
+  width: 0.5em;
+  height: 0.5em;
+  margin-left: 0.45em;
+  border-radius: 50%;
+  background: var(--brand);
 }
 
 nav {
@@ -160,12 +220,18 @@ nav a {
   align-items: center;
   min-height: 2.75rem;
   padding: 0 0.35rem;
+  transition: color 0.15s ease;
+}
+
+nav a:hover {
+  color: var(--text);
 }
 
 nav a[aria-current="page"] {
   color: var(--text);
   font-weight: 700;
   text-decoration: underline;
+  text-decoration-color: var(--brand);
   text-underline-offset: 0.2em;
 }
 
@@ -319,6 +385,20 @@ button {
   border-radius: 8px;
   min-height: 2.75rem; /* 44 px tap dimension at every width (research R13) */
   padding: 0.45rem 0.7rem;
+  accent-color: var(--brand); /* the chosen glyph rides the brand, not the OS blue */
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+input:not([type="hidden"]):hover,
+select:hover {
+  border-color: color-mix(in srgb, var(--field-border) 70%, var(--text));
+}
+
+input:not([type="hidden"]):focus,
+select:focus {
+  border-color: var(--focus);
+  outline: none;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 25%, transparent);
 }
 
 button {
@@ -328,6 +408,17 @@ button {
   font-weight: 600;
   cursor: pointer;
   min-width: 2.75rem;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--button-bg) 85%, black);
+  border-color: color-mix(in srgb, var(--button-bg) 85%, black);
+}
+
+button:active:not(:disabled) {
+  background: color-mix(in srgb, var(--button-bg) 75%, black);
+  border-color: color-mix(in srgb, var(--button-bg) 75%, black);
 }
 
 button.ghost,
@@ -336,6 +427,13 @@ button.ghost,
   background: var(--surface-alt);
   border-color: var(--field-border);
   color: var(--strong);
+}
+
+button.ghost:hover:not(:disabled),
+.add-line:hover:not(:disabled),
+.remove-line:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--surface-alt) 85%, var(--text));
+  border-color: color-mix(in srgb, var(--field-border) 80%, var(--text));
 }
 
 button:disabled {
@@ -399,6 +497,7 @@ article.topping-group,
   padding: 0.9rem 1rem;
   margin-top: 1rem;
   max-width: 56rem;
+  box-shadow: var(--card-shadow);
 }
 
 article.version.is-current {
@@ -446,6 +545,55 @@ article.run p.meta strong {
   color: var(--badge-warn-text);
 }
 
+/* -------------------------------------------------------- lifecycle chips */
+/* The order's state in the intake heading, as heat: cool while it waits,
+   warm while the kitchen is on it, green when the plate is done, grey once
+   it has left, red when cancelled. An unrecognised state falls back to the
+   quiet chip — a label that outlives its map still reads. Geometry rides
+   with `.badge`; the chip is the lifecycle's own voice, printed once per
+   screen. */
+.chip {
+  display: inline-block;
+  padding: 0.1rem 0.55rem;
+  border-radius: 6px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  background: var(--surface-alt);
+  color: var(--muted);
+}
+
+.chip-received {
+  background: var(--chip-wait-bg);
+  color: var(--chip-wait-text);
+}
+
+.chip-accepted {
+  background: var(--chip-info-bg);
+  color: var(--link);
+}
+
+.chip-fired {
+  background: var(--chip-hot-bg);
+  color: var(--chip-hot-text);
+}
+
+.chip-ready,
+.chip-paid {
+  background: var(--chip-done-bg);
+  color: var(--success);
+}
+
+.chip-handed_off,
+.chip-closed {
+  background: var(--chip-arch-bg);
+  color: var(--chip-arch-text);
+}
+
+.chip-cancelled {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
 .badge.hidden,
 .badge.substitution,
 .badge.retired {
@@ -473,6 +621,23 @@ form.recipe-groups {
   gap: 0.75rem;
   align-items: flex-end;
   margin: 0.5rem 0;
+}
+
+/* The sign-in form: a focused entry card with generous spacing between fields. */
+form.entry {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  max-width: 28rem;
+}
+
+form.entry label {
+  gap: 0.35rem;
+}
+
+form.entry button[type="submit"] {
+  align-self: flex-start;
+  margin-top: 0.5rem;
 }
 
 /* The dish picker's longest option must not widen the form past the viewport
@@ -905,9 +1070,10 @@ button.order-remove {
 
 .dish-card:has(input:checked) {
   /* The tapped card reads as chosen at a glance: the radio glyph plus the
-     border cue. */
-  border-color: var(--focus);
-  background: var(--surface-alt);
+     border cue — in the brand's warm voice, the chosen card belonging to
+     the order being built. */
+  border-color: var(--brand-edge);
+  background: var(--brand-soft);
 }
 
 .dish-card:has(input:disabled) {

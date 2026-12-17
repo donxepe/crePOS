@@ -95,6 +95,28 @@ its user-visible effects are reflected in docs/changelog (Definition of Done).
 - User-visible changes require documentation updates and a changelog entry in the
   same change.
 
+### Visual and Presentational Changes
+
+A change that alters only the visual treatment of behavior the system already
+has — hover and focus states, elevation, spacing, color tints, a chip or badge
+wrapper around content a requirement already names — is a presentational chore.
+It lands as a change declaring `skip_specs: true` in its `.openspec.yaml`: no
+spec delta, because no observable behavior changes. The governing test is
+whether the change alters what the system *does* (an API envelope, a stored
+value, a form payload key, a state transition, a printed figure) or only how it
+*looks* while doing the same thing.
+
+A change that establishes a visual convention future work must preserve or
+extend — a heat-coding system that becomes a behavioral contract, a brand mark
+that becomes load-bearing, a layout that becomes an accessibility requirement —
+is a durable visual convention. It modifies `ui-display-language`, or
+introduces a new visual capability, via a delta spec; a chore that incidentally
+touches such a convention MUST note the boundary in its design.md so the
+promotion is not lost.
+
+A presentational chore MUST NOT invent a requirement to satisfy validation, and
+a durable convention MUST NOT be downgraded to a chore to avoid a delta.
+
 ## Governance
 
 This constitution supersedes all other development practices, defaults, and
@@ -112,4 +134,16 @@ constitution; PRs are reviewed against it per Principle V. Complexity that
 deviates from a principle MUST carry explicit justification in the governing
 spec.
 
-**Version**: 1.2.0 | **Ratified**: 2026-11-10 | **Last Amended**: 2026-12-08
+**Version**: 1.3.0 | **Ratified**: 2026-11-10 | **Last Amended**: 2026-12-17
+
+## Sync Impact Report — 1.3.0 (2026-12-17)
+
+- Added "Visual and Presentational Changes" subsection under Development
+  Workflow & Review: classifies a presentational chore (`skip_specs: true`)
+  versus a durable visual convention (delta spec), with the does-vs-looks test.
+- Version bump 1.2.0 → 1.3.0 (MINOR: new guidance section). No principle
+  removed or redefined; no backward-incompatible change.
+- Precedent: `openspec/changes/ui-display-polish` — the order-intake lifecycle
+  chip folded into a `skip_specs` chore because it wrapped an already-spec'd
+  status word without changing `ui-display-language` requirement 2; promoting
+  the heat-coding to a requirement would need a delta spec.

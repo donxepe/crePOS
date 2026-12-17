@@ -13,7 +13,12 @@
 
   {% if order %}
     <section class="order" data-order-id="{{ order.id }}">
-      <h2>Order #{{ order.id }} — {{ order.status | status_label }}</h2>
+      {# The lifecycle state as a heat-coded chip: cool while the order
+         waits, warm while the kitchen is on it, green when the plate is
+         done, grey once it has left, red when cancelled (app.css chips).
+         The words stay the cue; the hue reinforces them. An unrecognised
+         state falls back to the quiet chip. #}
+      <h2>Order #{{ order.id }} — <span class="chip chip-{{ order.status }}">{{ order.status | status_label }}</span></h2>
       <p class="meta">
         {{ order.channel | channel_label }} · received <time datetime="{{ order.created_at | iso_time }}">{{ order.created_at | human_time }}</time> by {{ order.user.display_name }} ·
         charged <strong>{{ order.charged_total }} {{ currency }}</strong> ·

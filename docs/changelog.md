@@ -2,6 +2,32 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## The staff screens gain interaction depth, and the order intake reads its lifecycle as a heat-coded chip
+
+- The visual polish pass lands the interaction states the screens were
+  missing: primary and ghost buttons darken on hover and press on active,
+  inputs show a focus ring derived from the focus token via `color-mix`, card
+  surfaces carry a subtle `--card-shadow` elevation (light and dark values),
+  the sign-in form is a constrained column with generous field spacing, the
+  header breathes with wider spacing, and nav links shift to full text color
+  on hover. No behavior, API envelope, stored value, or payload key changes —
+  the crêpe caramel brand, the 44 px tap bar, and the lifecycle heat language
+  are preserved.
+- The order intake screen now renders the order status inside a heat-coded
+  chip (`<span class="chip chip-{{ status }}">`): cool while the order waits,
+  warm while the kitchen is on it, green when the plate is done, grey once it
+  has left, red when cancelled. The word always rides with the hue (FR-019's
+  non-colour rule), and the machine hook carries the stored status name, so
+  `ui-display-language` requirement 2 is satisfied, not modified.
+- Governance: this change (`ui-display-polish`) retroactively supplies the
+  spec/task reference and changelog entry the constitution's Definition of
+  Done requires for user-visible changes. It declares `skip_specs: true` —
+  no spec-level behavior changes; the heat-coding boundary is deferred to a
+  follow-up governance rule.
+- Verification: the full suite passes (1003 tests) and `ruff check src tests`
+  is clean. The rendered `/signin` page at 1440×900 and 390×844 confirms the
+  polish (`.impeccable/shots/`).
+
 ## The sales page reads its payment in kitchen words, and every staff timestamp carries its hook (pre-archive closure)
 
 - Closes the two spec divergences design.md's Risks list flagged for archive

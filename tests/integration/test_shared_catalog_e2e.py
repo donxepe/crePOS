@@ -290,8 +290,8 @@ def fire(client: TestClient, order_id: int) -> None:
         assert action == f"/api/orders/{order_id}/transition"
         response = client.post(action, json={"to_status": to_status}, headers=ORIGIN)
         assert response.status_code == 200, response.text
-    # The card states the order's new state.
-    assert f"Order #{order_id} — Fired" in page_of(client, "/orders")
+    # The card states the order's new state — as the heat-coded chip.
+    assert f'Order #{order_id} — <span class="chip chip-fired">Fired</span>' in page_of(client, "/orders")
 
 
 def log_production(client: TestClient, dish: int, plates: int) -> None:

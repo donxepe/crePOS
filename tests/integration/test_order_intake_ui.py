@@ -542,7 +542,9 @@ def test_the_working_order_renders_its_lines_and_lifecycle(session: TestClient):
     order = intake(session)
     body = page(session)
     assert f'<section class="order" data-order-id="{order["id"]}">' in body
-    assert f"Order #{order['id']} — Received" in body
+    # The heading names the order and its lifecycle state; the state rides
+    # the heat-coded chip (the words stay the cue, the hue reinforces).
+    assert f'Order #{order["id"]} — <span class="chip chip-received">Received</span>' in body
     assert "Counter" in body and "by Chef" in body
     assert f"charged <strong>{order['charged_total']} EUR</strong>" in body
     line = order["lines"][0]

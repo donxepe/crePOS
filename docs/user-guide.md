@@ -13,9 +13,10 @@ Contents: [Run it](#1-run-it) · [Log in](#2-log-in) · [Stock](#3-stock) ·
 [Recipes](#4-recipes) · [The topping catalog](#5-the-topping-catalog) ·
 [Dish categories](#6-dish-categories) · [Production](#7-production) ·
 [Orders](#8-orders) · [Sales](#9-sales) · [Reports](#10-reports) ·
-[Why the numbers are exact](#11-why-the-numbers-are-exact) ·
-[Refusals](#12-refusals-you-will-see) ·
-[Endpoint reference](#13-endpoint-reference)
+[Staff accounts](#11-staff-accounts) ·
+[Why the numbers are exact](#12-why-the-numbers-are-exact) ·
+[Refusals](#13-refusals-you-will-see) ·
+[Endpoint reference](#14-endpoint-reference)
 
 ---
 
@@ -38,7 +39,7 @@ CREPOS_SECRET_KEY = "<long random string — keep it out of the repo>"
 MKFILE
 # generate the key: python3 -c 'import secrets; print(secrets.token_hex(32))'
 
-mise run crepos init --db kitchen.db      # schema + admin account (prompts for the password)
+mise run crepos init --db kitchen.db      # schema + manager account (prompts for the password)
 mise run crepos seed-demo                 # the demo ingredients and Crêpe Classique
 mise run crepos serve                     # http://127.0.0.1:8000
 ```
@@ -52,7 +53,8 @@ in version control.
 `init` needs the database path and the admin password (prompted if `--password`
 is omitted); `seed-demo` needs only the database path. `--db` overrides `CREPOS_DB`,
 and both are idempotent — re-running reports what already exists instead of
-duplicating it, and `init` never resets an existing account's password.
+duplicating it, and `init` never changes an existing account's role or
+password. The account `init` creates is a **manager** (§11).
 
 `serve` reads four variables from the environment — mise injects the three from
 `mise.development.local.toml`. Three of them are required to start — the base URL,
@@ -92,6 +94,7 @@ The pages:
 | `/orders` | the order intake screen: build and edit the open order in category sections, choose the channel, fire, cancel, comp and settle — the whole order lifecycle on one screen |
 | `/sales` | the sales record: what the kitchen has charged, newest first, each sale with its total, its method and its kitchen ticket; the page records nothing |
 | `/reports` | dish costs and margins, the period summary, the value of the shelf |
+| `/staff` | the manager-only staff accounts screen: every account with its role, with role-change and password-reset forms; a clerk is refused in words, and the nav link is manager-only |
 
 ---
 
@@ -101,7 +104,9 @@ Staff sign in from the app itself. Open any screen without a session — say
 `http://127.0.0.1:8000/stock` — and the browser lands on `/signin`; type the login
 name and password, submit, and you are on the screen you asked for. The header of a
 signed-in page carries **Sign out**, which clears the session and returns you to
-`/signin`. This form is the only place a password is entered.
+`/signin`. This form is the only place you sign in with a password; the staff
+page (§11) resets passwords for accounts that lost theirs, and no surface
+ever echoes one back.
 
 `/signin` accepts `?next=<path>` — the screen to return to after a successful
 sign-in, which is how the redirect above remembers where you were going. The value
@@ -145,8 +150,9 @@ Two rules worth knowing when you call the API by hand:
   `A state-changing POST request must carry an Origin matching http://127.0.0.1:8000`.
 
 Accounts come from `crepos init --admin <name> --password <pw>` (prompted if
-`--password` is omitted) and, for the demo, `crepos seed-demo` (`chef` /
-`kitchen-demo-password` — change it for a real kitchen). There is no self-signup.
+`--password` is omitted — the account it creates is a manager) and, for the
+demo, `crepos seed-demo` (`chef` / `kitchen-demo-password` — a clerk; change
+it for a real kitchen). There is no self-signup; accounts are managed in §11.
 
 ---
 
@@ -391,7 +397,7 @@ exactly what logging the run will deduct.
 
 **A recipe references customization groups.** The groups and their options live
 in a shared catalog — defined once, globally, on the catalog screen (§5) and its
-manager endpoints (§13) — and a dish references the groups it offers through the
+manager endpoints (§14) — and a dish references the groups it offers through the
 recipe-level join. A save carries `modifier_groups`, the catalog group ids the dish
 references, and upserts them into the join in place: an id the dish does not
 reference yet is attached, one it already references is left alone, and a save
@@ -407,7 +413,7 @@ curl -b cookies.txt -X PUT http://127.0.0.1:8000/api/recipes/1 \
        "modifier_groups": [1]}'
 ```
 
-Attach and detach have their own endpoints too (§13). The option ids an order
+Attach and detach have their own endpoints too (§14). The option ids an order
 line selects (§8) are the dish's referenced, visible options — the same set the
 intake picker renders from — and are not listed by any endpoint yet; a script
 reads them from the database:
@@ -424,7 +430,7 @@ sqlite3 kitchen.db "select id, name, price_delta_cents, is_substitution from mod
 groups** section below the editor: every catalog group in name order — hidden
 entries included, badged `hidden` — with its visible option count and whether
 this dish references it, and one toggle per group. **Add Milk to this dish**
-posts the reference endpoint (§13), the page reloads and re-reads the dish, and
+posts the reference endpoint (§14), the page reloads and re-reads the dish, and
 the control becomes **Remove Milk from this dish**; the intake picker offers
 the group's visible options for new orders from that moment (§8), and removing
 the group takes them away. Any signed-in staff may toggle — the gate is the
@@ -449,14 +455,9 @@ The topping and substitution groups dishes offer are curated by managers alone;
 ask a manager to create, edit or hide a group or option.
 ```
 
-The manager is the `admin` account `init` created. A database upgraded from
-before roles existed carries it backfilled to manager; a freshly created one
-starts every account as a clerk, so promote the account first — the same
-one-line backfill the roles migration applies to upgraded kitchens:
-
-```bash
-sqlite3 kitchen.db "update user set role='MANAGER' where login_name='admin';"
-```
+The manager is the `admin` account `init` created — a manager from the start
+(§11). A kitchen initialized before the staff-accounts change may hold a
+clerk `admin`; `crepos staff set-role` recovers it from the host (§11).
 
 The screen lists every group in name order, **hidden entries included, badged
 `hidden`**: the dishes that reference the group ("Referenced by Crêpe Classique"
@@ -464,7 +465,7 @@ or "No dish references this group yet"), and each option with its name, its
 signed price delta (`+0.00`, `+12.00`), its `substitution` marker and what it
 consumes. Every edit is labelled as applying live to every referencing dish for
 new orders — the catalog is the source of truth, not a copy per dish — and every
-control is a form posting to the manager endpoints (§13), so the screen and a
+control is a form posting to the manager endpoints (§14), so the screen and a
 script write the same rows.
 
 **Create a group.** The **New group** form at the bottom of the screen, or
@@ -621,7 +622,7 @@ curl -b cookies.txt -X POST http://127.0.0.1:8000/api/modifier-groups \
 ```
 
 One thing the screen does not manage: what an option consumes. The `ingredients`
-rows are API-only (§13) — the listing shows them when set, and the screen's
+rows are API-only (§14) — the listing shows them when set, and the screen's
 option forms edit the name, delta and substitution marker only.
 
 ---
@@ -644,13 +645,13 @@ The sections dishes group into are curated by managers alone; ask a manager
 to create, rename, reorder or retire a category.
 ```
 
-The manager is the same `admin` account §5 promotes (a freshly created database
-starts every account as a clerk). The screen lists every category in the
+The manager is the same `admin` account `init` created — a manager from the
+start (§11). The screen lists every category in the
 manager's display order — **retired ones included, badged `retired`** — each
 with the dishes that reference it ("Referenced by Café con Leche" or "No dish
 references this category yet"), so the screen names what a retirement will
 reach before the manager attempts it. Every control is a form posting to the
-manager endpoints (§13), so the screen and a script write the same rows.
+manager endpoints (§14), so the screen and a script write the same rows.
 
 **Create a category.** The **New category** form at the bottom of the screen,
 or `POST /api/categories {name}`. Names are unique; a duplicate is refused,
@@ -1273,7 +1274,133 @@ Three things this page deliberately does:
 
 ---
 
-## 11. Why the numbers are exact
+## 11. Staff accounts
+
+Every account that can sign in holds exactly one role — `clerk` or
+`manager` — and the role decides what the account may do: the topping
+catalog (§5), the dish categories (§6), cancelling an order at or after
+`fired` and comping (§8), and the staff page below are manager territory;
+everything else is a clerk's. There is no self-signup and no third role: a
+role input outside `clerk` and `manager` is refused naming the accepted
+values, on every surface, and the stored role is unchanged.
+
+`crepos init` creates the kitchen's first account — `admin` — as a
+**manager**, so the manager gates are reachable from a fresh install, and
+its output says so:
+
+```
+schema created in kitchen.db
+admin account 'admin' created (display name 'Administrator', role manager)
+log in with that account; every write is attributed to it (FR-003)
+```
+
+Re-running `init` changes nothing: `admin account 'admin' already exists; its
+role and password were not changed`. `seed-demo`'s `chef` stays a clerk (§2).
+
+### The staff commands
+
+The `crepos staff` family manages accounts from the host, against the
+resolved database path (`--db`, then `CREPOS_DB`, then the default) with no
+server running:
+
+```bash
+mise run crepos staff list
+# admin        Administrator        manager
+# chef         Chef                 clerk
+```
+
+`add` creates an account that authenticates with its password at once; the
+password comes from `--password` or is prompted on a terminal (off a
+terminal without `--password` the command stops, so a password never lands
+in shell history):
+
+```bash
+mise run crepos staff add --db kitchen.db --login lina --display-name Lina --role clerk --password '…'
+# staff account 'lina' created (display name 'Lina', role clerk)
+```
+
+A duplicate login name is refused naming the existing account, and nothing
+is created:
+
+```
+error: login name 'lina' is already taken by account 3
+```
+
+`set-role` changes a role — and the last manager cannot be demoted:
+
+```bash
+mise run crepos staff set-role --db kitchen.db lina manager
+# staff account 'lina' is now manager
+```
+
+A change that would leave zero managers is refused naming the situation — on
+a fresh kitchen, where `admin` is the only manager, self-demoting is
+refused and the role is unchanged:
+
+```
+error: the kitchen needs at least one manager account; this change would leave it with none
+```
+
+An unaccepted role is refused naming the accepted values —
+`error: role 'chef' is not accepted; accepted values are: clerk, manager` —
+and an unknown login name — `error: no staff account named 'nobody'`.
+
+`reset-password` replaces an account's password; the new one works at
+sign-in immediately and the old one is rejected:
+
+```bash
+mise run crepos staff reset-password --db kitchen.db lina --password '…'
+# password reset for staff account 'lina'; the new password works at sign-in
+```
+
+A password is stored only as the project's PBKDF2 hash — never printed by
+any command, endpoint, or page.
+
+### The staff page
+
+`/staff` is the manager-only accounts screen — the **Staff** nav link is
+manager-only, and the screen lists every account with its login name,
+display name and role, each with a role picker and a **Reset password**
+form. Every control is a form posting to the manager-gated endpoint that
+owns the operation (§14), and the page reloads after every write to re-read
+the accounts — it prints nothing it computes, and never a password.
+
+A signed-in clerk opening `/staff` gets a refusal page in words and links
+back, with no account data rendered:
+
+```
+Managing the staff accounts requires a manager — your account is a clerk.
+Who can sign in to this kitchen, what role they hold, and their passwords
+are managed by managers alone; ask a manager to change a role or reset a
+password.
+```
+
+An anonymous visitor gets the `/signin` redirect with the page as `next`, as
+on every auth-gated page (§2). The endpoints behind the page answer a
+script the same way: anonymous is the standard unauthorized envelope, and a
+clerk is the validation envelope naming the gate — `managing the staff
+accounts requires a manager — user 2 is a clerk`.
+
+### Recovering a clerk-only kitchen
+
+A kitchen initialized before the staff-accounts capability existed has a
+clerk `admin` — `init`'s old default — and cannot reach the manager gates
+through the UI, because the page is manager-only. The way in is host-side,
+one command:
+
+```bash
+mise run crepos staff set-role --db kitchen.db admin manager
+```
+
+or add a second manager account (`crepos staff add … --role manager` —
+adding a manager is never blocked, which is why the last-manager rule can
+stay strict). Either path ends with a manager that can reach the
+manager-only surfaces; the clerk cannot self-promote through the page,
+which is the point of the gate.
+
+---
+
+## 12. Why the numbers are exact
 
 - **Money is integer cents; quantities are integers in the ingredient's minor unit**
   (kg → milligrams, L → millilitres, pieces → one piece). No float is ever computed.
@@ -1290,7 +1417,7 @@ erasing the row that was wrong.
 
 ---
 
-## 12. Refusals you will see
+## 13. Refusals you will see
 
 Every failure has the same shape, so a cook can act on it without reading the code:
 
@@ -1301,7 +1428,7 @@ Every failure has the same shape, so a cook can act on it without reading the co
 | code | status | when, and what to do |
 |---|---|---|
 | `UNAUTHORIZED` | 401 | no session cookie, or a POST/PUT/PATCH/DELETE without the matching `Origin` |
-| `VALIDATION_ERROR` | 400 | a field is wrong: a quantity finer than 3 dp, money finer than a cent, `plates: 0`, an unknown unit, an empty recipe, a correction that would go negative; or a manager-only catalog or categories endpoint called by a clerk |
+| `VALIDATION_ERROR` | 400 | a field is wrong: a quantity finer than 3 dp, money finer than a cent, `plates: 0`, an unknown unit, an empty recipe, a correction that would go negative; or a manager-only catalog, categories, or staff endpoint called by a clerk |
 | `NOT_FOUND` | 404 | the ingredient, recipe, run, modifier group, option, or category id does not exist |
 | `MISSING_PRICE` | 400 | a recipe line names an ingredient nobody has bought — record a receipt or a price first (FR-014) |
 | `INSUFFICIENT_STOCK` | 409 | the run or waste needs more than the shelf holds; `details` lists every short item with `available` and `required` |
@@ -1311,7 +1438,7 @@ the entry list read exactly the same before and after.
 
 ---
 
-## 13. Endpoint reference
+## 14. Endpoint reference
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -1343,6 +1470,10 @@ the entry list read exactly the same before and after.
 | POST | `/api/categories` | create a category (`{name}`) — appends at the end of the display order; manager only |
 | PATCH | `/api/categories/{id}` | rename and/or reorder a category (`{name}`, `{sort_order}`); manager only |
 | POST | `/api/categories/{id}/hide` | retire a category — refused while dishes reference it; manager only |
+| GET | `/api/staff` | every account with its login name, display name, and role; manager only |
+| POST | `/api/staff` | add an account (`{login_name, display_name, password, role}`); manager only — a duplicate login name is refused |
+| PUT | `/api/staff/{id}/role` | change an account's role (`{role}`); manager only; the last manager cannot be demoted |
+| PUT | `/api/staff/{id}/password` | reset an account's password (`{password}`); manager only; never echoed |
 | POST | `/api/production` | log a run (`{recipe_id, plates, order_line_id?}`) |
 | GET | `/api/production?from&to` | the log, newest first, in a UTC window |
 | POST | `/api/orders` | record an intake (`{channel, lines: [{recipe_id, plates}]}`) |
@@ -1364,6 +1495,6 @@ the entry list read exactly the same before and after.
 | PUT | `/api/backup/config` | the deliberate cadence change (`{cadence: daily\|hourly}`); Origin guard, recomputes `next_due` |
 
 The six pages (`/stock`, `/recipes`, `/production`, `/orders`, `/sales`, `/reports`) read the
-same endpoints, and every control on the catalog and categories screens posts to the same manager
-endpoints, so the screen and the JSON never report two different numbers for
+same endpoints, and every control on the catalog, categories, and staff screens posts to the same
+manager endpoints, so the screen and the JSON never report two different numbers for
 the same ledger.

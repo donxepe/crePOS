@@ -35,8 +35,8 @@ from fastapi import APIRouter, Depends, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.categories import manager_refusal
 from app.auth import get_session
+from app.authz import manager_refusal
 from app.models.category import Category
 from app.models.recipe import Recipe
 from app.models.user import User, UserRole
@@ -88,7 +88,7 @@ def create_categories_ui_router() -> APIRouter:
             # caller keeps `manager_only`'s own refusal, the same error it raises.
             if _wants_html(request):
                 return render_page(request, "categories_forbidden.html", {"role": user.role.value})
-            raise manager_refusal(user)
+            raise manager_refusal(user, subject="the dish categories")
         return render_page(request, "categories.html", {"categories": category_listing(session)})
 
     return router

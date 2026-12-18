@@ -2,6 +2,55 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## Staff accounts are manageable: `init`'s manager, the `staff` commands, the `/staff` page
+
+- `crepos init` creates its account with the `manager` role and says so
+  truthfully (`admin account 'admin' created (display name 'Administrator',
+  role manager)`); re-running `init` over an existing database changes
+  neither role nor password, and the output says so. Kitchens initialized
+  since the 1.3 roles migration had their only account as a clerk — locked
+  out of the manager gates the order-lifecycle specs already gate on — and
+  the user guide's promote-first sqlite backfill instruction is gone.
+- The new `crepos staff` family manages accounts host-side, against the
+  resolved database path with no server running: `list` (login name, display
+  name, role), `add` (a duplicate login name is refused naming the existing
+  account), `set-role` (accepts `clerk`/`manager` only — anything else is
+  refused naming the accepted values), and `reset-password` (the new
+  password authenticates at sign-in immediately, the old is rejected).
+  Passwords follow `init`'s prompt-or-flag pattern and are stored only as
+  the project's PBKDF2 hash — never echoed by a command, endpoint, or page.
+- The last-manager rule holds on every surface: a role change that would
+  leave zero `manager` accounts is refused naming the situation, while
+  adding a `manager` account is never blocked. A clerk-only kitchen recovers
+  with `crepos staff set-role <login> manager` — the UI page is
+  manager-only, so a clerk cannot self-promote through it.
+- The manager-only staff API — `GET /api/staff`, `POST /api/staff`,
+  `PUT /api/staff/{id}/role`, `PUT /api/staff/{id}/password` — runs over one
+  shared staff service that the CLI and the page inherit: anonymous callers
+  get the standard unauthorized envelope, clerks get the shared
+  `manager_refusal` validation envelope naming the manager gate (the same
+  refusal catalog and categories give), and role changes honor the
+  last-manager rule.
+- The manager-only `/staff` page (nav entry) lists every account with its
+  role and offers role-change and password-reset forms posting to the
+  endpoints above, re-reading the database after every write. A signed-in
+  clerk gets the refusal page in words ("Managing the staff accounts
+  requires a manager — your account is a clerk.") with no account data
+  rendered; an anonymous visitor gets the `/signin` redirect as on every
+  auth-gated page.
+- `docs/user-guide.md` gains the Staff accounts section (§11) and the staff
+  endpoints (§14); the catalog and categories sections no longer tell
+  readers to promote the `admin` account first.
+- Verification: 38 staff tests pass — unit (the shared service's rules,
+  15), contract (the API envelopes, 9), CLI integration (8), page
+  integration (5), and one end-to-end flow (1): fresh `init`, sign in as
+  the init manager, add a clerk through the API (the page has no add
+  control), reset its password and promote it from the page, confirm the
+  manager-only transition is refused for the clerk at `fired`, and confirm
+  the same transition succeeds after the promotion. The CLI outputs quoted
+  in the guide were captured from the real commands against a scratch
+  database.
+
 ## The kitchen database now takes scheduled, verified backups
 
 - The `database-backup` change ships the capability the docs previously only

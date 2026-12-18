@@ -2,6 +2,45 @@
 
 User-visible changes, newest first (constitution: Definition of Done).
 
+## The reports page answers what came in: a Sales & revenue section over the sale ledger
+
+- The `/reports` page grows a fourth section, **Sales & revenue**, between the
+  period summary and the stock value: the window's total revenue and sale
+  count, revenue by payment method, revenue by channel, and revenue by dish.
+  The quick-window picker re-renders it with the rest of the page, and no new
+  gate appears — the page keeps its standing session rule, and a signed-in
+  clerk sees the section exactly as every other section.
+- The breakdowns are fixed-key and zero-filled: every payment method (`CASH`,
+  `CARD`, `TRANSFER`, `PLATFORM`) and every channel (`whatsapp`, `uber_eats`,
+  `counter`) is listed even at `0.00`, and sales that settled no order — the
+  legacy counter path — are reported under `unattributed` rather than dropped
+  or guessed, so each breakdown sums to the total.
+- Per-dish revenue merges both recording paths keyed by dish name: a settled
+  order's lines and the legacy counter sales' own `SaleLine`s read as one row
+  per dish, ordered by revenue. A comp scoped to a line nets against that
+  dish; a comp scoped to a whole order is its own deduction figure
+  (`order_level_comp`), never absorbed into a dish — and the identity
+  `total revenue = Σ dish revenue − whole-order deduction` holds by
+  construction. Every figure is read from the amounts settlement wrote, so a
+  later price change cannot rewrite a past window; an empty window answers
+  zeros, not absence.
+- `GET /api/summaries/sales?from&to` serves the same figures: a thin adapter
+  over the one `sales_summary` service the page reads, with the period
+  endpoint's window grammar (inclusive UTC bounds through the shared bound
+  parser, open bounds, the 400 envelope naming an unreadable field) and the
+  same sign-in rule. The frozen period payload keeps exactly its four
+  sections — the revenue report lives on its own endpoint, never a fifth
+  section on `period_summary`.
+- `docs/user-guide.md` describes the section and the endpoint (§10, §14), the
+  page table's `/reports` row names it, and the guide's captures came from a
+  real kitchen run through the order endpoints plus one legacy counter sale.
+- Verification: 23 tests pass — 12 unit (the service's totals, fixed-key
+  breakdowns, two-path per-dish merge, both comp scopes and the reconciliation
+  identity), 7 contract (the endpoint's payload shape, window grammar, the 400
+  and 401 envelopes, service parity), and 4 page integration (page = API for
+  the same window, the picker re-renders the section, a clerk and an anonymous
+  visitor experience the page exactly as before).
+
 ## Staff accounts are manageable: `init`'s manager, the `staff` commands, the `/staff` page
 
 - `crepos init` creates its account with the `manager` role and says so

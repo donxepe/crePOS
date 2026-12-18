@@ -18,7 +18,11 @@
   `div.figure[data-type]`, `tr.stock-value-row[data-item]`,
   `span.badge.unpriced`, and the unpriced list's
   `span.movement-type` / `span.movement-quantity` / `span.movement-item`
-  plus `time.movement-time`. `data-label` on the cells is presentation-only
+  plus `time.movement-time`; the sales-and-revenue section (sales-reports
+  change) adds `section.sales-summary` with `strong.sales-total`,
+  `strong.sales-count`, `strong.sales-comp`, `tr.payment-method-row[data-method]`,
+  `tr.channel-row[data-channel]` and `tr.sales-dish-row[data-dish]`.
+  `data-label` on the cells is presentation-only
   metadata for the restacked phone layout (R5); tests never assert on it.
 
   What T017 changes:
@@ -38,8 +42,9 @@
     quantity and the moment it was booked, and the totals exclude them.
 
   Figures come from the services the API answers with —
-  `services/recipes.py::recipe_catalog`, `services/summaries.py::period_summary`
-  and `stock_valuation` — through `src/app/ui/reports.py`; the page computes
+  `services/recipes.py::recipe_catalog`, `services/summaries.py::period_summary`,
+  `stock_valuation` and `services/sales.py::sales_summary` — through
+  `src/app/ui/reports.py`; the page computes
   nothing itself (FR-012, SC-002).
 #}
 {% extends "base.html" %}
@@ -50,7 +55,8 @@
   <h1>Reports</h1>
   <p>
     Every figure here comes from the ledger: dish costs at the prices in force now, the
-    period's production, waste and movements at the price each row was booked with, and
+    period's production, waste and movements at the price each row was booked with, the
+    window's revenue at the prices each sale was settled with, and
     the shelf value at today's prices. Every price in this kitchen is recorded in
     {{ currency }}.
   </p>
@@ -188,6 +194,71 @@
           </li>
         {% endfor %}
       </ol>
+    {% endif %}
+  </section>
+
+  <h2>Sales &amp; revenue</h2>
+  {# Sales-reports change (D5): the section is the one `sales_summary` read the route
+     made — the same payload `GET /api/summaries/sales` answers with — so page and
+     endpoint cannot disagree (SC-002). The template computes no figure of its own;
+     the hooks below are the ones tests/integration/test_reports_sales_ui.py parses. #}
+  <section class="sales-summary" data-from="{{ from_date }}" data-to="{{ to_date }}">
+    <p>
+      This window earned <strong class="sales-total">{{ sales.total_revenue }} {{ currency }}</strong>
+      across <strong class="sales-count">{{ sales.sale_count }}</strong> sale(s);
+      whole-order comps are kept as their own deduction:
+      <strong class="sales-comp">{{ sales.order_level_comp }} {{ currency }}</strong>.
+    </p>
+
+    <h3>Revenue by payment method</h3>
+    <table>
+      <thead>
+        <tr><th>Payment method</th><th>Revenue</th></tr>
+      </thead>
+      <tbody>
+        {% for method, value in sales.by_payment_method.items() %}
+          <tr class="payment-method-row" data-method="{{ method }}">
+            <td data-label="Payment method" class="name">{{ method }}</td>
+            <td data-label="Revenue" class="money">{{ value }} {{ currency }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+
+    <h3>Revenue by channel</h3>
+    <table>
+      <thead>
+        <tr><th>Channel</th><th>Revenue</th></tr>
+      </thead>
+      <tbody>
+        {% for channel, value in sales.by_channel.items() %}
+          <tr class="channel-row" data-channel="{{ channel }}">
+            <td data-label="Channel" class="name">{{ channel }}</td>
+            <td data-label="Revenue" class="money">{{ value }} {{ currency }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+
+    <h3>Revenue by dish</h3>
+    {% if sales.by_dish %}
+      <table>
+        <thead>
+          <tr><th>Dish</th><th>Plates</th><th>Revenue</th></tr>
+        </thead>
+        <tbody>
+          {% for row in sales.by_dish %}
+            <tr class="sales-dish-row" data-dish="{{ row.dish }}">
+              <td data-label="Dish" class="name">{{ row.dish }}</td>
+              <td data-label="Plates" class="count">{{ row.plates }}</td>
+              <td data-label="Revenue" class="money">{{ row.revenue }} {{ currency }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      {# FR-021: an empty window answers zeros, the section stays. #}
+      <p class="empty">Nothing was sold in this window — settle an order and its revenue will appear here.</p>
     {% endif %}
   </section>
 

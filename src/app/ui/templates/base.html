@@ -34,6 +34,11 @@
         <a href="/orders"{% if page == "/orders" %} aria-current="page"{% endif %}>Orders</a>
         <a href="/sales"{% if page == "/sales" %} aria-current="page"{% endif %}>Sales</a>
         <a href="/reports"{% if page == "/reports" %} aria-current="page"{% endif %}>Reports</a>
+        {% if user and user.role.value == "manager" %}
+          {# The staff screen is manager territory end to end
+             (staff-accounts 6.2, D6): a clerk is never offered it. #}
+          <a href="/staff"{% if page == "/staff" %} aria-current="page"{% endif %}>Staff</a>
+        {% endif %}
       </nav>
       {% if user %}
         <span class="signed-in">{{ user.display_name }}</span>

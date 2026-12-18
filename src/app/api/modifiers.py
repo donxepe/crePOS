@@ -33,6 +33,7 @@ from sqlalchemy.orm import Session
 
 from app.api.recipes import _convert_modifier_rows
 from app.auth import current_user, get_session
+from app.authz import manager_refusal
 from app.db import begin_immediate
 from app.errors import NOT_FOUND, VALIDATION_ERROR, DomainError
 from app.models.modifier import ModifierGroup, ModifierOption, ModifierOptionIngredient
@@ -65,22 +66,12 @@ class OptionSave(BaseModel):
     ingredients: object | None = None
 
 
-def manager_refusal(user: User) -> DomainError:
-    """The catalog is manager territory (D5): the refusal comp gives (D3), built in
-    one place so the screen's own gate (shared-topping-catalog 5.1, `ui/catalog.py`)
-    states exactly what the endpoints answer."""
-    return DomainError(
-        VALIDATION_ERROR,
-        f"managing the customization catalog requires a manager — user {user.id} is a {user.role.value}",
-    )
-
-
 def manager_only(user: Annotated[User, Depends(current_user)]) -> User:
     """The catalog is manager territory (D5): comp's own gate, on every endpoint here.
 
     A clerk is refused before any write happens, with the refusal comp gives (D3)."""
     if user.role is not UserRole.MANAGER:
-        raise manager_refusal(user)
+        raise manager_refusal(user, subject="the customization catalog")
     return user
 
 

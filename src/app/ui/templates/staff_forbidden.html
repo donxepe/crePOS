@@ -1,0 +1,26 @@
+<!doctype html>
+{#
+  The staff refusal page (staff-accounts 6.2, D6): the screen is manager
+  territory end to end. Rendered only when `Accept` contains `text/html` and the
+  signed-in member is not a manager — the unknown-dish pattern: the page states
+  the refusal in words and links back; every other caller keeps the endpoints'
+  own `VALIDATION_ERROR` envelope, built by the same `manager_refusal` the
+  staff endpoints raise. The page renders no account data — no listing, no ids,
+  no forms — so there is nothing here that could disagree with the API.
+#}
+{% extends "base.html" %}
+
+{% block title %}Staff{% endblock %}
+
+{% block content %}
+  <h1>Staff</h1>
+  <p>
+    Managing the staff accounts requires a manager — your account is a {{ role }}.
+    Who can sign in to this kitchen, what role they hold, and their passwords
+    are managed by managers alone; ask a manager to change a role or reset a
+    password.
+  </p>
+  <p>
+    <a href="/">Back to the dashboard</a>
+  </p>
+{% endblock %}

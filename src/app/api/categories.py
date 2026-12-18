@@ -19,6 +19,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.auth import current_user, get_session
+from app.authz import manager_refusal
 from app.db import begin_immediate
 from app.errors import NOT_FOUND, VALIDATION_ERROR, DomainError
 from app.models.category import Category
@@ -39,21 +40,11 @@ class CategorySave(BaseModel):
     sort_order: object | None = None
 
 
-def manager_refusal(user: User) -> DomainError:
-    """Categories are manager territory (spec R1): the refusal, built in one
-    place so the screen's own gate (4.2) states exactly what the endpoints
-    answer."""
-    return DomainError(
-        VALIDATION_ERROR,
-        f"managing the dish categories requires a manager — user {user.id} is a {user.role.value}",
-    )
-
-
 def manager_only(user: Annotated[User, Depends(current_user)]) -> User:
     """The categories are manager territory: a clerk is refused before any write
     happens."""
     if user.role is not UserRole.MANAGER:
-        raise manager_refusal(user)
+        raise manager_refusal(user, subject="the dish categories")
     return user
 
 

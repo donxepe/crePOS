@@ -3,6 +3,7 @@
     mise run crepos init --db kitchen.db      # schema + admin account
     mise run crepos seed-demo                 # the quickstart fixture
     mise run crepos serve                     # the app, on the configured base URL
+    mise run crepos staff list                # every account with its role (no server needed)
     mise run crepos backup-now                # one manual backup cycle, now
     mise run crepos backup-status             # the derived backup status
     mise run crepos backup-verify copy.db     # restore check for one backup copy
@@ -28,6 +29,13 @@ API and dashboard render from the state records beside the copies, never
 opening `kitchen.db` — the recovery path when the database is lost; and
 `backup-verify <file>` runs the restore check (`app.backup.restore_check`)
 against the reference recorded for that copy, returning its exit codes.
+
+The `staff` family (feature `staff-accounts`, design D5) is the same shape:
+`staff list | add | set-role | reset-password` are thin adapters over the
+shared staff service (`app.services.staff`), so the CLI, the API, and the UI
+inherit the identical role validation, duplicate-login refusal, and
+last-manager guard. Passwords follow `init`'s prompt-or-flag pattern, and no
+command echoes one.
 """
 
 from __future__ import annotations
@@ -58,7 +66,7 @@ from app.backup.restore_check import check_restored_copy
 from app.backup.state import StateError
 from app.backup.status import derive_status
 from app.db import begin_immediate, build_engine, session_factory
-from app.errors import DomainError
+from app.errors import NOT_FOUND, DomainError
 from app.main import DEFAULT_DB_PATH, load_config
 from app.models import (
     Ingredient,
@@ -70,8 +78,9 @@ from app.models import (
     User,
     create_schema,
 )
-from app.models.user import hash_password
+from app.models.user import UserRole, hash_password
 from app.services.recipes import save_version
+from app.services.staff import add_staff, list_staff, reset_password, set_role
 from app.units import to_cents, to_minor
 
 # The account quickstart.md logs in with; `seed-demo` creates it if it is absent.
@@ -101,13 +110,22 @@ def _resolve_db(args: argparse.Namespace) -> Path:
     return Path(args.db or os.environ.get("CREPOS_DB", DEFAULT_DB_PATH))
 
 
-def _get_or_create_user(session: Session, login_name: str, display_name: str, password: str) -> tuple[User, bool]:
-    """Return (user, created). An existing account keeps its stored hash (INV-2-style:
-    re-running `init` must not silently reset a kitchen's password)."""
+def _get_or_create_user(
+    session: Session, login_name: str, display_name: str, password: str, role: UserRole
+) -> tuple[User, bool]:
+    """Return (user, created). The role is passed explicitly — the account-creation
+    path never depends on the column default. An existing account keeps its stored
+    role and hash (INV-2-style: re-running `init` must not silently reset a
+    kitchen's password or role)."""
     user = session.scalar(select(User).where(User.login_name == login_name))
     if user is not None:
         return user, False
-    user = User(login_name=login_name, display_name=display_name, password_hash=hash_password(password))
+    user = User(
+        login_name=login_name,
+        display_name=display_name,
+        password_hash=hash_password(password),
+        role=role,
+    )
     session.add(user)
     return user, True
 
@@ -118,20 +136,22 @@ def init_database(db_path: Path, login_name: str, display_name: str, password: s
     create_schema(engine)
     try:
         with session_factory(engine)() as session, begin_immediate(session):
-            user, created = _get_or_create_user(session, login_name, display_name, password)
-            login, display = user.login_name, user.display_name
+            user, created = _get_or_create_user(
+                session, login_name, display_name, password, role=UserRole.MANAGER
+            )
+            login, display, role = user.login_name, user.display_name, user.role.value
     finally:
         engine.dispose()
 
     if created:
         return [
             f"schema created in {db_path}",
-            f"admin account {login!r} created (display name {display!r})",
+            f"admin account {login!r} created (display name {display!r}, role {role})",
             "log in with that account; every write is attributed to it (FR-003)",
         ]
     return [
         f"schema ready in {db_path}",
-        f"admin account {login!r} already exists; its password was not changed",
+        f"admin account {login!r} already exists; its role and password were not changed",
     ]
 
 
@@ -152,7 +172,9 @@ def seed_demo(
     create_schema(engine)
     try:
         with session_factory(engine)() as session, begin_immediate(session):
-            user, created_user = _get_or_create_user(session, login_name, display_name, password)
+            user, created_user = _get_or_create_user(
+                session, login_name, display_name, password, role=UserRole.CLERK
+            )
             report = [
                 f"staff account {user.login_name!r} created"
                 if created_user
@@ -320,6 +342,101 @@ def backup_verify(copy_path: Path) -> int:
     return result.exit_code
 
 
+def _staff_password(command: str, password: str | None) -> str | None:
+    """`init`'s prompt-or-flag pattern for the staff family (design D5): a
+    missing `--password` prompts on a terminal so the plaintext never lands
+    in shell history, and refuses off it — no account is ever managed
+    without a password. `None` means the command must stop."""
+    if password is not None:
+        return password
+    if not sys.stdin.isatty():
+        print(
+            f"{command} needs a password: pass --password '…' or run it in a "
+            "terminal to be prompted",
+            file=sys.stderr,
+        )
+        return None
+    password = getpass.getpass("password: ")
+    if not password:
+        print(f"{command} needs a non-empty password", file=sys.stderr)
+        return None
+    return password
+
+
+def _staff_account(session: Session, login_name: str) -> User:
+    """The account a command names by its login name; an unknown name is
+    refused in the contract's vocabulary, like the service's own refusals."""
+    user = session.scalar(select(User).where(User.login_name == login_name))
+    if user is None:
+        raise DomainError(NOT_FOUND, f"no staff account named {login_name!r}")
+    return user
+
+
+def staff_list(db_path: Path) -> int:
+    """Every account with its login name, display name, and role: the same
+    listing (`app.services.staff.list_staff`) the staff page and API show,
+    read host-side with no server running. No password appears here or
+    anywhere in the family."""
+    engine = build_engine(db_path)
+    try:
+        with session_factory(engine)() as session:
+            rows = list_staff(session)
+    finally:
+        engine.dispose()
+    if not rows:
+        print("no staff accounts")
+    for row in rows:
+        print(f"{row['login_name']:<12} {row['display_name']:<20} {row['role']}")
+    return 0
+
+
+def staff_add(db_path: Path, login_name: str, display_name: str, password: str, role: str) -> int:
+    """Create one account through the shared service: the role validation and
+    the duplicate-login refusal (naming the existing account) are the
+    service's, and the transaction boundary is this command's. Adding a
+    `manager` is never blocked, so a clerk-only kitchen recovers."""
+    engine = build_engine(db_path)
+    try:
+        with session_factory(engine)() as session, begin_immediate(session):
+            row = add_staff(session, login_name, display_name, password, role)
+    finally:
+        engine.dispose()
+    print(
+        f"staff account {row['login_name']!r} created "
+        f"(display name {row['display_name']!r}, role {row['role']})"
+    )
+    return 0
+
+
+def staff_set_role(db_path: Path, login_name: str, role: str) -> int:
+    """Change an account's role through the shared service: the accepted
+    values (`clerk`, `manager`) and the last-manager guard are the
+    service's, so the CLI inherits them identically. A refused change
+    leaves the stored role untouched."""
+    engine = build_engine(db_path)
+    try:
+        with session_factory(engine)() as session, begin_immediate(session):
+            row = set_role(session, _staff_account(session, login_name).id, role)
+    finally:
+        engine.dispose()
+    print(f"staff account {row['login_name']!r} is now {row['role']}")
+    return 0
+
+
+def staff_reset_password(db_path: Path, login_name: str, password: str) -> int:
+    """Replace an account's password through the shared service: the new one
+    is stored as the project's PBKDF2 hash and authenticates at sign-in
+    immediately; the plaintext is never printed."""
+    engine = build_engine(db_path)
+    try:
+        with session_factory(engine)() as session, begin_immediate(session):
+            row = reset_password(session, _staff_account(session, login_name).id, password)
+    finally:
+        engine.dispose()
+    print(f"password reset for staff account {row['login_name']!r}; the new password works at sign-in")
+    return 0
+
+
 def _add_db_argument(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--db",
@@ -332,8 +449,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="crepos",
         description=(
-            "crePOS kitchen setup, server, and backup commands: "
-            "init | seed-demo | serve | backup-now | backup-status | backup-verify"
+            "crePOS kitchen setup, server, staff, and backup commands: "
+            "init | seed-demo | serve | staff | backup-now | backup-status | backup-verify"
         ),
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -384,6 +501,51 @@ def build_parser() -> argparse.ArgumentParser:
         help="the backup copy to verify; its reference comes from the recorded state, never a guess",
     )
 
+    staff_parser = subparsers.add_parser(
+        "staff", help="manage staff accounts from the host (no server needed)"
+    )
+    staff_subparsers = staff_parser.add_subparsers(dest="staff_command", required=True)
+
+    staff_list_parser = staff_subparsers.add_parser(
+        "list", help="every account with its login name, display name, and role"
+    )
+    _add_db_argument(staff_list_parser)
+
+    staff_add_parser = staff_subparsers.add_parser(
+        "add", help="create an account that authenticates with its password at once"
+    )
+    _add_db_argument(staff_add_parser)
+    staff_add_parser.add_argument("--login", required=True, help="the account's login name")
+    staff_add_parser.add_argument(
+        "--display-name", required=True, help="the name shown in movement history"
+    )
+    staff_add_parser.add_argument("--role", required=True, help="the account's role: clerk or manager")
+    staff_add_parser.add_argument(
+        "--password",
+        default=None,
+        help="the account's password; omit it to be prompted (keeps it out of the shell history)",
+    )
+
+    staff_set_role_parser = staff_subparsers.add_parser(
+        "set-role", help="change an account's role (clerk or manager)"
+    )
+    _add_db_argument(staff_set_role_parser)
+    staff_set_role_parser.add_argument("login_name", help="the account's login name")
+    staff_set_role_parser.add_argument(
+        "role", help="the new role: clerk or manager; the last manager cannot be demoted"
+    )
+
+    staff_reset_parser = staff_subparsers.add_parser(
+        "reset-password", help="replace an account's password (the old one stops working)"
+    )
+    _add_db_argument(staff_reset_parser)
+    staff_reset_parser.add_argument("login_name", help="the account's login name")
+    staff_reset_parser.add_argument(
+        "--password",
+        default=None,
+        help="the new password; omit it to be prompted (keeps it out of the shell history)",
+    )
+
     return parser
 
 
@@ -421,6 +583,23 @@ def main(argv: Sequence[str] | None = None) -> int:
             return backup_status()
         if args.command == "backup-verify":
             return backup_verify(Path(args.file))
+
+        if args.command == "staff":
+            if args.staff_command == "list":
+                return staff_list(_resolve_db(args))
+            if args.staff_command == "add":
+                password = _staff_password("staff add", args.password)
+                if password is None:
+                    return 1
+                return staff_add(
+                    _resolve_db(args), args.login, args.display_name, password, args.role
+                )
+            if args.staff_command == "set-role":
+                return staff_set_role(_resolve_db(args), args.login_name, args.role)
+            password = _staff_password("staff reset-password", args.password)
+            if password is None:
+                return 1
+            return staff_reset_password(_resolve_db(args), args.login_name, password)
 
         return serve(_resolve_db(args), args.host, args.port)
     except (ValueError, DomainError) as exc:

@@ -1,0 +1,71 @@
+<!doctype html>
+{#
+  The manager-only staff accounts screen (staff-accounts 6.2, D6).
+
+  Extends `base.html` — the shell owns `<head>`, nav, the message region and the
+  one stylesheet/one defer script (contracts/pages.md §2), so this page carries no
+  inline `<style>`/`<script>`: form submission, refusal display, in-flight submit
+  disabling and the expired-session refill all live in `/static/app.js`, which
+  expects exactly the hooks this template renders (`form.staff[action][data-method]`,
+  one `[role="status"]` region per form).
+
+  Every control is a form posting JSON to the manager-gated endpoint that owns
+  the operation — `/api/staff/{id}/role` and `/api/staff/{id}/password` (5.2) —
+  so the page has no second write path (INV-1); after a write the page reloads
+  and re-reads the accounts from the database. The listing is the shared staff
+  service's own rows, so the role picker offers exactly the accepted values
+  (`clerk`, `manager` — never the internal member names) and the stored role
+  decides which option carries `selected`. Nothing here prints a password: the
+  password form carries only the field the endpoint accepts, and the stored
+  value is the project's PBKDF2 hash, which this page never renders.
+#}
+{% extends "base.html" %}
+
+{% block title %}Staff{% endblock %}
+
+{% block content %}
+  <h1>Staff</h1>
+  <p>
+    {{ accounts | length }} account(s) on file. Every account that can sign in
+    to this kitchen: change a role (the picker offers the roles the endpoints
+    accept) or reset a password here — a reset replaces the old password, it
+    never prints one.
+  </p>
+
+  {% for account in accounts %}
+    <article class="staff-account" data-user-id="{{ account.id }}">
+      <h2>{{ account.display_name }}</h2>
+      <p class="meta">
+        Signs in as <span class="login-name">{{ account.login_name }}</span>,
+        a <span class="badge role">{{ account.role }}</span>.
+      </p>
+
+      {# Role change: PUT the account's role; the picker offers exactly the
+         accepted values, pre-filled with the stored role, and the last-manager
+         rule is the service's — a refusal names the situation. #}
+      <form class="staff staff-role" action="/api/staff/{{ account.id }}/role" data-method="PUT">
+        <label>Role
+          <select name="role">
+            <option value="clerk"{% if account.role == "clerk" %} selected{% endif %}>clerk</option>
+            <option value="manager"{% if account.role == "manager" %} selected{% endif %}>manager</option>
+          </select>
+        </label>
+        <button type="submit" class="ghost">Save role</button>
+        <p class="staff-status" role="status" hidden></p>
+      </form>
+
+      {# Password reset: PUT the new password; it is stored only as the
+         project's hash, the new password authenticates at sign-in immediately,
+         and no page or response ever echoes it. #}
+      <form class="staff staff-password" action="/api/staff/{{ account.id }}/password" data-method="PUT">
+        <label>New password
+          <input name="password" type="password" required>
+        </label>
+        <button type="submit" class="ghost">Reset password</button>
+        <p class="staff-status" role="status" hidden></p>
+      </form>
+    </article>
+  {% else %}
+    <p class="empty">No accounts yet — the kitchen has nobody to sign in.</p>
+  {% endfor %}
+{% endblock %}

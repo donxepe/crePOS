@@ -93,7 +93,7 @@ The pages:
 | `/production` | log a run, see what previous runs took out of stock |
 | `/orders` | the order intake screen: build and edit the open order in category sections, choose the channel, fire, cancel, comp and settle — the whole order lifecycle on one screen |
 | `/sales` | the sales record: what the kitchen has charged, newest first, each sale with its total, its method and its kitchen ticket; the page records nothing |
-| `/reports` | dish costs and margins, the period summary, the value of the shelf |
+| `/reports` | dish costs and margins, the period summary, the window's sales and revenue, the value of the shelf |
 | `/staff` | the manager-only staff accounts screen: every account with its role, with role-change and password-reset forms; a clerk is refused in words, and the nav link is manager-only |
 
 ---
@@ -1231,7 +1231,7 @@ curl -b cookies.txt 'http://127.0.0.1:8000/api/sales/7'   # one sale, for a repr
 
 ## 10. Reports
 
-`/reports` replaces the spreadsheet. Three blocks, all read from the ledger:
+`/reports` replaces the spreadsheet. Four blocks, all read from the ledger:
 
 1. **Dish costs** — the catalog table (batch size, selling price, cost per batch,
    cost per plate, margin per plate) at the prices in force now. A negative margin is
@@ -1240,7 +1240,13 @@ curl -b cookies.txt 'http://127.0.0.1:8000/api/sales/7'   # one sale, for a repr
    **Last 30 days** and **Whole ledger**. It lists production by dish, waste by item
    with its quantity and value, and the four movement totals
    (`received / produced / wasted / corrected`).
-3. **Current stock value** — every item on the shelf with its unit cost and value,
+3. **Sales & revenue** — what the window earned, at the prices each sale was
+   settled with: the total revenue and the sale count, revenue by payment
+   method and by channel (a sale that settled no order — the legacy counter
+   path — is reported under `unattributed`), and revenue by dish with
+   whole-order comps kept as their own deduction. The picker's window re-renders
+   it with the rest of the page.
+4. **Current stock value** — every item on the shelf with its unit cost and value,
    priced at the price in force today, plus the total.
 
 Read through the API, the same payload is `GET /api/summaries/period?from&to`:
@@ -1259,11 +1265,37 @@ capture, the window covers the seed receipts and the Dark Chocolate receipt
 (`received 24.40`), the 30-plate run (`produced 3.06`) and a butter price of 5.50
 in force (`ending_stock_value 22.19`).
 
+The revenue section reads through the API the same way — `GET
+/api/summaries/sales?from&to`, the same window grammar, answering the same
+figures the page prints:
+
+```bash
+curl -b cookies.txt 'http://127.0.0.1:8000/api/summaries/sales?from=<from>&to=<to>'   # the capture below used from=2026-12-18&to=2026-12-18
+# → {"total_revenue":"18.00","sale_count":5,
+#    "by_payment_method":{"CASH":"9.00","CARD":"9.00","TRANSFER":"0.00","PLATFORM":"0.00"},
+#    "by_channel":{"whatsapp":"9.00","uber_eats":"0.00","counter":"6.00","unattributed":"3.00"},
+#    "by_dish":[{"dish":"Crêpe Classique","plates":11,"revenue":"24.00"}],
+#    "order_level_comp":"6.00"}
+```
+
+The capture's window holds four settled orders and one legacy counter sale:
+6.00 CASH on the counter; a whatsapp order whose single 9.00 line a manager
+comped to zero, settled CARD at 0.00; an uber_eats order comped whole (6.00),
+settled PLATFORM at 0.00; a further whatsapp order of 9.00 settled CARD; and
+the legacy sale of 3.00 with no order behind it, which is why `unattributed`
+carries 3.00. The dish row merges all eleven plates across both recording
+paths: 33.00 gross less the 9.00 line comp is 24.00, and the whole-order comp
+stays its own 6.00 deduction — 24.00 − 6.00 = 18.00, the total, to the cent.
+An empty window answers zeros and an empty dish list: the section stays, never
+an error.
+
 Three things this page deliberately does:
 
-- **History stays frozen.** The dish costs, the waste value and the four totals come
-  from the snapshot each row was written with. Appending a new price row moves only
-  `ending_stock_value`; every other figure in the window reads exactly the same.
+- **History stays frozen.** The dish costs, the waste value, the four totals and
+  the window's revenue come from the snapshot each row was written with — a sale
+  carries the total settlement charged it, so appending a new price row moves
+  only `ending_stock_value`, and a price change never rewrites a sale that
+  already happened.
 - **Movement totals are money, not quantity.** 5 kg cannot be added to 3 L, so each
   total is the sum of the cents those movements were booked at, and they are unsigned:
   a −0.200 kg correction counts as stock that moved, not as negative stock.
@@ -1490,6 +1522,7 @@ the entry list read exactly the same before and after.
 | GET | `/api/sales?from&to` | the sales list, newest first, in a UTC window |
 | GET | `/api/sales/{id}` | one recorded sale |
 | GET | `/api/summaries/period?from&to` | the period report |
+| GET | `/api/summaries/sales?from&to` | the sales report — totals, payment-method and channel breakdowns, per-dish revenue |
 | GET | `/api/backup/status` | the derived backup status — state, last good backup, next due, flag, protection; signed-in |
 | GET | `/api/backup/runs?limit=20` | recent backup run records, newest first; signed-in |
 | PUT | `/api/backup/config` | the deliberate cadence change (`{cadence: daily\|hourly}`); Origin guard, recomputes `next_due` |

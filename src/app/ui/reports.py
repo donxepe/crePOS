@@ -11,6 +11,11 @@ cannot report different numbers for the same ledger (SC-002). No reported figure
 computed here or in the template; the only arithmetic in this module is the date maths
 behind the preset links.
 
+The sales-and-revenue section (sales-reports change, D5) reads
+`services/sales.py::sales_summary` once for the same window the page's bounds name —
+the exact payload `GET /api/summaries/sales` returns — so page and endpoint cannot
+disagree, and the section renders no figure of its own.
+
 The window is a plain GET form: `?from=2026-10-22&to=2026-11-22`. Bounds go through the
 same `api/parsing.py::parse_window_bound` the production log and the summary endpoint use,
 so a bare date means the whole UTC day at both ends, an omitted bound leaves that side
@@ -45,6 +50,7 @@ from app.api.parsing import parse_window_bound
 from app.auth import get_session
 from app.models import utc_now
 from app.services.recipes import recipe_catalog
+from app.services.sales import sales_summary
 from app.services.summaries import period_summary, stock_valuation, unpriced_movements
 from app.ui.layout import render_page, require_session
 
@@ -70,7 +76,8 @@ def preset_links() -> list[dict[str, str]]:
 
 
 def create_reports_ui_router() -> APIRouter:
-    """`GET /reports`: the dish cost table, the period summary, the shelf value."""
+    """`GET /reports`: the dish cost table, the period summary, the sales-and-revenue
+    section, the shelf value."""
     router = APIRouter()
 
     @router.get("/reports")
@@ -85,6 +92,9 @@ def create_reports_ui_router() -> APIRouter:
         lower = parse_window_bound(from_date, "from", is_upper=False) if from_date else None
         upper = parse_window_bound(to_date, "to", is_upper=True) if to_date else None
         summary = period_summary(session, from_at=lower, to_at=upper)
+        # The same single read `GET /api/summaries/sales` answers with (sales-reports D5):
+        # one `sales_summary` call over the parsed window, no figure computed here.
+        sales = sales_summary(session, from_at=lower, to_at=upper)
         valuation = stock_valuation(session)
         # `layout.render_page` injects the shell's `currency`, `user` and `page`;
         # the page's own figures stay exactly as the services computed them.
@@ -98,6 +108,7 @@ def create_reports_ui_router() -> APIRouter:
                 "presets": preset_links(),
                 "dishes": recipe_catalog(session),
                 "summary": summary,
+                "sales": sales,
                 "unpriced": unpriced_movements(session, from_at=lower, to_at=upper),
                 "stock_value": summary["ending_stock_value"],
                 "stock_rows": valuation.rows,

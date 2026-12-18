@@ -19,6 +19,10 @@ This module is the read and render half of that record:
   version the sale pinned;
 * `list_sales` answers every sale newest-first, optionally bracketed by an
   inclusive `from`/`to` window;
+* `sales_summary` answers a window's revenue — totals, fixed-key zero-filled
+  breakdowns by payment method and channel, and the per-dish section merging
+  both recording paths with comps netted by scope — as SQL-grouped reads over
+  the `sale` ledger (sales-reports D2/D3/D4/D6);
 * `get_sale` and `get_sale_row` answer one sale by id, or refuse with 404;
 * `ticket_lines` renders the dishes a kitchen ticket shows — name and plate
   count, no money, because a ticket is a work order, not a bill.
@@ -30,13 +34,15 @@ deduction path (INV-1).
 """
 
 from datetime import datetime
+from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.errors import NOT_FOUND, DomainError
-from app.models.recipe import RecipeVersion
-from app.models.sale import Sale, SaleLine
+from app.models.order import Order, OrderChannel, OrderEvent, OrderLine
+from app.models.recipe import Recipe, RecipeVersion
+from app.models.sale import PaymentMethod, Sale, SaleLine
 from app.times import format_timestamp
 from app.units import format_cents, format_plates
 
@@ -124,6 +130,225 @@ def get_sale(session: Session, sale_id: int) -> Sale:
     if sale is None:
         raise DomainError(NOT_FOUND, f"sale {sale_id} does not exist")
     return sale
+
+
+# The fixed channel key for a sale that settled no order (D4): the legacy
+# counter path predates orders and keeps NULL `order_id` (migration 1.3), so
+# its revenue is reported under this label rather than dropped or guessed at.
+UNATTRIBUTED = "unattributed"
+
+
+def _in_window(query, from_at: datetime | None, to_at: datetime | None):
+    """A sale query bracketed by the window, both bounds inclusive.
+
+    The same bounds rule `list_sales` applies — instants in naive UTC against
+    `created_at`, which is how it is stored — so a window means one thing
+    across every read here (design D2), and `ix_sale_created_at` resolves it.
+    """
+    if from_at is not None:
+        query = query.where(Sale.created_at >= from_at)
+    if to_at is not None:
+        query = query.where(Sale.created_at <= to_at)
+    return query
+
+
+def _window_totals(session: Session, *, from_at: datetime | None, to_at: datetime | None) -> tuple[int, int]:
+    """`(total cents, sale count)` of the sales in the window, one aggregate read.
+
+    The figure is the stored snapshots summed — `Sale.total_cents`, never a
+    re-multiplication — so a later recipe save cannot move a past window
+    (INV-5). `COALESCE` makes an empty window answer 0 cents: zeros, not
+    absence (the delta's empty-window scenario).
+    """
+    query = _in_window(
+        select(func.count(), func.coalesce(func.sum(Sale.total_cents), 0)).select_from(Sale),
+        from_at,
+        to_at,
+    )
+    sale_count, total_cents = session.execute(query).one()
+    return total_cents, sale_count
+
+
+def _window_method_totals(session: Session, *, from_at: datetime | None, to_at: datetime | None) -> dict[str, str]:
+    """Revenue per payment method in the window, every method listed (D4).
+
+    Grouped in SQL over the `sale` ledger; the keys are filled from the enum,
+    so an unused method appears at `0.00` rather than being omitted, and the
+    figures sum to the window's total by construction — every sale has exactly
+    one method.
+    """
+    query = _in_window(
+        select(Sale.payment_method, func.sum(Sale.total_cents))
+        .select_from(Sale)
+        .group_by(Sale.payment_method),
+        from_at,
+        to_at,
+    )
+    sums = dict(session.execute(query).all())
+    return {method.name: format_cents(sums.get(method, 0)) for method in PaymentMethod}
+
+
+def _window_channel_totals(session: Session, *, from_at: datetime | None, to_at: datetime | None) -> dict[str, str]:
+    """Revenue per order channel in the window, orderless sales under `unattributed` (D4).
+
+    The channel is the order each sale settled, read through the `order_id`
+    reference (D1); a sale that settled no order — the legacy counter path —
+    has NULL `order_id` and is reported under `UNATTRIBUTED` rather than
+    dropped or guessed. Fixed keys, zero-filled, summing to the total by
+    construction: every sale carries exactly one channel label.
+    """
+    query = _in_window(
+        select(Order.channel, func.sum(Sale.total_cents))
+        .select_from(Sale)
+        .join(Order, Sale.order_id == Order.id, isouter=True)
+        .group_by(Order.channel),
+        from_at,
+        to_at,
+    )
+    sums: dict[str, int] = {}
+    for channel, cents in session.execute(query).all():
+        key = UNATTRIBUTED if channel is None else channel.value
+        sums[key] = sums.get(key, 0) + cents
+    return {
+        **{channel.value: format_cents(sums.get(channel.value, 0)) for channel in OrderChannel},
+        UNATTRIBUTED: format_cents(sums.get(UNATTRIBUTED, 0)),
+    }
+
+
+def _window_dish_gross(session: Session, *, from_at: datetime | None, to_at: datetime | None) -> dict[str, list[int]]:
+    """Gross plates and revenue per dish across both recording paths (D3).
+
+    One query per path, merged in Python keyed by `Recipe.name` — the same
+    grouping key `_production_by_dish` uses, so a dish reads as one name
+    everywhere:
+
+    * the legacy path: `SaleLine` rows of the window's sales (no comps exist
+      on this path — comps are an order-lifecycle concept);
+    * the settled path: `OrderLine` rows of the orders the window's sales
+      settled, joined through `Sale.order_id` — a settlement sale holds no
+      `SaleLine`, so the two paths never double-count a dish.
+
+    Every figure is a stored snapshot summed (`line_total_cents`, `plates`),
+    never a re-multiplication, so a later recipe save cannot move a past
+    window (INV-5).
+    """
+    legacy = (
+        select(Recipe.name, func.sum(SaleLine.plates), func.sum(SaleLine.line_total_cents))
+        .select_from(SaleLine)
+        .join(Sale, SaleLine.sale_id == Sale.id)
+        .join(RecipeVersion, RecipeVersion.id == SaleLine.recipe_version_id)
+        .join(Recipe, Recipe.id == RecipeVersion.recipe_id)
+    )
+    settled = (
+        select(Recipe.name, func.sum(OrderLine.plates), func.sum(OrderLine.line_total_cents))
+        .select_from(Sale)
+        .join(Order, Sale.order_id == Order.id)
+        .join(OrderLine, OrderLine.order_id == Order.id)
+        .join(RecipeVersion, RecipeVersion.id == OrderLine.recipe_version_id)
+        .join(Recipe, Recipe.id == RecipeVersion.recipe_id)
+    )
+    dishes: dict[str, list[int]] = {}
+    for query in (legacy, settled):
+        for name, plates, cents in session.execute(
+            _in_window(query, from_at, to_at).group_by(Recipe.name)
+        ).all():
+            entry = dishes.setdefault(name, [0, 0])
+            entry[0] += plates
+            entry[1] += cents
+    return dishes
+
+
+def _window_line_comp_totals(session: Session, *, from_at: datetime | None, to_at: datetime | None) -> dict[str, int]:
+    """Line-scoped comp amounts per dish over the window's settled orders (D3).
+
+    A comp is an `OrderEvent` scoped to one line (`comp_order_line_id` set),
+    and it reduces the dish that line belongs to. The window rides on the
+    sale that settled the order (D2); the service guarantees a comp never
+    exceeds its scope's remainder, so netting it here cannot drive a dish
+    negative.
+    """
+    query = (
+        select(Recipe.name, func.sum(OrderEvent.comp_amount_cents))
+        .select_from(OrderEvent)
+        .join(OrderLine, OrderLine.id == OrderEvent.comp_order_line_id)
+        .join(RecipeVersion, RecipeVersion.id == OrderLine.recipe_version_id)
+        .join(Recipe, Recipe.id == RecipeVersion.recipe_id)
+        .join(Sale, Sale.order_id == OrderLine.order_id)
+        .where(OrderEvent.comp_amount_cents.is_not(None))
+    )
+    return dict(
+        session.execute(_in_window(query, from_at, to_at).group_by(Recipe.name)).all()
+    )
+
+
+def _window_order_level_comp(session: Session, *, from_at: datetime | None, to_at: datetime | None) -> int:
+    """Whole-order comp amounts over the window's settled orders, in cents (D3).
+
+    A whole-order comp (`comp_order_line_id` null) is unattributable to any
+    dish, so it is reported as its own deduction figure and never absorbed
+    into a dish row — pro-rata absorption would invent a split the ledger
+    never recorded.
+    """
+    query = (
+        select(func.coalesce(func.sum(OrderEvent.comp_amount_cents), 0))
+        .select_from(OrderEvent)
+        .join(Sale, Sale.order_id == OrderEvent.order_id)
+        .where(
+            OrderEvent.comp_order_line_id.is_(None),
+            OrderEvent.comp_amount_cents.is_not(None),
+        )
+    )
+    return session.execute(_in_window(query, from_at, to_at)).scalar_one()
+
+
+def sales_summary(
+    session: Session,
+    *,
+    from_at: datetime | None = None,
+    to_at: datetime | None = None,
+) -> dict[str, Any]:
+    """The window's revenue: totals, fixed-key breakdowns, and the per-dish
+    section over the `sale` ledger.
+
+    `{"total_revenue": "22.50", "sale_count": 2, "by_payment_method": {...},
+    "by_channel": {...}, "by_dish": [...], "order_level_comp": "0.00"}`.
+    Every figure is a `format_cents` string read from the amounts the sales
+    were written with (`Sale.total_cents`), summed as integers in SQL — no
+    float is computed anywhere — so a later price change cannot rewrite a
+    past window (INV-5). The window is `sale.created_at`, both bounds
+    inclusive, the same grammar `list_sales` uses (D2).
+
+    The breakdowns are fixed-key and zero-filled (D4): `by_payment_method`
+    lists every `PaymentMethod`, and `by_channel` the three `OrderChannel`
+    values plus `unattributed` for sales that settled no order, so each dict
+    sums to `total_revenue` without a missing-key branch. An empty window
+    answers zeros, an empty `by_dish`, and zero-filled breakdowns, never an
+    error or a missing section.
+
+    The per-dish section merges both recording paths keyed by dish name (D3):
+    each row is `{"dish": name, "plates": plates, "revenue": cents}`, ordered
+    by revenue desc with the dish name as tie-break. Line-scoped comps net
+    against their dish; whole-order comps are reported as `order_level_comp`,
+    their own deduction. The identity `total_revenue = Σ dish revenue −
+    order_level_comp` then holds by construction, because a settled sale's
+    charged total is Σ line totals − Σ line comps − Σ order comps.
+    """
+    total_cents, sale_count = _window_totals(session, from_at=from_at, to_at=to_at)
+    dishes = _window_dish_gross(session, from_at=from_at, to_at=to_at)
+    for name, comp_cents in _window_line_comp_totals(session, from_at=from_at, to_at=to_at).items():
+        dishes[name][1] -= comp_cents
+    dish_rows = [
+        {"dish": name, "plates": plates, "revenue": format_cents(cents)}
+        for name, (plates, cents) in sorted(dishes.items(), key=lambda item: (-item[1][1], item[0]))
+    ]
+    return {
+        "total_revenue": format_cents(total_cents),
+        "sale_count": sale_count,
+        "by_payment_method": _window_method_totals(session, from_at=from_at, to_at=to_at),
+        "by_channel": _window_channel_totals(session, from_at=from_at, to_at=to_at),
+        "by_dish": dish_rows,
+        "order_level_comp": format_cents(_window_order_level_comp(session, from_at=from_at, to_at=to_at)),
+    }
 
 
 def ticket_lines(sale: Sale) -> list[dict[str, object]]:

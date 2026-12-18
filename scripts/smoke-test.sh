@@ -3,7 +3,8 @@
 #
 #   CREPOS_PASSWORD=... ./scripts/smoke-test.sh http://192.168.1.112:8000
 #
-# Exercises the paths a browser takes: sign-in, the authenticated pages, the
+# Exercises the paths a browser takes: sign-in, the authenticated pages and
+# `/api/backup/status` (which tolerates a `not-configured` kitchen), the
 # Origin guard and one deliberate bad password. Exits non-zero on the first
 # unexpected answer, so it can gate a deploy or a cron watchdog.
 #
@@ -53,6 +54,11 @@ check 'POST /auth/login' 200 "$(code POST /auth/login "$LOGIN_BODY")" "$(cat /tm
 for path in /stock /recipes /production /reports /auth/me; do
   check "GET $path (signed in)" 200 "$(code GET "$path")" "$(cat /tmp/crepos-smoke.body)"
 done
+
+# The backup status endpoint answers 200 for every working kitchen, and a
+# kitchen with no CREPOS_BACKUP_DIR reports `not-configured` — a valid 200
+# state — so a disabled backup directory still passes this check.
+check 'GET /api/backup/status (signed in)' 200 "$(code GET /api/backup/status)" "$(cat /tmp/crepos-smoke.body)"
 
 check 'wrong password refused' 401 "$(code POST /auth/login "$(json "$USER_NAME" 'definitely-not-the-password')")" "$(cat /tmp/crepos-smoke.body)"
 check 'Origin guard blocks a foreign Origin' 401 \

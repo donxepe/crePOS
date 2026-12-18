@@ -40,7 +40,7 @@ The interface the implementation must provide (RED until T019 rewrites
 * `GET /` renders `dashboard.html` extending `base.html`, with `user`
   (signed-in display name in the header), `currency`, the low-stock count as
   `<a href="/stock">`, and `#backup-status` holding exactly one paragraph
-  stating whether automatic backups are configured now (see below);
+  stating that no automatic copies are being taken (see below);
 * the four page templates and `signin.html` extend `base.html`, so the shell
   assertions hold on every page.
 
@@ -81,12 +81,15 @@ requirement "Staff-screen copy names the place and states truth", scenario
 > - **THEN** it states whether automatic backups are configured now, not a
 >   promise of a future feature
 
-The section renders from the startup configuration: `CREPOS_BACKUP_DIR` — the
-variable 002-db-backup's quickstart names — set and usable, the section states
-automatic backups are configured; unset, it states they are not configured,
-with no promise of a future feature and no build-system leak. An unusable
-value stops startup with the variable named and the fix stated (Quality
-Standards: fail fast, not at request time).
+The change database-backup (task 1.1, truth first) corrects that scenario:
+the repository has no backup cycle, so a usable `CREPOS_BACKUP_DIR` — the
+variable 002-db-backup's quickstart names — is not evidence that automatic
+backups run. The section no longer renders from the startup configuration;
+regardless of the variable it states that automatic backups are not running
+and no copies of the kitchen database are being taken, with no promise of a
+future feature and no build-system leak. `CREPOS_BACKUP_DIR` remains
+startup-validated: an unusable value stops startup with the variable named
+and the fix stated (Quality Standards: fail fast, not at request time).
 
 The change ui-display-language (task 1.3) fixes the unpriced note's
 pluralization (F14): its count phrase agrees with its count — "1 item has no
@@ -97,14 +100,24 @@ plural — instead of the "item(s) have" hack. The guidance half of the note
 ingredient-price-entry R3 contract quoted above, unchanged.
 """
 
+import hashlib
 import os
 import re
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
+from app.backup.state import (
+    SCHEMA_VERSION,
+    BackupState,
+    GoodBackup,
+    OffsiteRecord,
+    RunRecord,
+    write_state,
+)
 from app.cli import seed_demo
 from app.main import create_app
 
@@ -196,6 +209,104 @@ def _backup_section(html: str) -> str:
 def _text(fragment: str) -> str:
     """The fragment with tags and whitespace collapsed, for honest-word checks."""
     return re.sub(r"\s+", " ", re.sub(r"<[^>]*>", " ", fragment)).strip()
+
+
+def _seed_future_backup_state(backup_dir: Path) -> None:
+    """Pre-seed `state.json` with a future `next_due` (design §"persisted
+    scheduling"): the lifespan scheduler (database-backup task 4.6) then has
+    no missed boundary to record and no due to spawn, so a test that creates
+    an app with a backup directory observes only what it is about."""
+    moment = datetime.now(UTC) + timedelta(days=1)
+    write_state(
+        backup_dir,
+        BackupState(
+            schema_version=SCHEMA_VERSION,
+            cadence="daily",
+            next_due=moment.isoformat().replace("+00:00", "Z"),
+            last_good_backup=None,
+            last_run=None,
+            offsite=None,
+            retention_counts={"daily": 7, "weekly": 4, "monthly": 12},
+            verified_copies=[],
+        ),
+    )
+
+
+def _iso_z(moment: datetime) -> str:
+    """One UTC instant as the state contract's `...Z` timestamp."""
+    return moment.isoformat().replace("+00:00", "Z")
+
+
+def _verified_copy(backup_dir: Path, *, age: timedelta = timedelta(hours=1), name: str = "crepos-backup.db") -> GoodBackup:
+    """A real file beside the state, matching its recorded size and SHA-256,
+    so `check_last_good` counts it as a usable recovery point."""
+    content = b"kitchen snapshot bytes"
+    (backup_dir / name).write_bytes(content)
+    return GoodBackup(
+        path=name,
+        created_at=_iso_z(datetime.now(UTC) - age),
+        sha256=hashlib.sha256(content).hexdigest(),
+        size_bytes=len(content),
+    )
+
+
+def _run_record(outcome: str, reason: str | None, *, planned_at: datetime) -> RunRecord:
+    """One `ScheduledRun` record as the cycle/scheduler would have appended."""
+    return RunRecord(
+        run_id="run-test",
+        planned_at=_iso_z(planned_at),
+        outcome=outcome,
+        reason=reason,
+        duration_ms=1000,
+        offsite_status=None,
+        copy_path=None,
+    )
+
+
+def _offsite_record(status: str, *, last_sync_at: datetime | None = None) -> OffsiteRecord:
+    """The recorded offsite result mirrored into `state.json`."""
+    return OffsiteRecord(
+        status=status,
+        last_sync_at=_iso_z(last_sync_at or datetime.now(UTC) - timedelta(hours=2)),
+        destination="/srv/offsite/crepos",
+        mirrored_sha256=[],
+    )
+
+
+def _backup_state(
+    backup_dir: Path,
+    *,
+    next_due: str,
+    last_good: GoodBackup | None = None,
+    last_run: RunRecord | None = None,
+    offsite: OffsiteRecord | None = None,
+) -> None:
+    """Persist one v1 `state.json`; the future due keeps the lifespan
+    scheduler from recording or spawning anything during the test."""
+    write_state(
+        backup_dir,
+        BackupState(
+            schema_version=SCHEMA_VERSION,
+            cadence="daily",
+            next_due=next_due,
+            last_good_backup=last_good,
+            last_run=last_run,
+            offsite=offsite,
+            retention_counts={"daily": 7, "weekly": 4, "monthly": 12},
+            verified_copies=[],
+        ),
+    )
+
+
+def _future_due() -> str:
+    """A `next_due` a day out: no missed boundary, nothing due to spawn."""
+    return _iso_z(datetime.now(UTC) + timedelta(days=1))
+
+
+def _claims_full_protection(words: str) -> bool:
+    """Whether the copy claims full protection: "not fully protected" is the
+    honest copy for a lagging or unreachable mirror, not a claim."""
+    return re.search(r"(?<!not )fully protected", words) is not None
 
 
 # --- startup config: fail fast, before anything is served ---------------------
@@ -297,11 +408,14 @@ def test_the_auth_router_is_mounted_and_protected(monkeypatch, tmp_path):
     assert _envelope(me)["code"] == "UNAUTHORIZED"
 
 
-# --- landing page: honest placeholder, live figures ---------------------------
+# --- landing page: backup status states, live figures -------------------------
 
 
-def test_backup_status_is_one_honest_paragraph_and_no_dead_divs(monkeypatch, tmp_path):
-    """research R7: one paragraph, no empty nodes; the `id` stays for feature 002."""
+def test_backup_section_keeps_a_paragraph_and_no_dead_nodes(monkeypatch, tmp_path):
+    """Frozen pages contract (specs/003-responsive-ui §4): `#backup-status`
+    keeps a paragraph and no empty child divs; research R7: no script may fill
+    the section — the backup state renders server-side (design §"Status
+    derivation and surfaces": the dashboard uses no client computation)."""
     _set_config(monkeypatch, tmp_path)
 
     with TestClient(create_app()) as client:
@@ -311,18 +425,168 @@ def test_backup_status_is_one_honest_paragraph_and_no_dead_divs(monkeypatch, tmp
     assert "<div" not in section, f"the four empty divs must be gone: {section!r}"
     assert "<script" not in section, f"no script may fill the section (research R7): {section!r}"
     paragraphs = re.findall(r"<p\b[^>]*>", section)
-    assert len(paragraphs) == 1, f"exactly one paragraph expected, found {len(paragraphs)}: {section!r}"
+    assert len(paragraphs) >= 1, f"the contract requires a paragraph, found none: {section!r}"
     words = _text(section).lower()
     assert "backup" in words, f"the paragraph must talk about backups: {_text(section)!r}"
-    assert "not configured" in words, (
-        f"the paragraph must state backups are not configured yet: {_text(section)!r}"
+
+
+def test_dashboard_backup_section_shows_the_healthy_backup_state(monkeypatch, tmp_path):
+    """database-backup task 5.3; spec "A healthy backup state is visible
+    without server access": after a good backup and a current offsite sync the
+    dashboard shows the last good backup time, the next due time, and full
+    protection — the shared status derivation rendered server-side, so page
+    and JSON cannot disagree (design §"Status derivation and surfaces")."""
+    backup_dir = tmp_path / "backups"
+    backup_dir.mkdir()
+    good = _verified_copy(backup_dir)
+    due = datetime.now(UTC) + timedelta(days=1)
+    _backup_state(
+        backup_dir,
+        next_due=_iso_z(due),
+        last_good=good,
+        offsite=_offsite_record("current"),
+    )
+    _set_config(monkeypatch, tmp_path, CREPOS_BACKUP_DIR=str(backup_dir))
+
+    with TestClient(create_app()) as client:
+        response = client.get("/")
+    assert response.status_code == 200
+    words = _text(_backup_section(response.text)).lower()
+    assert good.created_at[:10] in response.text, f"the last good backup time must be shown: {words!r}"
+    assert due.strftime("%Y-%m-%d") in response.text, f"the next due time must be shown: {words!r}"
+    assert "last good" in words, f"the section must name the last good backup: {words!r}"
+    assert "next due" in words, f"the section must name the next due time: {words!r}"
+    assert "fully protected" in words, (
+        f"healthy with a current offsite copy must claim full protection: {words!r}"
     )
 
 
-def test_the_backup_section_states_not_configured_without_a_future_promise(monkeypatch, tmp_path):
-    """F7 / spec scenario "Backup section states the shipped truth": with no
-    `CREPOS_BACKUP_DIR` the default state states the shipped truth — automatic
-    backups are not configured — and promises no future feature."""
+def test_dashboard_backup_section_states_no_good_backup_yet(monkeypatch, tmp_path):
+    """Spec "A fresh configured install does not claim backups are running":
+    a configured `CREPOS_BACKUP_DIR` with no verified copy states that no good
+    backup exists yet — never that backups are configured, healthy, or fully
+    protected. This replaces the interim "no copies" pin of task 1.1: the
+    configured directory is now real state, and the copy must follow it."""
+    backup_dir = tmp_path / "backups"
+    backup_dir.mkdir()
+    _seed_future_backup_state(backup_dir)  # configured, nothing recorded yet
+    _set_config(monkeypatch, tmp_path, CREPOS_BACKUP_DIR=str(backup_dir))
+
+    with TestClient(create_app()) as client:
+        response = client.get("/")
+    assert response.status_code == 200
+    words = _text(_backup_section(response.text)).lower()
+    assert "no good backup" in words, f"the section must state no good backup exists yet: {words!r}"
+    assert "healthy" not in words, f"a fresh install must not claim healthy: {words!r}"
+    assert "fully protected" not in words, f"a fresh install must not claim protection: {words!r}"
+
+
+def test_dashboard_backup_section_flags_the_failed_run_with_its_recorded_reason(monkeypatch, tmp_path):
+    """Spec "Failed and missed runs are visibly flagged": the last run failed
+    (`verification-failed` is the reason the cycle records) — the section shows
+    the flag with the recorded reason, and the still-usable last good copy
+    stays visible (design §"Status derivation and surfaces")."""
+    backup_dir = tmp_path / "backups"
+    backup_dir.mkdir()
+    good = _verified_copy(backup_dir)
+    _backup_state(
+        backup_dir,
+        next_due=_future_due(),
+        last_good=good,
+        last_run=_run_record("failed", "verification-failed", planned_at=datetime.now(UTC) - timedelta(minutes=30)),
+    )
+    _set_config(monkeypatch, tmp_path, CREPOS_BACKUP_DIR=str(backup_dir))
+
+    with TestClient(create_app()) as client:
+        response = client.get("/")
+    assert response.status_code == 200
+    words = _text(_backup_section(response.text)).lower()
+    assert "verification-failed" in words, f"the recorded failure reason must be visible: {words!r}"
+    assert good.created_at[:10] in response.text, f"the last good copy stays visible: {words!r}"
+
+
+def test_dashboard_backup_section_flags_the_missed_run(monkeypatch, tmp_path):
+    """Spec "Failed and missed runs are visibly flagged": a scheduled
+    occurrence was missed while the app was down (`app-not-running` is the
+    reason the scheduler records) — the section shows the distinct flag with
+    the recorded reason until a good backup occurs."""
+    backup_dir = tmp_path / "backups"
+    backup_dir.mkdir()
+    good = _verified_copy(backup_dir)
+    _backup_state(
+        backup_dir,
+        next_due=_future_due(),
+        last_good=good,
+        last_run=_run_record("missed", "app-not-running", planned_at=datetime.now(UTC) - timedelta(hours=25)),
+    )
+    _set_config(monkeypatch, tmp_path, CREPOS_BACKUP_DIR=str(backup_dir))
+
+    with TestClient(create_app()) as client:
+        response = client.get("/")
+    assert response.status_code == 200
+    words = _text(_backup_section(response.text)).lower()
+    assert "missed" in words, f"the missed run must be visibly flagged: {words!r}"
+    assert "app-not-running" in words, f"the recorded missed reason must be visible: {words!r}"
+    assert good.created_at[:10] in response.text, f"the last good copy stays visible: {words!r}"
+
+
+def test_dashboard_backup_section_shows_the_offsite_mirror_behind(monkeypatch, tmp_path):
+    """database-backup spec "local-vs-offsite protection": a current local copy
+    with an offsite mirror that is behind reads `behind` — the section shows
+    the local copy and the offsite state, and does not claim full protection
+    the offsite lag does not support."""
+    backup_dir = tmp_path / "backups"
+    backup_dir.mkdir()
+    good = _verified_copy(backup_dir)
+    _backup_state(
+        backup_dir,
+        next_due=_future_due(),
+        last_good=good,
+        offsite=_offsite_record("behind"),
+    )
+    _set_config(monkeypatch, tmp_path, CREPOS_BACKUP_DIR=str(backup_dir))
+
+    with TestClient(create_app()) as client:
+        response = client.get("/")
+    assert response.status_code == 200
+    words = _text(_backup_section(response.text)).lower()
+    assert "offsite" in words, f"the offsite mirror state must be shown: {words!r}"
+    assert "behind" in words, f"an offsite lag must be flagged behind: {words!r}"
+    assert not _claims_full_protection(words), f"an offsite lag must not claim full protection: {words!r}"
+    assert good.created_at[:10] in response.text, f"the local copy stays current and visible: {words!r}"
+
+
+def test_dashboard_backup_section_shows_the_offsite_mirror_unreachable(monkeypatch, tmp_path):
+    """Spec "local-vs-offsite protection": a failed or timed-out offsite sync
+    leaves the local protection current but reads `unreachable` — the section
+    shows the distinct offsite state, never full protection."""
+    backup_dir = tmp_path / "backups"
+    backup_dir.mkdir()
+    good = _verified_copy(backup_dir)
+    _backup_state(
+        backup_dir,
+        next_due=_future_due(),
+        last_good=good,
+        offsite=_offsite_record("unreachable"),
+    )
+    _set_config(monkeypatch, tmp_path, CREPOS_BACKUP_DIR=str(backup_dir))
+
+    with TestClient(create_app()) as client:
+        response = client.get("/")
+    assert response.status_code == 200
+    words = _text(_backup_section(response.text)).lower()
+    assert "offsite" in words, f"the offsite mirror state must be shown: {words!r}"
+    assert "unreachable" in words, f"an unreachable mirror must be flagged: {words!r}"
+    assert not _claims_full_protection(words), f"an unreachable mirror must not claim full protection: {words!r}"
+    assert good.created_at[:10] in response.text, f"the local copy stays current and visible: {words!r}"
+
+
+def test_dashboard_backup_section_states_backups_are_not_configured(monkeypatch, tmp_path):
+    """Spec: "no scheduler runs and the dashboard truthfully reports that
+    backups are not configured" (disabled kitchen, `CREPOS_BACKUP_DIR` unset).
+    Replaces the interim "no copies" pin of task 1.1 with the real
+    `not-configured` state, and keeps its no-future-promise checks: the copy
+    states the shipped truth and never leaks the build system."""
     _set_config(monkeypatch, tmp_path)  # CREPOS_BACKUP_DIR unset
 
     with TestClient(create_app()) as client:
@@ -334,19 +598,23 @@ def test_the_backup_section_states_not_configured_without_a_future_promise(monke
     assert "will" not in words, f"the section must not promise a future feature: {words!r}"
 
 
-def test_the_backup_section_states_configured_when_the_backup_dir_is_set(monkeypatch, tmp_path):
-    """F7 / the same scenario, the other state: with a usable `CREPOS_BACKUP_DIR`
-    set at startup the section states automatic backups are configured now."""
+def test_dashboard_backup_section_reports_the_unreadable_state(monkeypatch, tmp_path):
+    """Spec/API contract: an enabled kitchen whose state file cannot be read
+    is the distinct `unreadable-state` — the section says the backup status
+    cannot be read, never a guessed healthy and never the interim "no copies"
+    placeholder (the state files exist; they are simply unreadable)."""
     backup_dir = tmp_path / "backups"
     backup_dir.mkdir()
+    (backup_dir / "state.json").write_text("{ this is not the state record")
     _set_config(monkeypatch, tmp_path, CREPOS_BACKUP_DIR=str(backup_dir))
 
     with TestClient(create_app()) as client:
         response = client.get("/")
     assert response.status_code == 200
     words = _text(_backup_section(response.text)).lower()
-    assert "configured" in words, f"the section must state backups are configured: {words!r}"
-    assert "not configured" not in words, f"the section must not deny the configuration: {words!r}"
+    assert "unreadable" in words, f"the unreadable state must be reported as such: {words!r}"
+    assert "healthy" not in words, f"an unreadable state must never guess healthy: {words!r}"
+    assert "fully protected" not in words, f"an unreadable state must never claim protection: {words!r}"
 
 
 def test_an_unusable_backup_dir_fails_startup_naming_the_variable(monkeypatch, tmp_path):
@@ -375,16 +643,18 @@ def test_an_unwritable_backup_dir_fails_startup_naming_the_variable(monkeypatch,
 
 
 def test_the_env_example_names_the_backup_variable():
-    """The deploy template an operator copies must name `CREPOS_BACKUP_DIR`: the
-    dashboard's backup section states the configuration, and a variable nobody
-    documented stays unset forever — so a kitchen that could have automatic
-    backups configured reads "not configured" on the dashboard (design D7's
-    risk, closed)."""
+    """The deploy template an operator copies must name every backup
+    configuration variable: startup validates `CREPOS_BACKUP_DIR`,
+    `CREPOS_BACKUP_CADENCE`, and `CREPOS_OFFSITE` fail-fast
+    (`app.backup.config`), and a variable nobody documented stays unset
+    forever. The dashboard no longer reads the directory as evidence that
+    automatic backups run (database-backup tasks 1.1 and 2.5)."""
     example = (REPO_ROOT / ".env.example").read_text()
-    assert "CREPOS_BACKUP_DIR" in example, (
-        ".env.example must name CREPOS_BACKUP_DIR so the documented deploy path "
-        "can configure automatic backups"
-    )
+    for name in ("CREPOS_BACKUP_DIR", "CREPOS_BACKUP_CADENCE", "CREPOS_OFFSITE"):
+        assert name in example, (
+            f".env.example must name {name} so the documented deploy path "
+            "can configure backups, their cadence, and the offsite mirror"
+        )
 
 
 def test_the_landing_page_shows_the_signed_in_display_name(monkeypatch, tmp_path):

@@ -25,16 +25,24 @@ container image; you never need the source repository.
   - `CREPOS_CURRENCY` — 3-letter ISO code (required; ask me which)
 - The container runs as uid 1000; bind mounts must be owned by uid 1000.
 - `/data` holds a SQLite file in WAL mode: keep it on **local block storage**,
-  never NFS. `/backups/crepos` holds the app's own snapshots.
+  never NFS. `/backups/crepos` is the database-backup directory: when
+  `CREPOS_BACKUP_DIR` is set in `.env`, the app writes verified automatic
+  snapshots there plus `state.json`/`runs.jsonl`; see `docs/backup.md`
+  (restore runbook).
 - The image's entrypoint is `python -m app.cli`; the default command is
-  `serve --host 0.0.0.0` on port 8000.
+  `serve --host 0.0.0.0` on port 8000. The CLI also ships `backup-now`,
+  `backup-status` and `backup-verify <file>` for the backup operator path.
 
 ## Tasks, in order
 
 1. Create the layout: `/opt/crepos/data` and `/opt/crepos/backups`, owned by
    uid 1000.
 2. Write `/opt/crepos/.env` with the four variables above (ask me for the
-   currency and confirm the LAN address before writing).
+   currency and confirm the LAN address before writing). Backups are optional:
+   ask whether to enable them — `CREPOS_BACKUP_DIR=/backups/crepos` plus
+   `CREPOS_BACKUP_CADENCE` (`daily` default, or `hourly`). Do not set
+   `CREPOS_OFFSITE` without asking me first: it needs `rsync` inside the
+   image, which the shipped image does not carry.
 3. Authenticate to GHCR if the package is private, then `podman pull
    ghcr.io/donxepe/crepos:latest`.
 4. Fetch the deploy script: `git clone https://github.com/donxepe/crePOS /tmp/crepos-src`
@@ -62,5 +70,6 @@ container image; you never need the source repository.
 - Do not place `/opt/crepos/data` on network storage.
 - If the deploy script reports a rollback, stop and report the failure — do
    not retry blindly.
-- Report back: container status, health state, the LAN URL, and the timer
-  status when finished.
+- Report back: container status, health state, the LAN URL, the timer status,
+  and — when backups are enabled — the output of
+  `podman exec crepos python -m app.cli backup-status`, when finished.

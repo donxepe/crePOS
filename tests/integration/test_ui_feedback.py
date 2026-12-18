@@ -11,11 +11,16 @@ elsewhere (contracts/pages.md §4, research R11).
   touched is presentation only. It must be gated behind
   `@media (prefers-reduced-motion: reduce)` so users who ask for less motion see no
   animation (WCAG 2.3.3), and the shared script must own it (one script, §2).
-* **CLI promise hygiene (task 6).** `cli.py`'s docstring and the `crepos` mise task
-  once advertised `backup-now` / `backup-status` / `backup-verify` that feature 002
-  never wired up. They must no longer promise commands the parser rejects.
+* **CLI promise hygiene (task 6, flipped by database-backup task 5.5).**
+  `cli.py`'s docstring and the `crepos` mise task once advertised
+  `backup-now` / `backup-status` / `backup-verify` that feature 002 never wired
+  up, and the guard pinned their absence. The database-backup change ships
+  those commands (design §"CLI and restore check"), so the guard flips: the
+  parser, the help, the docstring, and the mise task must advertise the
+  commands they ship.
 """
 
+import importlib
 import re
 from pathlib import Path
 
@@ -72,24 +77,31 @@ def test_a_successful_submission_clears_the_form_before_the_reload(client: TestC
     )
 
 
-# --- task 6: no advertised commands the parser rejects ------------------------
+# --- task 6: the advertised commands are the shipped backup commands ----------
 
 
-def test_the_cli_parser_rejects_the_unimplemented_backup_commands():
+def test_the_cli_parser_accepts_the_backup_commands():
     parser = build_parser()
-    for command in ("backup-now", "backup-status", "backup-verify"):
-        with pytest.raises(SystemExit):
-            parser.parse_args([command])
+    for command in ("backup-now", "backup-status"):
+        assert parser.parse_args([command]).command == command
+    assert parser.parse_args(["backup-verify", "kitchen-2026.db"]).command == "backup-verify"
+    # `backup-verify <file>`: the file positional is required, never guessed.
+    with pytest.raises(SystemExit):
+        parser.parse_args(["backup-verify"])
 
 
-def test_the_cli_help_and_docstring_advertise_only_the_implemented_commands():
+def test_the_cli_help_and_docstring_advertise_the_backup_commands():
     help_text = build_parser().format_help()
-    assert "backup" not in help_text, "the CLI help must not promise backup subcommands"
-    doc = __import__("app.cli").__doc__ or ""
-    assert "backup-now" not in doc, "cli.py's docstring must not promise backup-now"
+    # `importlib.import_module` returns the `app.cli` submodule itself —
+    # `__import__("app.cli")` would return the top-level `app` package and
+    # check the wrong docstring.
+    doc = importlib.import_module("app.cli").__doc__ or ""
+    for command in ("backup-now", "backup-status", "backup-verify"):
+        assert command in help_text, f"the CLI help must advertise the shipped {command}"
+        assert command in doc, f"cli.py's docstring must advertise the shipped {command}"
 
 
-def test_the_mise_task_does_not_advertise_backup_subcommands():
+def test_the_mise_task_advertises_the_backup_subcommands():
     text = (REPO_ROOT / "mise.toml").read_text()
     for command in ("backup-now", "backup-status", "backup-verify"):
-        assert command not in text, f"the `crepos` mise task must not advertise {command}"
+        assert command in text, f"the `crepos` mise task must advertise the shipped {command}"
